@@ -16,6 +16,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useBlocker } from "react-router-dom";
 import { useRobot } from "../contexts/RobotContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { HardwareDiagnostics } from "../components/robot/HardwareDiagnostics";
 import { API_BASE } from "../services/providers";
 import { Badge, Button, Card, Notice } from "../components/common/UI";
 import {
@@ -47,7 +48,7 @@ export default function Settings() {
     !!snapshot?.status.moving ||
     !!(
       telemetry &&
-      (telemetry.velocity.vx || telemetry.velocity.vy || telemetry.velocity.wz)
+      (telemetry.velocity?.vx || telemetry.velocity?.vy || telemetry.velocity?.wz)
     );
   const locked = mode === "live" || moving;
   const blocker = useBlocker(dirty);
@@ -97,7 +98,7 @@ export default function Settings() {
     setIsError(true);
     if (locked) {
       setMessage(
-        "Stop demo motion before saving. Live settings are read-only until a verified adapter exists.",
+        "Stop demo motion before saving. Live hardware configuration is read-only.",
       );
       return;
     }
@@ -154,8 +155,8 @@ export default function Settings() {
       {message && <Notice critical={isError}>{message}</Notice>}
       {mode === "live" && (
         <Notice>
-          Live settings are read-only. No verified settings or control adapter
-          is configured.
+          Live hardware settings are read-only. Motor calibration and firmware
+          safety parameters cannot be edited here.
         </Notice>
       )}
       <div className="grid settings-grid">
@@ -214,7 +215,7 @@ export default function Settings() {
             <div className="connection-list">
               {[
                 ["Jetson Orin Nano", "External robot computer"],
-                ["ESP32-S3", "micro-ROS planned"],
+                ["ESP32-S3", "USB Serial micro-ROS"],
                 ["Backend (API)", API_BASE || "Same-origin /api"],
                 ["ROS 2 (Jazzy)", "External ROS bridge"],
               ].map(([name, detail], i) => (
@@ -231,11 +232,12 @@ export default function Settings() {
                         : snapshot
                           ? "Available"
                           : "Unavailable"
-                      : "Unavailable"}
+                      : (i === 0 ? snapshot?.bridge?.connected : i === 1 ? snapshot?.status.hardwareConnected : snapshot?.status.rosConnected) ? "Confirmed" : "Unavailable"}
                   </Badge>
                 </div>
               ))}
             </div>
+            <HardwareDiagnostics />
           </Card>
           <Card id="advanced" title="Advanced" icon={Code}>
             <dl>

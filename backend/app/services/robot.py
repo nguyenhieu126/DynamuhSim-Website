@@ -6,6 +6,8 @@ from app.schemas.robot import (
     Camera, IMU, Lidar, Navigation, Pose, RobotEvent, RobotStatus,
     Snapshot, Telemetry, Velocity, Wheel,
 )
+from app.services.providers import DemoProvider, JetsonRosProvider
+from app.services.ros_bridge import RobotProvider
 
 
 class RobotService:
@@ -13,12 +15,23 @@ class RobotService:
 
     def __init__(self, settings: Settings):
         self.settings = settings
+        self.bridge = JetsonRosProvider(settings)
+        self.provider: RobotProvider = DemoProvider(self.demo_snapshot) if settings.robot_provider == "demo" and settings.data_mode == "demo" else self.bridge
 
     def snapshot(self) -> Snapshot:
+        if self.settings.robot_provider == "legacy_http":
+            return self.bridge.offline("Legacy HTTP provider is isolated and not enabled in this integration; use the separate legacy gateway")
+        return self.provider.snapshot()
+
+    def poll(self):
+        if self.settings.robot_provider == "jetson_ros":
+            self.bridge.poll()
+
+    def demo_snapshot(self) -> Snapshot:
         now = datetime.now(timezone.utc)
         is_demo = self.settings.data_mode == "demo"
         status = RobotStatus(
-            state="DEMO" if is_demo else "OFFLINE", robot=self.settings.robot_name,
+            dataState="DEMO" if is_demo else "OFFLINE", state="DEMO" if is_demo else "OFFLINE", robot=self.settings.robot_name,
             battery=78 if is_demo else None, voltage=24.1 if is_demo else None,
             temperature=52 if is_demo else None, moving=False if is_demo else None,
         )

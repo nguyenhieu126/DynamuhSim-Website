@@ -1,0 +1,67 @@
+"""HTTP-facing safety facade. Motor ownership remains in the Hardware ROS package."""
+import time
+import uuid
+from backend.app.schemas.robot import ControlStatus, Velocity
+
+
+class ControlRuntime:
+    def __init__(self, cache):
+        self.cache, self.node, self.navigation = cache, None, None
+        self.stop_id, self.stop_at, self.stop_wall = None, None, None
+
+    def policy(self):
+        if self.node is None:
+            raise PermissionError('Motor publishing disabled')
+        return self.node.policy
+
+    def sync(self):
+        if self.node is None:
+            return
+        policy = self.node.policy
+        snapshot = self.cache.snapshot()
+        nav = snapshot.telemetry.navigation
+        if policy.source == "autonomous" and (not nav.localized or not nav.poseAvailable or not nav.nav2):
+            policy.stop("Navigation readiness lost")
+            if self.navigation: self.navigation.cancel()
+        state = policy.status()
+        zero_observed = False
+        with self.cache.lock:
+            self.cache.commanded = Velocity(vx=state["velocity"][0], vy=state["velocity"][1], wz=state["velocity"][2])
+            sample = self.cache.samples.get('diagnostics')
+            if self.stop_at is not None and sample and sample[1] > self.stop_at and sample[4] == "ros" and sample[3] > self.stop_wall and self.cache.clock()-sample[1] < 2.5:
+                diag = sample[0]
+                zero_observed = all(diag.get('applied_pwm_'+w) == '0' for w in ('FL','FR','RL','RR'))
+            self.cache.control = ControlStatus(enabled=policy.enabled, ready=state['ready'], state=state['state'],
+                reason=state['reason'], limits=policy.limits, requestedStopId=self.stop_id, outputZeroObserved=zero_observed)
+
+    def stop(self):
+        self.stop_id, self.stop_at, self.stop_wall = uuid.uuid4().hex, self.cache.clock(), self.cache.wall()
+        if self.node:
+            self.node.policy.stop('Operator STOP requested')
+        if self.navigation:
+            self.navigation.cancel()
+        self.sync()
+        return {'requested':True,'acknowledged':False,'simulated':False,'stopId':self.stop_id,
+                'message':'STOP requested; physical STOP unconfirmed. Use physical emergency stop when needed.'}
+
+    def claim(self, source):
+        if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
+            raise PermissionError('Prior navigation goal must finish/cancel first')
+        token = self.policy().claim(source)
+        self.stop_id = self.stop_at = None
+        return {'lease':token, 'validForMs':200, 'source':source}
+
+    def command(self, body, heartbeat=False):
+        remaining = body.expiresAtMs/1000-time.time()
+        if not 0 < remaining <= .25:
+            self.stop()
+            raise ValueError('Stale/future command deadline')
+        policy = self.policy()
+        with policy.lock:
+            if heartbeat:
+                policy.heartbeat(body.lease, body.sequence)
+            else:
+                policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
+            # Network age can only shorten the downstream lease.
+            policy.deadline = min(policy.deadline, policy.clock()+remaining)
+        return {'accepted':True, 'physicalMotionConfirmed':False}

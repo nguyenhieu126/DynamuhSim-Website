@@ -148,7 +148,7 @@ test("live backend demo frames never appear as live telemetry and STOP is unackn
   ).toBeVisible();
   await page.getByRole("link", { name: "Manual Control", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Enable demo control" }),
+    page.getByRole("button", { name: "Acquire live manual control" }),
   ).toBeDisabled();
 });
 

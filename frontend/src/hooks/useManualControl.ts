@@ -10,7 +10,7 @@ export const directions = {
 } as const;
 export type Direction = keyof typeof directions;
 export function useManualControl(speed: number) {
-  const { mode, owner, move, halt } = useRobot();
+  const { mode, owner, move, halt, authenticated, snapshot } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
@@ -22,12 +22,14 @@ export function useManualControl(speed: number) {
   }, [halt]);
   const press = useCallback(
     (key: Direction) => {
-      if (mode !== "demo" || owner !== "manual") return;
+      if (owner !== "manual" || (mode === "live" && (!authenticated || !snapshot?.status.controlVerified))) return;
       held.current = key;
       setActive(key);
     },
-    [mode, owner],
+    [mode, owner, authenticated, snapshot?.status.controlVerified],
   );
+  const pressRef = useRef(press);
+  pressRef.current = press;
   useEffect(() => {
     const editable = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
@@ -44,7 +46,7 @@ export function useManualControl(speed: number) {
       const key = event.key.toLowerCase();
       if (key in directions) {
         event.preventDefault();
-        press(key as Direction);
+        pressRef.current(key as Direction);
       }
     };
     const up = (event: KeyboardEvent) => {
@@ -68,9 +70,11 @@ export function useManualControl(speed: number) {
       window.removeEventListener("pointercancel", release);
       release();
     };
-  }, [press, release]);
+  }, [release]);
   useEffect(() => {
-    release();
+    held.current = null;
+    setActive(null);
+    if (owner !== "manual") release();
   }, [mode, owner, release]);
   useEffect(() => {
     const tick = () => {
@@ -78,19 +82,19 @@ export function useManualControl(speed: number) {
       if (key) {
         const [x, y, z] = directions[key];
         moveRef.current({
-          vx: (x * 0.8 * speed) / 100,
-          vy: (y * 0.8 * speed) / 100,
-          wz: (z * speed) / 100,
+          vx: (x * (mode === "demo" ? 0.8 : 0.10) * speed) / 100,
+          vy: (y * (mode === "demo" ? 0.8 : 0.10) * speed) / 100,
+          wz: (z * (mode === "demo" ? 1 : 0.30) * speed) / 100,
         });
       }
     };
     const timer = window.setInterval(tick, 100);
     return () => window.clearInterval(timer);
-  }, [speed]);
+  }, [speed, mode]);
   return {
     active,
     press,
     release,
-    enabled: mode === "demo" && owner === "manual",
+    enabled: owner === "manual" && (mode === "demo" || (authenticated && !!snapshot?.status.controlVerified)),
   };
 }

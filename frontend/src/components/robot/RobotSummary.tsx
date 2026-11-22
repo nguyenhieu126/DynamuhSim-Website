@@ -28,11 +28,11 @@ export function RobotMetrics() {
       <Metric
         label="Speed"
         value={num(
-          t ? Math.hypot(t.velocity.vx, t.velocity.vy) : null,
+          t?.velocity ? Math.hypot(t.velocity.vx, t.velocity.vy) : null,
           2,
           "m/s",
         )}
-        detail={`Angular: ${num(t?.velocity.wz, 2, "rad/s")}`}
+        detail={`Angular: ${num(t?.velocity?.wz, 2, "rad/s")}`}
         icon={Gauge}
       />
       <Metric
@@ -49,7 +49,7 @@ export function RobotMetrics() {
         detail={
           mode === "demo"
             ? "DEMO · no physical commands"
-            : "Live control disabled"
+            : s?.controlVerified ? "Authenticated ownership required" : "Live control disabled"
         }
         icon={Layers}
       />
@@ -67,14 +67,14 @@ export function RobotSummary() {
         Battery <b className="mono">{num(snapshot?.status.battery, 0, "%")}</b>
       </span>
       <span>
-        Velocity <b className="mono">{num(telemetry?.velocity.vx, 2, "m/s")}</b>
+        Velocity <b className="mono">{num(telemetry?.velocity?.vx, 2, "m/s")}</b>
       </span>
       <span>
         Mode{" "}
         <Badge tone="blue">
           {mode === "demo"
             ? `${owner || "stopped"} · DEMO`
-            : "Live · read-only"}
+            : snapshot?.status.controlVerified ? "Live · operator gated" : "Live · read-only"}
         </Badge>
       </span>
     </div>

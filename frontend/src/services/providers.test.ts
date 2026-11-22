@@ -11,7 +11,7 @@ describe("telemetry trust boundary", () => {
   });
   it("rejects malformed nested sensor frames", () => {
     const s = demoSnapshot();
-    s.telemetry!.imu.acceleration = [NaN, 0, 0];
+    s.telemetry!.imu!.acceleration = [NaN, 0, 0];
     expect(() => parseSnapshot(s)).toThrow();
     expect(() => parseSnapshot({})).toThrow();
   });
@@ -33,5 +33,29 @@ describe("telemetry trust boundary", () => {
     await expect(liveProvider.requestStop()).rejects.toThrow(
       "STOP NOT ACKNOWLEDGED",
     );
+  });
+});
+
+describe("partial ROS telemetry", () => {
+  it("accepts measured partial data without inventing orientation, battery, or RPM", () => {
+    const s = demoSnapshot();
+    s.source = "live";
+    s.status.state = "STOPPED";
+    s.status.battery = null;
+    const t = s.telemetry!;
+    t.commanded = t.velocity = t.pose = null;
+    t.lidar = null;
+    t.wheels = [];
+    t.tracks = [];
+    t.imu!.orientation = null;
+    expect(parseSnapshot(s).telemetry?.imu?.orientation).toBeNull();
+    expect(parseSnapshot(s).telemetry?.wheels).toEqual([]);
+  });
+  it("rejects malformed occupancy grids and sensor health", () => {
+    const s = demoSnapshot();
+    s.telemetry!.map = { width: 2, height: 2, resolution: .05, frame: "map", origin: { x: 0, y: 0, yaw: 0 }, cells: [0] };
+    expect(() => parseSnapshot(s)).toThrow(/occupancy/);
+    const health = { ...demoSnapshot(), sensors: { imu: { valid: true, available: true, ageMs: NaN, updatedAt: null, reason: "OK", topic: "", type: "" } } };
+    expect(() => parseSnapshot(health)).toThrow(/health/);
   });
 });

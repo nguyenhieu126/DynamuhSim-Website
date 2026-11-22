@@ -2,6 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .venv/
+venv/
 __pycache__/
 .pytest_cache/
 .env
@@ -10,3 +11,7 @@ backend/data/
 *.log
 playwright-report/
 test-results/
+
+.env.*
+!.env.example
+.venv-jetson/

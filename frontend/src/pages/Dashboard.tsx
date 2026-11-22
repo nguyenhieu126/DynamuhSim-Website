@@ -9,7 +9,7 @@ import { TelemetryChart } from "../components/charts/TelemetryChart";
 import { EventList } from "../components/robot/EventList";
 import { useRobot } from "../contexts/RobotContext";
 export default function Dashboard() {
-  const { telemetry: t, mode } = useRobot();
+  const { telemetry: t, mode, snapshot } = useRobot();
   return (
     <div className="page-stack">
       <RobotMetrics />
@@ -24,8 +24,8 @@ export default function Dashboard() {
           <div className="pose-inline">
             <span>Pose (map)</span>
             <span className="mono">
-              x: {num(t?.pose.x)} m · y: {num(t?.pose.y)} m · θ:{" "}
-              {num(t?.pose.yaw, 1)}°
+              x: {num(t?.pose?.x)} m · y: {num(t?.pose?.y)} m · θ:{" "}
+              {num(t?.pose?.yaw, 1)}°
             </span>
           </div>
         </Card>
@@ -42,21 +42,21 @@ export default function Dashboard() {
                 <Radar size={16} />
                 LiDAR{" "}
                 <Badge tone={mode === "demo" ? "purple" : "neutral"}>
-                  {mode === "demo" ? "SIM" : "N/A"}
+                  {mode === "demo" ? "SIM" : snapshot?.sensors?.lidar?.valid ? "LIVE" : "N/A"}
                 </Badge>
               </h3>
               <dl>
                 <div>
                   <dt>Scan rate</dt>
-                  <dd>{num(t?.lidar.rate, 1, "Hz")}</dd>
+                  <dd>{num(t?.lidar?.rate, 1, "Hz")}</dd>
                 </div>
                 <div>
                   <dt>Points / scan</dt>
-                  <dd>{t?.lidar.ranges.length ?? "N/A"}</dd>
+                  <dd>{t?.lidar?.ranges.length ?? "N/A"}</dd>
                 </div>
                 <div>
                   <dt>Nearest obstacle</dt>
-                  <dd>{num(t?.lidar.nearest, 2, "m")}</dd>
+                  <dd>{num(t?.lidar?.nearest, 2, "m")}</dd>
                 </div>
               </dl>
               <LidarView compact />
@@ -70,13 +70,13 @@ export default function Dashboard() {
                 <div>
                   <dt>Acceleration (m/s²)</dt>
                   <dd>
-                    {t?.imu.acceleration.map((n) => n.toFixed(2)).join(" / ") ||
+                    {t?.imu?.acceleration.map((n) => n.toFixed(2)).join(" / ") ||
                       "N/A"}
                   </dd>
                 </div>
                 <div>
                   <dt>Yaw</dt>
-                  <dd>{num(t?.imu.orientation[2], 1, "°")}</dd>
+                  <dd>{num(t?.imu?.orientation?.[2], 1, "°")}</dd>
                 </div>
               </dl>
               <TelemetryChart

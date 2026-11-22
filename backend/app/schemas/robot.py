@@ -23,20 +23,55 @@ class Wheel(Model):
     wheel: Literal["FL", "FR", "RL", "RR"]
     rpm: float
     velocity: float
+    angularVelocity: float | None = None  # measured rad/s; never PWM
+    position: float | None = None  # measured rad
 
 
 class IMU(Model):
     acceleration: tuple[float, float, float]
     angular: tuple[float, float, float]
-    orientation: tuple[float, float, float]
+    orientation: tuple[float, float, float] | None = None  # degrees, if actually measured
 
 
 class Lidar(Model):
-    ranges: list[float] = Field(max_length=20000)
-    rate: float
+    ranges: list[float | None] = Field(max_length=20000)
+    rate: float | None = None
     min: float
     max: float
-    nearest: float
+    nearest: float | None = None
+    angleMin: float = 0
+    angleIncrement: float | None = None
+    frame: str = ""
+
+
+class OccupancyGrid(Model):
+    width: int = Field(gt=0, le=4096)
+    height: int = Field(gt=0, le=4096)
+    resolution: float = Field(gt=0)
+    origin: Pose
+    frame: str
+    cells: list[int] = Field(max_length=262144)
+
+
+class SensorHealth(Model):
+    available: bool = False
+    valid: bool = False
+    updatedAt: str | None = None
+    timestampSource: Literal["ros", "receipt"] = "receipt"
+    ageMs: float | None = Field(default=None, ge=0)
+    state: Literal["LIVE", "STALE", "UNAVAILABLE", "FAULT"] = "UNAVAILABLE"
+    reason: str = "No data received"
+    topic: str = ""
+    type: str = ""
+
+
+class BridgeInfo(Model):
+    provider: str = "demo"
+    connected: bool = False
+    rosDomainId: str | None = None
+    nodes: list[str] = Field(default_factory=list, max_length=256)
+    diagnostics: dict[str, str] = Field(default_factory=dict)
+    error: str | None = None
 
 
 class Camera(Model):
@@ -65,6 +100,26 @@ class Navigation(Model):
     nav2: bool = False
     status: str = "Unavailable"
     goal: Pose | None = None
+    poseAvailable: bool = False
+    activeGoalId: str | None = None
+    cancellation: str = "Not requested"
+    goalSubmissionEnabled: bool = False
+    plannedPath: list[Pose] = Field(default_factory=list, max_length=2000)
+    pathFrame: str | None = None
+    distanceRemaining: float | None = None
+    navigationTime: float | None = None
+    result: str | None = None
+
+
+class ControlStatus(Model):
+    enabled: bool = False
+    ready: bool = False
+    state: str = "OFFLINE"
+    reason: str = "Physical control disabled"
+    limits: tuple[float, float, float] = (.10, .10, .30)
+    requestedStopId: str | None = None
+    outputZeroObserved: bool = False
+    physicalStopConfirmed: bool = False
 
 
 class RobotStatus(Model):
@@ -78,17 +133,21 @@ class RobotStatus(Model):
     temperature: float | None = None
     moving: bool | None = None
     controlVerified: bool = False
+    dataState: Literal["DEMO", "LIVE", "OFFLINE", "STALE", "UNAVAILABLE", "FAULT"] = "UNAVAILABLE"
 
 
 class Telemetry(Model):
-    velocity: Velocity
-    commanded: Velocity
-    pose: Pose
-    wheels: list[Wheel]
-    imu: IMU
-    lidar: Lidar
+    velocity: Velocity | None = None
+    commanded: Velocity | None = None
+    pose: Pose | None = None  # map frame only; odometry is separate
+    odomPose: Pose | None = None
+    wheels: list[Wheel] = Field(default_factory=list)
+    imu: IMU | None = None
+    lidar: Lidar | None = None
+    map: OccupancyGrid | None = None
     camera: Camera = Field(default_factory=Camera)
     tracks: list[TrackedObject] = Field(default_factory=list)
+    aiAvailable: bool = False
     navigation: Navigation = Field(default_factory=Navigation)
 
 
@@ -106,3 +165,6 @@ class Snapshot(Model):
     status: RobotStatus
     telemetry: Telemetry | None = None
     events: list[RobotEvent] = Field(default_factory=list)
+    sensors: dict[str, SensorHealth] = Field(default_factory=dict)
+    bridge: BridgeInfo = Field(default_factory=BridgeInfo)
+    control: ControlStatus = Field(default_factory=ControlStatus)

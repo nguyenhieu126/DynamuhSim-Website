@@ -26,14 +26,17 @@ export interface WheelTelemetry {
 export interface IMUTelemetry {
   acceleration: [number, number, number];
   angular: [number, number, number];
-  orientation: [number, number, number];
+  orientation: [number, number, number] | null;
 }
 export interface LidarScan {
-  ranges: number[];
-  rate: number;
+  ranges: (number | null)[];
+  rate: number | null;
   min: number;
   max: number;
-  nearest: number;
+  nearest: number | null;
+  angleMin?: number;
+  angleIncrement?: number | null;
+  frame?: string;
 }
 export interface CameraStatus {
   rgb: boolean;
@@ -61,6 +64,15 @@ export interface NavigationStatus {
   nav2: boolean;
   status: string;
   goal: RobotPose | null;
+  poseAvailable?: boolean;
+  activeGoalId?: string | null;
+  cancellation?: string;
+  goalSubmissionEnabled?: boolean;
+  plannedPath?: RobotPose[];
+  pathFrame?: string | null;
+  distanceRemaining?: number | null;
+  navigationTime?: number | null;
+  result?: string | null;
 }
 export interface RobotEvent {
   id: string;
@@ -80,17 +92,36 @@ export interface RobotStatus {
   temperature: number | null;
   moving: boolean | null;
   controlVerified: boolean;
+  dataState?: "DEMO" | "LIVE" | "OFFLINE" | "STALE" | "UNAVAILABLE" | "FAULT";
 }
 export interface Telemetry {
-  velocity: RobotVelocity;
-  commanded: RobotVelocity;
-  pose: RobotPose;
+  velocity: RobotVelocity | null;
+  commanded: RobotVelocity | null;
+  pose: RobotPose | null;
+  odomPose?: RobotPose | null;
+  map?: OccupancyGrid | null;
   wheels: WheelTelemetry[];
-  imu: IMUTelemetry;
-  lidar: LidarScan;
+  imu: IMUTelemetry | null;
+  lidar: LidarScan | null;
   camera: CameraStatus;
   tracks: TrackedObject[];
+  aiAvailable?: boolean;
   navigation: NavigationStatus;
+}
+export interface SensorHealth {
+  available: boolean;
+  valid: boolean;
+  updatedAt: string | null;
+  timestampSource?: "ros" | "receipt";
+  ageMs: number | null;
+  reason: string;
+  state?: "LIVE" | "STALE" | "UNAVAILABLE" | "FAULT";
+  topic: string;
+  type: string;
+}
+export interface OccupancyGrid {
+  width: number; height: number; resolution: number;
+  origin: RobotPose; frame: string; cells: number[];
 }
 export interface Snapshot {
   source: "demo" | "live" | "unavailable";
@@ -98,6 +129,9 @@ export interface Snapshot {
   status: RobotStatus;
   telemetry: Telemetry | null;
   events: RobotEvent[];
+  sensors?: Record<string, SensorHealth>;
+  control?: { enabled: boolean; ready: boolean; state: string; reason: string; limits: [number, number, number]; requestedStopId: string | null; outputZeroObserved: boolean; physicalStopConfirmed: boolean };
+  bridge?: { provider: string; connected: boolean; rosDomainId: string | null; nodes: string[]; diagnostics: Record<string, string>; error: string | null };
 }
 export interface StopResult {
   acknowledged: boolean;
@@ -113,20 +147,20 @@ export interface RobotDataProvider {
 }
 export interface ChartSample {
   time: string;
-  ax: number;
-  ay: number;
-  az: number;
-  wx: number;
-  wy: number;
-  wz: number;
-  FL: number;
-  FR: number;
-  RL: number;
-  RR: number;
-  cmdVx: number;
-  fbVx: number;
-  cmdVy: number;
-  fbVy: number;
-  cmdWz: number;
-  fbWz: number;
+  ax: number | null;
+  ay: number | null;
+  az: number | null;
+  wx: number | null;
+  wy: number | null;
+  wz: number | null;
+  FL: number | null;
+  FR: number | null;
+  RL: number | null;
+  RR: number | null;
+  cmdVx: number | null;
+  fbVx: number | null;
+  cmdVy: number | null;
+  fbVy: number | null;
+  cmdWz: number | null;
+  fbWz: number | null;
 }

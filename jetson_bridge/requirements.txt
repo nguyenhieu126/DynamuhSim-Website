@@ -1,0 +1,2 @@
+# Python web dependencies only. rclpy, tf2_ros and ROS messages come from sourced Jazzy.
+-r ../backend/requirements.txt

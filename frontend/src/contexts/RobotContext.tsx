@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { operatorControl } from "../services/control";
 import { demoProvider, liveProvider } from "../services/providers";
 import type {
   ChartSample,
@@ -26,6 +27,12 @@ function useRobotStore() {
   const [connection, setConnection] = useState<RobotState>("CONNECTING");
   const [error, setError] = useState("");
   const [owner, setOwner] = useState<Ownership>(null);
+  const [authenticated, setAuthenticated] = useState(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const claimAt = useRef(0);
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
   const [command, setCommand] = useState(zero);
   const commandRef = useRef(zero);
   const [stopMessage, setStopMessage] = useState("");
@@ -34,6 +41,8 @@ function useRobotStore() {
   const lastReceipt = useRef(0);
   const lastHeartbeat = useRef(0);
   const halt = useCallback(() => {
+    operatorControl.release();
+    if (modeRef.current === "live") setOwner(null);
     commandRef.current = zero;
     setCommand(zero);
   }, []);
@@ -83,8 +92,14 @@ function useRobotStore() {
           };
         }
         setSnapshot(next);
-        setError("");
+        setError(next.bridge?.error || "");
         setConnection(mode === "demo" ? "DEMO" : next.status.state);
+        if (mode === "live" && ownerRef.current && (!next.status.controlVerified || (next.status.ownership !== ownerRef.current && Date.now()-claimAt.current > 500))) halt();
+        if (next.source === "unavailable") {
+          halt();
+          setOwner(null);
+          setHistory([]);
+        }
         const t = next.telemetry;
         if (t)
           setHistory((old) =>
@@ -92,22 +107,22 @@ function useRobotStore() {
               ...old,
               {
                 time: new Date(next.timestamp).toLocaleTimeString("en-GB"),
-                ax: t.imu.acceleration[0],
-                ay: t.imu.acceleration[1],
-                az: t.imu.acceleration[2],
-                wx: t.imu.angular[0],
-                wy: t.imu.angular[1],
-                wz: t.imu.angular[2],
-                FL: t.wheels[0].rpm,
-                FR: t.wheels[1].rpm,
-                RL: t.wheels[2].rpm,
-                RR: t.wheels[3].rpm,
-                cmdVx: t.commanded.vx,
-                fbVx: t.velocity.vx,
-                cmdVy: t.commanded.vy,
-                fbVy: t.velocity.vy,
-                cmdWz: t.commanded.wz,
-                fbWz: t.velocity.wz,
+                ax: t.imu?.acceleration[0] ?? null,
+                ay: t.imu?.acceleration[1] ?? null,
+                az: t.imu?.acceleration[2] ?? null,
+                wx: t.imu?.angular[0] ?? null,
+                wy: t.imu?.angular[1] ?? null,
+                wz: t.imu?.angular[2] ?? null,
+                FL: t.wheels.find(w => w.wheel === "FL")?.rpm ?? null,
+                FR: t.wheels.find(w => w.wheel === "FR")?.rpm ?? null,
+                RL: t.wheels.find(w => w.wheel === "RL")?.rpm ?? null,
+                RR: t.wheels.find(w => w.wheel === "RR")?.rpm ?? null,
+                cmdVx: t.commanded?.vx ?? null,
+                fbVx: t.velocity?.vx ?? null,
+                cmdVy: t.commanded?.vy ?? null,
+                fbVy: t.velocity?.vy ?? null,
+                cmdWz: t.commanded?.wz ?? null,
+                fbWz: t.velocity?.wz ?? null,
               },
             ].slice(-7200),
           );
@@ -145,25 +160,41 @@ function useRobotStore() {
       if (document.hidden) halt();
     };
     window.addEventListener("blur", halt);
+    window.addEventListener("pagehide", halt);
     document.addEventListener("visibilitychange", stopOnHidden);
     const watchdog = window.setInterval(() => {
-      if (Date.now() - lastHeartbeat.current > 500) halt();
+      if (modeRef.current === "demo" && Date.now() - lastHeartbeat.current > 500) halt();
     }, 100);
     return () => {
       window.removeEventListener("blur", halt);
+      window.removeEventListener("pagehide", halt);
       document.removeEventListener("visibilitychange", stopOnHidden);
       window.clearInterval(watchdog);
     };
   }, [halt]);
   const move = (velocity: RobotVelocity) => {
-    if (mode !== "demo" || owner !== "manual" || document.hidden) return;
+    if (owner !== "manual" || document.hidden) return;
+    if (mode === "live") {
+      if (!authenticated || !snapshot?.status.controlVerified) return;
+      lastHeartbeat.current = Date.now();
+      void operatorControl.move(velocity).catch(e => { halt(); if (String(e).includes("401")) setAuthenticated(false); setError(String(e)); });
+      return;
+    }
     lastHeartbeat.current = Date.now();
     commandRef.current = velocity;
     setCommand(velocity);
   };
-  const claim = (next: Ownership) => {
+  const claim = async (next: Ownership) => {
     halt();
-    setOwner(mode === "demo" ? next : null);
+    if (mode === "demo") { setOwner(next); return; }
+    if (!next || !authenticated || !snapshot?.status.controlVerified) return;
+    try {
+      if (await operatorControl.claim(next)) { claimAt.current=Date.now(); setOwner(next); }
+    } catch (e) { if (String(e).includes("401")) setAuthenticated(false); setError(String(e)); }
+  };
+  const authenticate = async (key: string) => {
+    try { await operatorControl.authenticate(key); setAuthenticated(true); setError(""); }
+    catch (e) { setAuthenticated(false); setError(String(e)); }
   };
   const requestStop = async () => {
     halt();
@@ -199,6 +230,8 @@ function useRobotStore() {
     stopMessage,
     stopPending,
     history,
+    authenticated,
+    authenticate,
   };
 }
 type RobotContextValue = ReturnType<typeof useRobotStore>;

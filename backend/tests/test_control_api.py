@@ -1,0 +1,173 @@
+import time
+from types import SimpleNamespace as NS
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from app.core.config import Settings
+from app.main import create_app
+from app.schemas.robot import Snapshot, RobotStatus, ControlStatus, Telemetry
+from app.api.control import Command, Heartbeat
+from app.services.control import OperatorControl
+from jetson_bridge.telemetry import TelemetryCache
+from jetson_bridge.camera import CameraFrames
+
+KEY='operator-test-key-only-not-a-real-secret-0000'
+
+
+class Bridge:
+    def __init__(self): self.calls=[]
+    def snapshot(self):
+        return Snapshot(source='live',timestamp='2026-11-22T00:00:00+00:00',status=RobotStatus(state='STOPPED',robot='test',hardwareConnected=True),control=ControlStatus(enabled=True,ready=True))
+    def request(self,path,method='GET',body=None):
+        self.calls.append((path,body))
+        return {'lease':'l'*48} if path=='/control/claim' else {'accepted':True}
+    def stop(self):
+        self.calls.append(('/control/stop',None))
+        return {'requested':True,'acknowledged':False,'simulated':False,'message':'Physical STOP unconfirmed'}
+
+
+@pytest.fixture
+def client(tmp_path):
+    settings=Settings(robot_provider='jetson_ros',enable_live_control=True,operator_key=KEY,secure_cookies=False,settings_file=tmp_path/'test.json')
+    app=create_app(settings); bridge=Bridge()
+    app.state.control.bridge=bridge
+    return TestClient(app),bridge
+
+
+def auth(client):
+    result=client.post('/api/control/session',headers={'Authorization':'Bearer '+KEY})
+    assert result.status_code==200
+    assert 'HttpOnly' in result.headers['set-cookie'] and 'SameSite=strict' in result.headers['set-cookie']
+    return {'X-CSRF-Token':result.json()['csrf']}
+
+
+def test_auth_csrf_origin_and_secret_isolation(client):
+    client,bridge=client
+    assert client.post('/api/control/claim',json={'source':'manual'}).status_code==401
+    assert client.post('/api/control/session',headers={'Authorization':'Bearer wrong'}).status_code==401
+    headers=auth(client)
+    assert client.post('/api/control/claim',json={'source':'manual'}).status_code==401
+    assert client.post('/api/control/claim',headers={**headers,'Origin':'https://evil.invalid'},json={'source':'manual'}).status_code==403
+    assert client.post('/api/control/claim',headers=headers,json={'source':'manual'}).status_code==200
+    assert KEY not in client.get('/api/robot/diagnostics').text
+    assert len([c for c in bridge.calls if c[0]=='/control/claim'])==1
+
+
+def test_commands_deadlines_sequence_and_stop_priority(client):
+    client,bridge=client;headers=auth(client)
+    assert client.post('/api/control/claim',headers=headers,json={'source':'manual'}).status_code==200
+    body={'sequence':1,'issuedAtMs':time.time()*1000,'vx':.05,'vy':0.,'wz':0.}
+    assert client.post('/api/control/command',headers=headers,json=body).status_code==200
+    assert bridge.calls[-1][1]['expiresAtMs']==body['issuedAtMs']+200
+    assert 'lease' not in client.post('/api/control/claim',headers=headers,json={'source':'manual'}).json()
+    assert client.post('/api/control/command',headers=headers,json=body).status_code==200
+    assert client.post('/api/control/command',headers=headers,json=body).status_code==409
+    stop=client.post('/api/control/stop').json()
+    assert stop['requested'] and not stop['acknowledged']
+    assert client.post('/api/control/command',headers=headers,json={**body,'sequence':2}).status_code==409
+
+
+def test_stale_malformed_and_default_gate(client,tmp_path):
+    client,_=client;headers=auth(client)
+    assert client.post('/api/control/command',headers=headers,json={'sequence':1,'issuedAtMs':time.time()*1000,'vx':'nan','vy':0,'wz':0}).status_code==422
+    assert client.post('/api/control/command',headers=headers,json={'sequence':True,'issuedAtMs':time.time()*1000,'vx':0,'vy':0,'wz':0}).status_code==422
+    client.post('/api/control/claim',headers=headers,json={'source':'manual'})
+    body={'sequence':1,'issuedAtMs':(time.time()-1)*1000,'vx':.05,'vy':0.,'wz':0.}
+    assert client.post('/api/control/command',headers=headers,json=body).status_code==422
+    default=TestClient(create_app(Settings(operator_key=KEY,secure_cookies=False,settings_file=tmp_path/'default.json')))
+    assert default.post('/api/control/claim',headers=auth(default),json={'source':'manual'}).status_code==423
+
+
+def test_backend_independent_watchdog_and_session_expiry():
+    class Clock:
+        value=100.
+        def __call__(self):return self.value
+    clock=Clock();bridge=Bridge()
+    c=OperatorControl(Settings(robot_provider='jetson_ros',enable_live_control=True,operator_key=KEY),bridge,clock=clock)
+    session,csrf=c.login(KEY)
+    c.claim(session,'manual')
+    clock.value+=.21;c.expire()
+    assert c.lease is None and bridge.calls[-1][0]=='/control/stop'
+    clock.value+=300
+    req=NS(cookies={'pbl6_operator':session},headers={'x-csrf-token':csrf})
+    with pytest.raises(HTTPException):c.authorize(req)
+
+
+def test_missing_camera_and_bounded_latest_worker():
+    cache=TelemetryCache();cache.ros_ok=True
+    frames=CameraFrames(cache,encoder=lambda msg,key:b'\xff\xd8fake-jpeg')
+    class Msg:
+        width=1;height=1;step=3;data=b'abc'
+        header=NS(stamp=NS(sec=int(time.time()),nanosec=int((time.time()%1)*1e9)))
+    for _ in range(50):frames.submit('rgb',Msg())
+    assert len(frames.pending)==1
+    frames.start()
+    try:
+        for _ in range(30):
+            if frames.read('rgb'):break
+            time.sleep(.02)
+        assert frames.read('rgb').startswith(b'\xff\xd8')
+        assert cache.snapshot().telemetry.camera.rgb
+        cache.invalidate('rgb','Disconnected')
+        assert frames.read('rgb') is None
+    finally:frames.close()
+
+
+def test_nav_goal_race_cancels_instead_of_resuming(monkeypatch):
+    import sys
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.navigation import NavigationAdapter
+    class Goal:
+        def __init__(self):
+            self.pose=NS(header=NS(frame_id='',stamp=None),pose=NS(position=NS(x=0.,y=0.),orientation=NS(z=0.,w=1.)))
+    monkeypatch.setitem(sys.modules,'nav2_msgs.action',NS(NavigateToPose=NS(Goal=Goal)))
+    class Future:
+        def __init__(self):self.callbacks=[];self.value=None
+        def add_done_callback(self,f):self.callbacks.append(f)
+        def result(self):return self.value
+        def complete(self,value):
+            self.value=value
+            for f in self.callbacks:f(self)
+    class Client:
+        def __init__(self):self.future=Future();self.sent=[]
+        def server_is_ready(self):return True
+        def send_goal_async(self,goal,feedback_callback):self.sent.append(goal);return self.future
+    policy=Arbiter(enabled=True);policy.connectivity(True);lease=policy.claim('autonomous')
+    cache=NS(snapshot=lambda:NS(telemetry=NS(navigation=NS(goalSubmissionEnabled=True))),navigation_result=None)
+    client=Client();node=NS(nav_client=client,get_clock=lambda:NS(now=lambda:NS(to_msg=lambda:None)))
+    adapter=NavigationAdapter(node,cache,policy,enabled=True)
+    adapter.submit(lease,1,2,90)
+    assert len(client.sent)==1 and not policy.auto_authorized
+    policy.stop('Operator STOP during goal acceptance')
+    calls=[]
+    class Handle:
+        accepted=True
+        def get_result_async(self):self.result=Future();return self.result
+        def cancel_goal_async(self):calls.append('cancel');return Future()
+    handle=Handle();client.future.complete(handle)
+    assert calls==['cancel'] and not policy.auto_authorized and policy.output()==(0,0,0)
+    handle.result.complete(NS(status=5))
+    assert adapter.handle is None and cache.navigation_result=='Canceled'
+
+
+def test_bridge_rejects_activation_without_operator_acceptance(monkeypatch):
+    from jetson_bridge.service import create_app as bridge_app
+    monkeypatch.setenv('PBL6_ENABLE_LIVE_CONTROL','true')
+    monkeypatch.setenv('PBL6_SAFETY_ACCEPTED','false')
+    with pytest.raises(ValueError,match='safety acceptance'):
+        bridge_app(token='test-only-token-xxxxxxxxxxxxxxxxxxxxxxx')
+
+
+def test_stop_zero_evidence_must_be_generated_after_request():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+    cache=TelemetryCache();runtime=ControlRuntime(cache)
+    policy=Arbiter(enabled=True);runtime.node=NS(policy=policy)
+    runtime.stop()
+    pwm={'applied_pwm_'+w:'0' for w in ('FL','FR','RL','RR')}
+    # A delayed old diagnostic must not confirm the latest request.
+    cache.samples['diagnostics']=(pwm,runtime.stop_at+.01,0.,runtime.stop_wall-1,'ros')
+    runtime.sync();assert not cache.control.outputZeroObserved
+    cache.samples['diagnostics']=(pwm,runtime.stop_at+.01,0.,runtime.stop_wall+.01,'ros')
+    runtime.sync();assert cache.control.outputZeroObserved
+    assert not cache.control.physicalStopConfirmed

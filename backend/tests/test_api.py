@@ -39,7 +39,7 @@ def test_live_does_not_fabricate_values(tmp_path):
 
 @pytest.mark.parametrize("path", ["/api/robot/move", "/api/robot/stop", "/api/cmd_vel", "/api/navigation/goal"])
 def test_no_unverified_physical_control_endpoints(client, path):
-    assert client.post(path, json={"vx": 1}).status_code == 404
+    assert client.post(path, json={"vx": 1}).status_code == (423 if path == "/api/navigation/goal" else 404)
 
 
 def test_websocket_is_status_only(client):

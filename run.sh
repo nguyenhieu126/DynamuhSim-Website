@@ -83,14 +83,16 @@ frontend_dev() {
 }
 backend_dev() {
   need python3 || return
+  local python="$ROOT/venv/bin/python"
   local port; port="$(port_value BACKEND_PORT 8000)" || return
   free_port "$port" || return
   (
+    [[ -x "$python" ]] || python3 -m venv --system-site-packages "$ROOT/venv" || exit 1
     cd -- "$ROOT/backend" || exit 1
-    [[ -x .venv/bin/python ]] || python3 -m venv .venv || exit 1
-    .venv/bin/python -c 'import fastapi, uvicorn, pydantic_settings' >/dev/null 2>&1 || .venv/bin/python -m pip install -r requirements.txt || exit 1
+    "$python" -c 'import fastapi, uvicorn, pydantic_settings' >/dev/null 2>&1 || "$python" -m pip install -r requirements.txt || exit 1
+    printf 'Shared Python environment: %s/venv\n' "$ROOT"
     printf 'Starting safe backend in DEMO mode. API docs: http://localhost:%s/docs\n' "$port"
-    PBL6_DATA_MODE=demo .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --reload
+    PBL6_DATA_MODE=demo "$python" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --reload
   )
 }
 status() {

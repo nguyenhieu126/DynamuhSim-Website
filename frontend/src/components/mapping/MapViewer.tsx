@@ -4,15 +4,16 @@ import map from "../../assets/mapping-navigation-map.svg";
 import miniMap from "../../assets/dashboard-map.svg";
 import { useRobot } from "../../contexts/RobotContext";
 import { Badge, Button, Empty } from "../common/UI";
+import { LiveMap } from "./LiveMap";
 export function MapViewer({ compact = false }: { compact?: boolean }) {
-  const { mode } = useRobot();
+  const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
   const root = useRef<HTMLDivElement>(null);
   if (mode !== "demo")
-    return (
+    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} compact={compact} /> : (
       <Empty
         title="Occupancy grid unavailable"
-        detail="A verified ROS 2 map adapter has not been connected."
+        detail="No fresh ROS occupancy grid received."
       />
     );
   return (

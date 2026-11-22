@@ -4,7 +4,8 @@ import { Empty } from "../common/UI";
 export function LidarView({ compact = false }: { compact?: boolean }) {
   const { telemetry, mode } = useRobot();
   const id = useId();
-  if (!telemetry) return <Empty title="LiDAR unavailable" />;
+  const scan = telemetry?.lidar;
+  if (!scan) return <Empty title="LiDAR unavailable" />;
   return (
     <div className={`lidar-view ${compact ? "compact" : ""}`}>
       <svg
@@ -31,18 +32,18 @@ export function LidarView({ compact = false }: { compact?: boolean }) {
           />
         ))}
         <path d="M15 135H305M160 10V260" stroke="#365477" />
-        {telemetry.lidar.ranges.map((r, i) => (
+        {scan.ranges.map((r, i) => r === null ? null : (
           <circle
             key={i}
             cx={
               160 +
-              Math.cos((i * Math.PI * 2) / telemetry.lidar.ranges.length) *
+              Math.cos((scan.angleMin ?? 0) + i * (scan.angleIncrement ?? Math.PI * 2 / scan.ranges.length)) *
                 r *
                 26
             }
             cy={
               135 +
-              Math.sin((i * Math.PI * 2) / telemetry.lidar.ranges.length) *
+              -Math.sin((scan.angleMin ?? 0) + i * (scan.angleIncrement ?? Math.PI * 2 / scan.ranges.length)) *
                 r *
                 26
             }

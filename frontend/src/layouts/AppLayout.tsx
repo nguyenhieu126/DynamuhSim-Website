@@ -204,7 +204,7 @@ export function AppLayout() {
                   <p>
                     {mode === "demo"
                       ? "Demo environment active. All events are examples."
-                      : "Live control is locked pending verified integration."}
+                      : snapshot?.status.controlVerified ? "Operator authentication and fresh ownership required for Live control." : "Live control is locked pending operator safety acceptance."}
                   </p>
                   <NavLink
                     to="/ai-monitoring"
@@ -220,10 +220,10 @@ export function AppLayout() {
         <main>
           <div className={`environment-bar ${mode}`}>
             <span>
-              <b>{mode === "demo" ? "DEMO MODE" : "LIVE MODE · READ ONLY"}</b>{" "}
+              <b>{mode === "demo" ? "DEMO MODE" : snapshot?.status.controlVerified ? "LIVE MODE · OPERATOR GATED" : "LIVE MODE · READ ONLY"}</b>{" "}
               {mode === "demo"
                 ? "Simulated telemetry and reference imagery. Hardware & ROS 2 unavailable."
-                : "Only backend-confirmed data is displayed. Movement is disabled."}
+                : snapshot?.status.controlVerified ? "Measured telemetry. Movement requires authenticated operator ownership." : "Only backend-confirmed data is displayed. Movement is disabled."}
             </span>
             <label>
               Data source{" "}

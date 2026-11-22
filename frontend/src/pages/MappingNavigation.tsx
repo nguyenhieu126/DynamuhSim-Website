@@ -14,9 +14,10 @@ import { useRobot } from "../contexts/RobotContext";
 import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
+import { operatorControl } from "../services/control";
 import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
-  const { mode, telemetry: t, owner, claim } = useRobot();
+  const { mode, telemetry: t, owner, claim, authenticated, snapshot } = useRobot();
   const [view, setView] = useState("map");
   const [goal, setGoal] = useState<RobotPose>({ x: 7.5, y: 4.2, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
@@ -31,7 +32,12 @@ export default function MappingNavigation() {
     [],
   );
   const start = () => {
-    if (mode !== "demo" || owner === "manual") return;
+    if (mode === "live") {
+      if (owner !== "autonomous" || !t?.navigation.goalSubmissionEnabled) return;
+      void operatorControl.goal(goal).then(result=>setFeedback(result.message)).catch(e=>setFeedback(String(e)));
+      return;
+    }
+    if (owner === "manual") return;
     if (
       ![goal.x, goal.y, goal.yaw].every(Number.isFinite) ||
       Math.abs(goal.x) > 20 ||
@@ -48,6 +54,7 @@ export default function MappingNavigation() {
     );
   };
   const cancel = () => {
+    if (mode === "live") void operatorControl.cancelGoal().then(r=>setFeedback(r.message)).catch(e=>setFeedback(String(e)));
     setStaged(null);
     claim(null);
     setFeedback("Demo goal canceled. No hardware command sent.");
@@ -120,7 +127,7 @@ export default function MappingNavigation() {
                     LiDAR View
                   </button>
                 </div>
-                <Badge>{mode === "demo" ? "lab_map.demo" : "No map"}</Badge>
+                <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
               </>
             }
           >
@@ -131,8 +138,8 @@ export default function MappingNavigation() {
               <span>▧ Unknown</span>
               <span className="red-text">• LiDAR points</span>
               <span className="blue-text">▲ Robot pose</span>
-              <span className="green-text">━ Trajectory</span>
-              <span className="blue-text">┄ Planned path · ◉ Goal</span>
+              {mode === "demo" && <span className="green-text">━ Trajectory</span>}
+              {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
             </div>
           </Card>
           <div className="card map-status">
@@ -143,7 +150,7 @@ export default function MappingNavigation() {
                 <b>
                   {mode === "demo"
                     ? "384 × 384 @ 0.05 m/cell · demo"
-                    : "N/A · no occupancy grid received"}
+                    : t?.map ? `${t.map.width} × ${t.map.height} @ ${t.map.resolution} m/cell · ${t.map.frame}` : "N/A · no occupancy grid received"}
                 </b>
               </span>
             </div>
@@ -169,7 +176,7 @@ export default function MappingNavigation() {
                 <div key={k}>
                   <span>{["X (m)", "Y (m)", "Yaw (°)"][i]}</span>
                   <strong className="mono">
-                    {num(t?.pose[k], i === 2 ? 1 : 3)}
+                    {num(t?.pose?.[k], i === 2 ? 1 : 3)}
                   </strong>
                 </div>
               ))}
@@ -180,7 +187,7 @@ export default function MappingNavigation() {
             icon={Compass}
             action={
               <Badge tone={staged ? "purple" : "neutral"}>
-                {staged ? "Demo goal staged" : "Idle / unavailable"}
+                {staged ? "Demo goal staged" : mode === "demo" ? "Idle / unavailable" : t?.navigation.status ?? "Unavailable"}
               </Badge>
             }
           >
@@ -188,10 +195,11 @@ export default function MappingNavigation() {
               <li className={staged ? "done" : ""}>
                 Goal {staged ? "staged locally" : "not requested"}
               </li>
-              <li>Path planner · unavailable</li>
-              <li>Nav2 execution · unavailable</li>
+              <li>Path planner · {t?.navigation.plannedPath?.length ? "observed path" : "unavailable"}</li>
+              <li>Nav2 execution · {mode === "live" ? t?.navigation.status ?? "unavailable" : "unavailable"}</li>
               <li>Goal reached · not confirmed</li>
             </ol>
+            {mode === "live" && <p className="small muted">Map TF pose: {t?.navigation.poseAvailable ? "available" : "N/A"} · Localization: {t?.navigation.localized ? "AMCL covariance accepted" : "unverified"} · Active goal: {t?.navigation.activeGoalId ?? "N/A"} · Cancellation: {t?.navigation.cancellation ?? "N/A"}. Distance remaining: {num(t?.navigation.distanceRemaining, 2, "m")} · Result: {t?.navigation.result ?? "N/A"}. {t?.navigation.goalSubmissionEnabled ? "Operator goal gate ready" : "Goal submission locked"}.</p>}
             {staged && (
               <p className="mono small">
                 Demo goal: ({staged.x}, {staged.y}, {staged.yaw}°)
@@ -212,21 +220,22 @@ export default function MappingNavigation() {
                     onChange={(e) =>
                       setGoal({ ...goal, [k]: e.target.valueAsNumber })
                     }
-                    disabled={mode !== "demo"}
+                    disabled={mode !== "demo" && !t?.navigation.goalSubmissionEnabled}
                   />
                 </label>
               ))}
             </div>
+            {mode === "live" && <Button disabled={!authenticated || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
             <div className="button-row">
               <Button
                 variant="primary"
-                disabled={mode !== "demo" || owner === "manual"}
+                disabled={mode === "demo" ? owner === "manual" : !t?.navigation.goalSubmissionEnabled}
                 onClick={start}
               >
                 <Play size={16} />
-                Preview Goal
+                {mode === "demo" ? "Preview Goal" : "Send verified goal"}
               </Button>
-              <Button disabled={!staged} onClick={cancel}>
+              <Button disabled={mode === "demo" ? !staged : owner !== "autonomous"} onClick={cancel}>
                 <X size={16} />
                 Cancel Goal
               </Button>

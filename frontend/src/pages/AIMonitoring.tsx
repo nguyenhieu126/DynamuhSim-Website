@@ -140,7 +140,7 @@ export default function AIMonitoring() {
   const { mode, telemetry } = useRobot();
   const [selected, setSelected] = useState(1);
   const [filter, setFilter] = useState("all");
-  const tracks = telemetry?.tracks;
+  const tracks = mode === "demo" || telemetry?.aiAvailable ? telemetry?.tracks : undefined;
   const target = tracks?.find((o) => o.id === selected);
   const demo = mode === "demo";
   return (

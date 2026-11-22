@@ -66,53 +66,54 @@ export function parseSnapshot(value: unknown): Snapshot {
     )
   )
     throw new Error("Invalid event frame");
+  if (v.sensors) for (const h of Object.values(v.sensors)) {
+    if (!h || typeof h.valid !== "boolean" || typeof h.available !== "boolean" ||
+      typeof h.reason !== "string" || (h.ageMs !== null && (typeof h.ageMs !== "number" || !Number.isFinite(h.ageMs) || h.ageMs < 0)))
+      throw new Error("Invalid sensor health");
+  }
+  if (v.control && (
+    ![v.control.enabled,v.control.ready,v.control.outputZeroObserved,v.control.physicalStopConfirmed].every(x=>typeof x === "boolean") ||
+    !["OFFLINE","STOPPED","MANUAL","AUTONOMOUS","FAULT"].includes(v.control.state) ||
+    !Array.isArray(v.control.limits) || v.control.limits.length !== 3 || v.control.limits.some(x=>!Number.isFinite(x) || x<=0)))
+    throw new Error("Invalid control readiness");
   const t = v.telemetry;
   if (t) {
     const finite = (ns: unknown[]) =>
       ns.every((n) => typeof n === "number" && Number.isFinite(n));
     if (
-      !t.velocity ||
-      !t.commanded ||
-      !t.pose ||
-      !t.imu ||
-      !t.lidar ||
       !t.camera ||
       !t.navigation ||
       !Array.isArray(t.wheels) ||
       !Array.isArray(t.tracks)
     )
       throw new Error("Incomplete telemetry frame");
-    if (
-      !finite([
-        t.velocity.vx,
-        t.velocity.vy,
-        t.velocity.wz,
-        t.commanded.vx,
-        t.commanded.vy,
-        t.commanded.wz,
-        t.pose.x,
-        t.pose.y,
-        t.pose.yaw,
-      ]) ||
-      ![t.imu.acceleration, t.imu.angular, t.imu.orientation].every(
-        (a) => Array.isArray(a) && a.length === 3 && finite(a),
-      )
-    )
-      throw new Error("Invalid velocity, pose or IMU data");
-    if (
-      !Array.isArray(t.lidar.ranges) ||
-      t.lidar.ranges.length > 20000 ||
-      !finite(t.lidar.ranges) ||
-      !finite([t.lidar.rate, t.lidar.min, t.lidar.max, t.lidar.nearest]) ||
-      t.wheels.length !== 4 ||
-      new Set(t.wheels.map((w) => w.wheel)).size !== 4 ||
-      t.wheels.some(
-        (w) =>
-          !["FL", "FR", "RL", "RR"].includes(w.wheel) ||
-          !finite([w.rpm, w.velocity]),
-      )
-    )
-      throw new Error("Invalid LiDAR or wheel data");
+    const vector = (a: unknown) => Array.isArray(a) && a.length === 3 && finite(a);
+    for (const velocity of [t.velocity, t.commanded])
+      if (velocity != null && !finite([velocity.vx, velocity.vy, velocity.wz]))
+        throw new Error("Invalid velocity");
+    for (const pose of [t.pose, t.odomPose, t.navigation.goal])
+      if (pose != null && !finite([pose.x, pose.y, pose.yaw]))
+        throw new Error("Invalid pose");
+    if (t.imu && (!vector(t.imu.acceleration) || !vector(t.imu.angular) ||
+      (t.imu.orientation != null && !vector(t.imu.orientation))))
+      throw new Error("Invalid IMU data");
+    if (t.lidar && (!Array.isArray(t.lidar.ranges) || t.lidar.ranges.length > 20000 ||
+      !t.lidar.ranges.every(r => r === null || finite([r])) ||
+      !finite([t.lidar.min, t.lidar.max]) ||
+      ![t.lidar.rate, t.lidar.nearest, t.lidar.angleMin, t.lidar.angleIncrement].every(n => n == null || finite([n]))))
+      throw new Error("Invalid LiDAR data");
+    if ((t.wheels.length !== 0 && t.wheels.length !== 4) ||
+      new Set(t.wheels.map(w => w.wheel)).size !== t.wheels.length ||
+      t.wheels.some(w => !["FL", "FR", "RL", "RR"].includes(w.wheel) || !finite([w.rpm, w.velocity])))
+      throw new Error("Invalid wheel data");
+    if (t.navigation.plannedPath && (!Array.isArray(t.navigation.plannedPath) || t.navigation.plannedPath.length > 2000 ||
+      t.navigation.plannedPath.some(p=>!finite([p.x,p.y,p.yaw])))) throw new Error("Invalid planned path");
+    if (t.map && (!Number.isInteger(t.map.width) || !Number.isInteger(t.map.height) ||
+      t.map.width <= 0 || t.map.height <= 0 || t.map.frame !== "map" ||
+      !finite([t.map.resolution, t.map.origin?.x, t.map.origin?.y, t.map.origin?.yaw]) || t.map.resolution <= 0 ||
+      !Array.isArray(t.map.cells) || t.map.cells.length > 262144 || t.map.cells.length !== t.map.width*t.map.height ||
+      t.map.cells.some(c => !Number.isInteger(c) || c < -1 || c > 100)))
+      throw new Error("Invalid occupancy grid");
     if (
       typeof t.camera.rgb !== "boolean" ||
       typeof t.camera.depth !== "boolean" ||
@@ -162,23 +163,25 @@ export function parseSnapshot(value: unknown): Snapshot {
 export const liveProvider: RobotDataProvider = {
   subscribe(onData, onError) {
     let closed = false;
+    let failures = 0;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
     let abort: AbortController | undefined;
     const accept = (data: unknown) => {
       const snapshot = parseSnapshot(data);
-      if (snapshot.source !== "live")
-        throw new Error(
-          snapshot.source === "demo"
-            ? "Backend is in DEMO mode. A verified live adapter is required."
-            : "Backend available; hardware/ROS adapter unavailable.",
-        );
+      if (snapshot.source === "demo")
+        throw new Error("Backend is in DEMO mode. Select jetson_ros explicitly on the backend.");
       const age = Date.now() - Date.parse(snapshot.timestamp);
       if (age > 5000 || age < -5000)
         throw new Error(
           "Telemetry is stale or backend clock differs by more than 5 seconds.",
         );
-      if (!closed) onData(snapshot);
+      if (snapshot.telemetry?.camera && API_BASE) {
+        const camera = snapshot.telemetry.camera;
+        if (camera.rgbUrl?.startsWith("/")) camera.rgbUrl = API_BASE + camera.rgbUrl;
+        if (camera.depthUrl?.startsWith("/")) camera.depthUrl = API_BASE + camera.depthUrl;
+      }
+      if (!closed) { failures = 0; onData(snapshot); }
     };
     const connect = async () => {
       abort = new AbortController();
@@ -214,7 +217,7 @@ export const liveProvider: RobotDataProvider = {
         socket.onclose = () => {
           if (!closed) {
             onError("Telemetry disconnected. No motion will resume.");
-            retry = window.setTimeout(connect, 3000);
+            retry = window.setTimeout(connect, Math.min(8000, 500 * 2 ** Math.min(++failures, 4)));
           }
         };
       } catch (error) {
@@ -222,7 +225,7 @@ export const liveProvider: RobotDataProvider = {
           onError(
             error instanceof Error ? error.message : "Backend unavailable",
           );
-          retry = window.setTimeout(connect, 3000);
+          retry = window.setTimeout(connect, Math.min(8000, 500 * 2 ** Math.min(++failures, 4)));
         }
       } finally {
         window.clearTimeout(timeout);
@@ -237,9 +240,14 @@ export const liveProvider: RobotDataProvider = {
     };
   },
   async requestStop() {
-    // No verified control/STOP endpoint exists. Never turn a local click into a physical acknowledgment.
-    throw new Error(
-      "STOP NOT ACKNOWLEDGED: no verified physical STOP endpoint is configured. Use the physical emergency stop.",
-    );
+    try {
+      const response = await fetch(`${API_BASE}/api/control/stop`, { method: "POST", signal: AbortSignal.timeout(3000) });
+      if (!response.ok) throw new Error("Unavailable");
+      const result = await response.json();
+      return { acknowledged: false, simulated: false,
+        message: `STOP NOT ACKNOWLEDGED: ${typeof result.message === "string" ? result.message : "Physical STOP unconfirmed."}` };
+    } catch {
+      throw new Error("STOP NOT ACKNOWLEDGED: backend unavailable; use physical emergency stop.");
+    }
   },
 };

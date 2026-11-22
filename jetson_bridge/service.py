@@ -1,0 +1,186 @@
+"""Native authenticated Jetson service. Read-only unless operator activates gates."""
+import asyncio
+import hmac
+import os
+import time
+from collections import deque
+from contextlib import asynccontextmanager
+from threading import Thread, Lock
+from typing import Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from pydantic import Field
+from backend.app.schemas.robot import Model
+from .telemetry import TelemetryCache
+from .camera import CameraFrames
+from .runtime import ControlRuntime
+
+
+class Claim(Model):
+    source: Literal['manual','autonomous']
+
+
+class Heartbeat(Model):
+    lease: str = Field(min_length=32,max_length=128)
+    sequence: int = Field(strict=True,ge=1)
+    expiresAtMs: float
+
+
+class Command(Heartbeat):
+    vx: float = Field(strict=True)
+    vy: float = Field(strict=True)
+    wz: float = Field(strict=True)
+
+
+class Goal(Model):
+    lease: str = Field(min_length=32,max_length=128)
+    x: float = Field(ge=-100,le=100)
+    y: float = Field(ge=-100,le=100)
+    yaw: float = Field(ge=-180,le=180)
+
+
+def flag(name):
+    return os.getenv(name, 'false').lower() == 'true'
+
+
+def create_app(cache=None, token=None, native=False, runtime=None, cameras=None):
+    secret = token if token is not None else os.getenv('PBL6_BRIDGE_TOKEN','')
+    if len(secret) < 32:
+        raise ValueError('Set a random PBL6_BRIDGE_TOKEN of at least 32 characters')
+    enabled = flag('PBL6_ENABLE_LIVE_CONTROL')
+    if enabled and not flag('PBL6_SAFETY_ACCEPTED'):
+        raise ValueError('Operator must complete safety acceptance before enabling output')
+    state = cache or TelemetryCache()
+    control = runtime or ControlRuntime(state)
+    frames = cameras or CameraFrames(state)
+    requests, rate_lock = deque(maxlen=60), Lock()
+
+    @asynccontextmanager
+    async def lifespan(app):
+        if not native:
+            yield
+            return
+        import rclpy
+        from rclpy.executors import MultiThreadedExecutor
+        from .ros_node import RosTelemetryNode
+        from .navigation import NavigationAdapter
+        rclpy.init()
+        node = RosTelemetryNode(state, frames)
+        executor = MultiThreadedExecutor(num_threads=2)
+        executor.add_node(node)
+        if enabled:
+            from dynamuhsim_control.ros_node import CommandOwner
+            control.node = CommandOwner(enable_output=True)
+            def sensors_ready():
+                snap = state.snapshot()
+                return snap.status.hardwareConnected and all(snap.sensors[k].valid for k in ('imu','encoders'))
+            control.node.readiness_check = sensors_ready
+            executor.add_node(control.node)
+            control.navigation = NavigationAdapter(node,state,control.node.policy,flag('PBL6_ENABLE_NAVIGATION'))
+            state.navigation_enabled = flag('PBL6_ENABLE_NAVIGATION')
+            node.create_timer(.1, control.sync)
+        frames.start()
+        thread = Thread(target=executor.spin,daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            control.stop()
+            if control.node:
+                control.node.close()
+            frames.close()
+            state.ros_ok = False
+            executor.shutdown(timeout_sec=3)
+            thread.join(timeout=3)
+            if control.node:
+                control.node.destroy_node()
+            node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+
+    async def auth(request: Request, authorization: str = Header(default='')):
+        if not hmac.compare_digest(authorization.encode(),('Bearer '+secret).encode()):
+            raise HTTPException(401,'Unauthorized',headers={'WWW-Authenticate':'Bearer'})
+        if request.url.path == '/control/stop':
+            return
+        with rate_lock:
+            now = time.monotonic()
+            while requests and now-requests[0] >= 1:
+                requests.popleft()
+            if len(requests) >= 60:
+                raise HTTPException(429,'Bridge rate limit exceeded')
+            requests.append(now)
+
+    def operation(function, *args):
+        try:
+            return function(*args)
+        except PermissionError as error:
+            raise HTTPException(423,str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from error
+
+    app=FastAPI(title='PBL6 Jetson bridge',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app.state.control=control
+
+    @app.get('/health',dependencies=[Depends(auth)])
+    def health():
+        return {'status':'ok','rosConnected':state.snapshot().status.rosConnected,'physical_control_enabled':enabled}
+
+    @app.get('/ready',dependencies=[Depends(auth)])
+    def ready():
+        control.sync()
+        snap=state.snapshot()
+        return {'telemetryReady':snap.status.rosConnected,'deviceReady':snap.status.hardwareConnected,
+                'control':snap.control,'navigation':snap.telemetry.navigation if snap.telemetry else None}
+
+    @app.get('/snapshot',dependencies=[Depends(auth)])
+    def snapshot():
+        control.sync()
+        return state.snapshot().model_dump(mode='json')
+
+    @app.get('/camera/{channel}',dependencies=[Depends(auth)])
+    def camera(channel: Literal['rgb','depth']):
+        data=frames.read(channel)
+        if data is None:
+            raise HTTPException(503,'Fresh camera preview unavailable')
+        return Response(data,media_type='image/jpeg',headers={'Cache-Control':'no-store'})
+
+    @app.post('/control/stop',dependencies=[Depends(auth)])
+    def stop():
+        return control.stop()
+
+    @app.post('/control/claim',dependencies=[Depends(auth)])
+    def claim(body:Claim):
+        return operation(control.claim,body.source)
+
+    @app.post('/control/command',dependencies=[Depends(auth)])
+    def command(body:Command):
+        return operation(control.command,body)
+
+    @app.post('/control/heartbeat',dependencies=[Depends(auth)])
+    def heartbeat(body:Heartbeat):
+        return operation(control.command,body,True)
+
+    @app.post('/navigation/goal',dependencies=[Depends(auth)])
+    def goal(body:Goal):
+        if not control.navigation:
+            raise HTTPException(423,'Navigation disabled')
+        return operation(control.navigation.submit,body.lease,body.x,body.y,body.yaw)
+
+    @app.post('/navigation/cancel',dependencies=[Depends(auth)])
+    def cancel():
+        return control.stop()
+
+    return app
+
+
+if __name__=='__main__':
+    import uvicorn
+    import ipaddress
+    host=os.getenv('PBL6_BRIDGE_HOST','127.0.0.1')
+    address=ipaddress.ip_address(host)
+    if address.is_unspecified or not (address.is_private or address.is_loopback):
+        raise SystemExit('Bind to loopback or a specific trusted LAN address')
+    if os.getenv('ROS_DISTRO')!='jazzy':
+        raise SystemExit('Source the verified ROS 2 Jazzy environment')
+    uvicorn.run(create_app(native=True),host=host,port=int(os.getenv('PBL6_BRIDGE_PORT','8765')),workers=1,limit_concurrency=32)

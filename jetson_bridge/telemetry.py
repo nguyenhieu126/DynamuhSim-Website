@@ -1,0 +1,215 @@
+"""Bounded latest-value cache and ROS message conversion, testable without ROS."""
+import math
+import time
+from datetime import datetime, timezone
+from threading import RLock
+
+from backend.app.schemas.robot import (
+    BridgeInfo, ControlStatus, Camera, IMU, Lidar, Navigation, OccupancyGrid, Pose, RobotEvent,
+    RobotStatus, SensorHealth, Snapshot, Telemetry, Velocity, Wheel,
+)
+
+TOPICS = {
+    "diagnostics": ("/dynamuhsim/diagnostics", "diagnostic_msgs/msg/DiagnosticArray", 3.0),
+    "imu": ("/dynamuhsim/imu/data_raw", "sensor_msgs/msg/Imu", .5),
+    "encoders": ("/dynamuhsim/joint_states", "sensor_msgs/msg/JointState", .5),
+    "lidar": ("/scan", "sensor_msgs/msg/LaserScan", 1.0),
+    "odom": ("/odom", "nav_msgs/msg/Odometry", 1.0),
+    "map": ("/map", "nav_msgs/msg/OccupancyGrid", 300.0),
+    "tf": ("/tf", "tf2_msgs/msg/TFMessage", 2.0),
+    "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
+    "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
+    "localization": ("/amcl_pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 2.0),
+    "path": ("/plan", "nav_msgs/msg/Path", 2.0),
+    "feedback": ("/navigate_to_pose/_action/feedback", "nav2_msgs/action/NavigateToPose_FeedbackMessage", 2.0),
+    "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
+}
+JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
+DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
+             "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
+             "applied_pwm_FL", "applied_pwm_FR", "applied_pwm_RL", "applied_pwm_RR", "transport"}
+
+
+def iso(stamp):
+    return datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+
+
+def vector(v):
+    values = (float(v.x), float(v.y), float(v.z))
+    if not all(math.isfinite(x) for x in values):
+        raise ValueError("Non-finite vector")
+    return values
+
+
+def euler(q):
+    x, y, z, w = (float(getattr(q, axis)) for axis in "xyzw")
+    norm = x*x+y*y+z*z+w*w
+    if not math.isfinite(norm) or abs(norm-1) > .05:
+        raise ValueError("Invalid quaternion")
+    return (math.degrees(math.atan2(2*(w*x+y*z), 1-2*(x*x+y*y))),
+            math.degrees(math.asin(max(-1., min(1., 2*(w*y-z*x))))),
+            math.degrees(math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))))
+
+
+def pose(p):
+    return Pose(x=p.position.x, y=p.position.y, yaw=euler(p.orientation)[2])
+
+
+class TelemetryCache:
+    def __init__(self, clock=time.monotonic, wall=time.time):
+        self.clock, self.wall = clock, wall
+        self.lock = RLock()
+        self.samples = {}
+        self.discovery = {}
+        self.nodes = []
+        self.ros_ok = False
+        self.graph_at = self.clock()
+        self.nav2 = False
+        self.navigation_result = None
+        self.domain = None
+        self.control = ControlStatus()
+        self.commanded = None
+        self.navigation_enabled = False
+        self.radius = .031  # inspected hardware revision; output wheel radius, metres
+
+    def invalidate(self, key, reason):
+        with self.lock:
+            self.samples.pop(key, None)
+            self.discovery[key] = reason
+
+    def store(self, key, data, stamp=None, require_stamp=True):
+        epoch = None
+        if stamp is not None:
+            epoch = float(stamp.sec) + float(stamp.nanosec)/1e9
+        if epoch is not None and (not math.isfinite(epoch) or epoch > self.wall()+1):
+            raise ValueError("Invalid/future ROS timestamp")
+        initial_age = max(0., self.wall()-epoch) if epoch and epoch > 0 else 0.
+        if require_stamp and (not epoch or epoch <= 0 or epoch > self.wall()+1):
+            raise ValueError("Missing/unsynchronized ROS timestamp")
+        with self.lock:
+            self.samples[key] = (data, self.clock(), initial_age, epoch or self.wall(), "ros" if epoch and epoch > 0 else "receipt")
+
+    def receive(self, key, msg):
+        try:
+            stamp = getattr(getattr(msg, "header", None), "stamp", None)
+            if key == "diagnostics":
+                entries = [s for s in msg.status if s.name == "dynamuhsim_base" and s.hardware_id == "esp32-s3"]
+                if len(entries) != 1:
+                    raise ValueError("Expected ESP32 dynamuhsim_base diagnostics")
+                data = {v.key: str(v.value)[:256] for v in entries[0].values if v.key in DIAG_KEYS}
+            elif key == "imu":
+                orientation = None if msg.orientation_covariance[0] == -1 else euler(msg.orientation)
+                data = IMU(acceleration=vector(msg.linear_acceleration), angular=vector(msg.angular_velocity), orientation=orientation)
+            elif key == "encoders":
+                if len(set(msg.name)) != len(msg.name) or any(n not in msg.name for n in JOINTS):
+                    raise ValueError("Missing/duplicate wheel joints")
+                data = []
+                for label, name in zip(("FL", "FR", "RL", "RR"), JOINTS):
+                    i = msg.name.index(name)
+                    angular = float(msg.velocity[i])
+                    data.append(Wheel(wheel=label, angularVelocity=angular, position=msg.position[i],
+                                      rpm=angular*60/(2*math.pi), velocity=angular*self.radius))
+            elif key == "lidar":
+                if not 0 < len(msg.ranges) <= 20000 or not 0 < msg.range_min < msg.range_max:
+                    raise ValueError("Invalid scan bounds")
+                ranges = [float(r) if math.isfinite(r) and msg.range_min <= r <= msg.range_max else None for r in msg.ranges]
+                data = Lidar(ranges=ranges, min=msg.range_min, max=msg.range_max,
+                             rate=1/msg.scan_time if msg.scan_time > 0 else None,
+                             nearest=min((r for r in ranges if r is not None), default=None),
+                             angleMin=msg.angle_min, angleIncrement=msg.angle_increment, frame=msg.header.frame_id)
+            elif key == "odom":
+                v = vector(msg.twist.twist.linear)
+                a = vector(msg.twist.twist.angular)
+                data = (Velocity(vx=v[0], vy=v[1], wz=a[2]), pose(msg.pose.pose))
+            elif key == "map":
+                info = msg.info
+                if msg.header.frame_id != "map" or len(msg.data) != info.width*info.height or any(c < -1 or c > 100 for c in msg.data):
+                    raise ValueError("Invalid or unsupported map frame/grid")
+                data = OccupancyGrid(width=info.width, height=info.height, resolution=info.resolution,
+                                     origin=pose(info.origin), frame=msg.header.frame_id, cells=list(msg.data))
+            elif key == "localization":
+                covariance = msg.pose.covariance
+                if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
+                    raise ValueError("Invalid map localization")
+                # Conservative acceptance; TF alone never proves AMCL convergence.
+                data = 0 <= covariance[0] <= .25 and 0 <= covariance[7] <= .25 and 0 <= covariance[35] <= .10
+            elif key == "path":
+                if msg.header.frame_id != "map" or len(msg.poses) > 2000:
+                    raise ValueError("Unsupported planned path")
+                data = [pose(p.pose) for p in msg.poses]
+            elif key == "feedback":
+                feedback = msg.feedback
+                if not math.isfinite(feedback.distance_remaining) or feedback.distance_remaining < 0:
+                    raise ValueError("Invalid navigation feedback")
+                data = {"distanceRemaining": feedback.distance_remaining,
+                        "navigationTime": feedback.navigation_time.sec + feedback.navigation_time.nanosec/1e9}
+            elif key == "navigation":
+                # Status is observed, never synthesized from a submitted HTTP request.
+                statuses = sorted(msg.status_list, key=lambda s: (s.goal_info.stamp.sec, s.goal_info.stamp.nanosec))
+                current = statuses[-1] if statuses else None
+                states = {0: "Unknown", 1: "Accepted", 2: "Executing", 3: "Canceling", 4: "Succeeded", 5: "Canceled", 6: "Aborted"}
+                data = {"status": states.get(current.status, "Unknown") if current else "No observed goal",
+                        "activeGoalId": bytes(current.goal_info.goal_id.uuid).hex() if current and current.status in (1, 2, 3) else None,
+                        "cancellation": "Observed canceled" if current and current.status == 5 else "Not confirmed"}
+            else:
+                return
+            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback"))
+            with self.lock:
+                self.discovery[key] = ""
+        except (ValueError, TypeError, AttributeError, IndexError, OverflowError) as error:
+            self.invalidate(key, str(error))
+
+    def snapshot(self, robot="PBL6-01"):
+        with self.lock:
+            ros_ok = self.ros_ok and self.clock()-self.graph_at <= 3
+            health, data = {}, {}
+            for key, (topic, kind, ttl) in TOPICS.items():
+                sample = self.samples.get(key)
+                age = max(0., self.clock()-sample[1]+sample[2]) if sample else None
+                valid = ros_ok and sample is not None and age <= ttl and not self.discovery.get(key)
+                health[key] = SensorHealth(available=sample is not None or self.discovery.get(key) == "",
+                    valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",
+                    ageMs=age*1000 if age is not None else None,
+                    state="LIVE" if valid else "STALE" if sample else "UNAVAILABLE",
+                    reason="OK" if valid else self.discovery.get(key) or ("Stale data" if sample else "No data received"), topic=topic, type=kind)
+                if valid:
+                    data[key] = sample[0]
+            diag = data.get("diagnostics", {})
+            connected = diag.get("agent_connected") == "true"
+            # A fresh diagnostic sample is not a fresh IMU/encoder sample.
+            if diag.get("encoder_available", "").split(" ")[0] != "ready":
+                data.pop("encoders", None)
+                health["encoders"].valid = False
+                health["encoders"].state = "UNAVAILABLE"
+                health["encoders"].reason = "Encoder unavailable or uncalibrated"
+            if diag.get("imu_initialized") == "false":
+                data.pop("imu", None)
+                health["imu"].valid = False
+                health["imu"].state = "UNAVAILABLE"
+                health["imu"].reason = "IMU not initialized"
+            odom = data.get("odom")
+            status = RobotStatus(state="STOPPED" if connected else "OFFLINE", robot=robot,
+                rosConnected=ros_ok, hardwareConnected=connected, dataState="LIVE" if connected else "OFFLINE",
+                moving=bool(any(abs(v) > .001 for v in (odom[0].vx, odom[0].vy, odom[0].wz))) if odom else None)
+            nav = dict(data.get("navigation", {}))
+            nav.update(data.get("feedback", {}))
+            nav["result"] = self.navigation_result
+            nav["plannedPath"] = data.get("path", [])
+            nav["pathFrame"] = "map" if "path" in data else None
+            nav["goalSubmissionEnabled"] = self.navigation_enabled and self.control.ready and self.control.state == "AUTONOMOUS" and bool(data.get("localization")) and "tf" in data and "map" in data and self.nav2
+            camera = Camera(rgb="rgb" in data, depth="depth" in data,
+                rgbUrl=f"/api/camera/rgb?v={health['rgb'].updatedAt}" if "rgb" in data else None,
+                depthUrl=f"/api/camera/depth?v={health['depth'].updatedAt}" if "depth" in data else None)
+            status.controlVerified = self.control.enabled and self.control.ready
+            status.ownership = self.control.state.lower() if self.control.state in ("MANUAL", "AUTONOMOUS") else None
+            if self.control.enabled:
+                status.state = self.control.state
+            telemetry = Telemetry(commanded=self.commanded if self.control.enabled else None, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
+                camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
+                navigation=Navigation(mapping=False, localized=bool(data.get("localization")), poseAvailable="tf" in data,
+                    nav2=ros_ok and self.nav2, **nav))
+            errors = [RobotEvent(id=key, time=iso(self.wall()), level="warning", title=f"{key}: unavailable",
+                       detail=h.reason) for key, h in health.items() if not h.valid]
+            return Snapshot(source="live", timestamp=iso(self.wall()), status=status, telemetry=telemetry,
+                control=self.control.model_copy(deep=True), sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=self.domain,
+                nodes=self.nodes[:256], diagnostics=diag), events=errors)

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { Badge, Card, DataTable, num } from "../components/common/UI";
 import { TelemetryChart } from "../components/charts/TelemetryChart";
+import { HardwareDiagnostics } from "../components/robot/HardwareDiagnostics";
 import { LidarView } from "../components/mapping/LidarView";
 import { CameraViewer } from "../components/camera/CameraViewer";
 const ranges = [
@@ -87,19 +88,19 @@ export default function SensorsTelemetry() {
               <dl>
                 <div>
                   <dt>Range</dt>
-                  <dd>{t ? `${t.lidar.min}–${t.lidar.max} m` : "N/A"}</dd>
+                  <dd>{t?.lidar ? `${t.lidar.min}–${t.lidar.max} m` : "N/A"}</dd>
                 </div>
                 <div>
                   <dt>Scan rate</dt>
-                  <dd>{num(t?.lidar.rate, 1, "Hz")}</dd>
+                  <dd>{num(t?.lidar?.rate, 1, "Hz")}</dd>
                 </div>
                 <div>
                   <dt>Points / scan</dt>
-                  <dd>{t?.lidar.ranges.length ?? "N/A"}</dd>
+                  <dd>{t?.lidar?.ranges.length ?? "N/A"}</dd>
                 </div>
                 <div>
                   <dt>FOV</dt>
-                  <dd>{t ? "360°" : "N/A"}</dd>
+                  <dd>{mode === "demo" ? "360°" : t?.lidar?.angleIncrement ? num(Math.abs(t.lidar.angleIncrement) * Math.max(0, t.lidar.ranges.length - 1) * 180 / Math.PI, 1, "°") : "N/A"}</dd>
                 </div>
               </dl>
             </div>
@@ -164,32 +165,33 @@ export default function SensorsTelemetry() {
         <Card title="Sensor Health" icon={Activity}>
           <dl>
             {["LiDAR", "Depth Camera", "IMU (ICM-20948)", "Encoders (×4)"].map(
-              (name) => (
+              (name, i) => (
                 <div key={name}>
                   <dt>{name}</dt>
                   <dd>
                     <Badge tone="neutral">
-                      {mode === "demo" ? "Not connected" : "Unverified"}
+                      {mode === "demo" ? "Not connected" : snapshot?.sensors?.[["lidar", "camera", "imu", "encoders"][i]]?.valid ? "Fresh" : "N/A"}
                     </Badge>
                   </dd>
                 </div>
               ),
             )}
           </dl>
+          <HardwareDiagnostics />
         </Card>
         <Card title="ROS 2 Node Status" icon={Cpu}>
           <dl>
-            {[
+            {(mode === "live" ? snapshot?.bridge?.nodes ?? [] : [
               "slam_toolbox",
               "nav2_controller",
               "detect_tracking",
               "micro_ros_agent",
               "robot_state_publisher",
-            ].map((name) => (
+            ]).map((name) => (
               <div key={name}>
                 <dt className="mono">/{name}</dt>
                 <dd>
-                  <Badge>Unavailable</Badge>
+                  <Badge>{snapshot?.bridge?.nodes.includes(name) ? "Discovered" : "Unavailable"}</Badge>
                 </dd>
               </div>
             ))}
@@ -200,11 +202,11 @@ export default function SensorsTelemetry() {
             columns={["Property", "Value"]}
             rows={[
               ["State", snapshot?.status.state ?? "OFFLINE"],
-              ["Linear velocity", num(t?.velocity.vx, 2, "m/s")],
-              ["Angular velocity", num(t?.velocity.wz, 2, "rad/s")],
+              ["Linear velocity", num(t?.velocity?.vx, 2, "m/s")],
+              ["Angular velocity", num(t?.velocity?.wz, 2, "rad/s")],
               [
                 "Pose (estimated)",
-                t
+                t?.pose
                   ? `(${t.pose.x.toFixed(2)}, ${t.pose.y.toFixed(2)}, ${t.pose.yaw.toFixed(1)}°)`
                   : "N/A",
               ],
