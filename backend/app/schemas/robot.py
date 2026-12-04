@@ -116,7 +116,7 @@ class ControlStatus(Model):
     ready: bool = False
     state: str = "OFFLINE"
     reason: str = "Physical control disabled"
-    limits: tuple[float, float, float] = (.10, .10, .30)
+    limits: tuple[float, float, float] = (.20, .15, .80)
     requestedStopId: str | None = None
     outputZeroObserved: bool = False
     physicalStopConfirmed: bool = False

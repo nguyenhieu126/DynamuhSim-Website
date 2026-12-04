@@ -9,7 +9,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from backend.app.schemas.robot import Pose
-from .telemetry import TOPICS, euler
+from .telemetry import ODOM_TOPICS, TOPICS, euler
 
 
 class RosTelemetryNode(Node):
@@ -51,22 +51,37 @@ class RosTelemetryNode(Node):
                 else:
                     self.cache.invalidate("tf", "TF publisher unavailable or type mismatch")
                 continue
-            infos = self.get_publishers_info_by_topic(topic)
+            target_topic = topic
+            infos = []
+            if key == "odom":
+                for candidate in ODOM_TOPICS:
+                    c_infos = self.get_publishers_info_by_topic(candidate)
+                    if c_infos and all(info.topic_type == kind for info in c_infos):
+                        target_topic = candidate
+                        infos = c_infos
+                        break
+                if not infos:
+                    infos = self.get_publishers_info_by_topic(topic)
+                with self.cache.lock:
+                    self.cache.odom_topic = target_topic
+            else:
+                infos = self.get_publishers_info_by_topic(topic)
             if not infos or any(info.topic_type != kind for info in infos):
                 reason = "Publisher unavailable" if not infos else f"Topic type mismatch; expected {kind}"
                 self.cache.invalidate(key, reason)
                 if key in self.subs:
                     self.destroy_subscription(self.subs.pop(key)[0])
                 continue
-            # Use offered durability for latched maps/action status, best effort for sensors.
+            # Use offered durability/reliability for latched maps/action status, best effort for sensors.
             transient = all(i.qos_profile.durability == DurabilityPolicy.TRANSIENT_LOCAL for i in infos)
-            signature = transient
+            reliable = transient and all(i.qos_profile.reliability == ReliabilityPolicy.RELIABLE for i in infos)
+            signature = (target_topic, transient, reliable)
             if key in self.subs and self.subs[key][1] == signature:
                 continue
             if key in self.subs:
                 self.destroy_subscription(self.subs.pop(key)[0])
             qos = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
-                reliability=ReliabilityPolicy.BEST_EFFORT,
+                reliability=ReliabilityPolicy.RELIABLE if reliable else ReliabilityPolicy.BEST_EFFORT,
                 durability=DurabilityPolicy.TRANSIENT_LOCAL if transient else DurabilityPolicy.VOLATILE)
             package, namespace, name = kind.split("/")
             try:
@@ -75,7 +90,7 @@ class RosTelemetryNode(Node):
                 else:
                     cls = getattr(importlib.import_module(f"{package}.msg"), name)
                 callback = (lambda msg, k=key: self.cameras.submit(k, msg)) if key in ("rgb", "depth") and self.cameras else (lambda msg, k=key: self.cache.receive(k, msg))
-                sub = self.create_subscription(cls, topic, callback, qos)
+                sub = self.create_subscription(cls, target_topic, callback, qos)
                 self.subs[key] = (sub, signature)
                 with self.cache.lock:
                     self.cache.discovery[key] = ""

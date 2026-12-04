@@ -70,7 +70,20 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
         executor.add_node(node)
         if enabled:
             from dynamuhsim_control.ros_node import CommandOwner
-            control.node = CommandOwner(enable_output=True)
+            limits = (
+                float(os.getenv('PBL6_MAX_VX', '0.20')),
+                float(os.getenv('PBL6_MAX_VY', '0.15')),
+                float(os.getenv('PBL6_MAX_WZ', '0.80')),
+            )
+            control.node = CommandOwner(enable_output=True, limits=limits)
+            control.node.in_topic = os.getenv('PBL6_CMD_VEL_IN_TOPIC', control.node.in_topic)
+            control.node.min_vx_active = float(os.getenv('PBL6_MIN_VX_ACTIVE', '0.08'))
+            control.node.min_vy_active = float(os.getenv('PBL6_MIN_VY_ACTIVE', '0.10'))
+            control.node.min_wz_active = float(os.getenv('PBL6_MIN_WZ_ACTIVE', '0.45'))
+            control.node.vx_deadband = float(os.getenv('PBL6_VX_DEADBAND', '0.04'))
+            control.node.vy_deadband = float(os.getenv('PBL6_VY_DEADBAND', '0.04'))
+            control.node.wz_deadband = float(os.getenv('PBL6_WZ_DEADBAND', '0.10'))
+            control.node.preserve_curvature = True
             def sensors_ready():
                 snap = state.snapshot()
                 return snap.status.hardwareConnected and all(snap.sensors[k].valid for k in ('imu','encoders'))

@@ -82,9 +82,9 @@ export function useManualControl(speed: number) {
       if (key) {
         const [x, y, z] = directions[key];
         moveRef.current({
-          vx: (x * (mode === "demo" ? 0.8 : 0.10) * speed) / 100,
-          vy: (y * (mode === "demo" ? 0.8 : 0.10) * speed) / 100,
-          wz: (z * (mode === "demo" ? 1 : 0.30) * speed) / 100,
+          vx: (x * (mode === "demo" ? 0.8 : 0.20) * speed) / 100,
+          vy: (y * (mode === "demo" ? 0.8 : 0.15) * speed) / 100,
+          wz: (z * (mode === "demo" ? 1 : 0.80) * speed) / 100,
         });
       }
     };

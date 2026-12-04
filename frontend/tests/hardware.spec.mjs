@@ -82,7 +82,7 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await page.mouse.up();
   await expect.poll(()=>releases.length).toBeGreaterThan(0);
   await expect(forward).toBeDisabled();
-  expect(commands.every(c=>Math.abs(c.vx)<=.10&&Math.abs(c.vy)<=.10&&Math.abs(c.wz)<=.30)).toBe(true);
+  expect(commands.every(c=>Math.abs(c.vx)<=.20&&Math.abs(c.vy)<=.15&&Math.abs(c.wz)<=.80)).toBe(true);
   expect(commands.every(c=>Number.isInteger(c.sequence)&&Number.isFinite(c.issuedAtMs))).toBe(true);
   await acquire.click();await expect(forward).toBeEnabled();
   disconnect();

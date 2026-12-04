@@ -24,6 +24,7 @@ TOPICS = {
     "feedback": ("/navigate_to_pose/_action/feedback", "nav2_msgs/action/NavigateToPose_FeedbackMessage", 2.0),
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
 }
+ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
@@ -70,6 +71,7 @@ class TelemetryCache:
         self.control = ControlStatus()
         self.commanded = None
         self.navigation_enabled = False
+        self.odom_topic = TOPICS["odom"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
 
     def invalidate(self, key, reason):
@@ -167,11 +169,12 @@ class TelemetryCache:
                 sample = self.samples.get(key)
                 age = max(0., self.clock()-sample[1]+sample[2]) if sample else None
                 valid = ros_ok and sample is not None and age <= ttl and not self.discovery.get(key)
+                resolved_topic = self.odom_topic if key == "odom" else topic
                 health[key] = SensorHealth(available=sample is not None or self.discovery.get(key) == "",
                     valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",
                     ageMs=age*1000 if age is not None else None,
                     state="LIVE" if valid else "STALE" if sample else "UNAVAILABLE",
-                    reason="OK" if valid else self.discovery.get(key) or ("Stale data" if sample else "No data received"), topic=topic, type=kind)
+                    reason="OK" if valid else self.discovery.get(key) or ("Stale data" if sample else "No data received"), topic=resolved_topic, type=kind)
                 if valid:
                     data[key] = sample[0]
             diag = data.get("diagnostics", {})
