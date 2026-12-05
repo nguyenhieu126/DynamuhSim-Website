@@ -211,6 +211,15 @@ def logout(request: Request):
             with request.app.state.database.session() as session, session.begin():
                 existing = session.scalar(select(AuthSession).where(AuthSession.token_hash == digest(token)))
                 if existing and existing.revoked_at is None:
+                    control = getattr(request.app.state, "control", None)
+                    if control is not None:
+                        try:
+                            control.release_auth_session(existing.id)
+                        except Exception:
+                            # Session revocation must proceed even if hardware is unreachable.
+                            # This is not a physical STOP acknowledgment; downstream watchdog remains active.
+                            import logging
+                            logging.getLogger(__name__).warning("Operator release unavailable during logout; hardware STOP unconfirmed.")
                     existing.revoked_at = datetime.now(timezone.utc)
                     session.add(AuthAuditLog(user_id=existing.user_id, event="logout", outcome=AuditOutcome.SUCCESS, context={}))
         except (SQLAlchemyError, DatabaseConfigurationError):

@@ -51,12 +51,14 @@ backend/
   app/{api,core,schemas,services,websocket}/
   tests/
   requirements.txt, requirements-dev.txt, Dockerfile
+jetson_bridge/              # Bridge ROS 2 native, chạy ngoài Docker website
+venv/                       # Python dùng chung cho backend và jetson_bridge (ignored)
 pbl6-ui-reference/          # Bản gốc được giữ nguyên
 docs/                      # architecture.md, api.md, verification.md
 compose.yaml, .env.example, run.sh
 ```
 
-Các thư mục rỗng không được tạo module giả. `dist/`, `.venv/`, `node_modules/`, `.env`, kết quả kiểm thử và dữ liệu chạy được ignore.
+Các thư mục rỗng không được tạo module giả. `dist/`, `venv/`, `.venv/`, `node_modules/`, `.env`, kết quả kiểm thử và dữ liệu chạy được ignore.
 
 ## 4. Sáu trang
 
@@ -146,6 +148,16 @@ Mục 1 chỉ tạo lại container khi cả hai image build thành công, giữ
 
 ## 8. Development độc lập
 
+Từ gốc `PBL6/DynamuhSim-Website`, tạo một môi trường Python dùng chung cho backend và `jetson_bridge`:
+
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r backend/requirements-dev.txt -r jetson_bridge/requirements.txt
+source .venv/bin/activate
+```
+
+`--system-site-packages` cho phép dùng thư viện ROS 2 cài bằng hệ thống trên Jetson; cần source ROS Jazzy và robot workspace trước khi chạy bridge. Không tạo thêm venv trong hai thư mục con. Lệnh `./run.sh --backend` (mục 3 → 2) cũng tự tạo và dùng `.venv/` ở gốc. Docker dùng môi trường riêng trong container.
+
 Terminal backend:
 
 ```bash
@@ -156,6 +168,8 @@ source .venv/bin/activate
 cd backend
 PBL6_DATA_MODE=demo ../.venv/bin/python -m uvicorn app.main:app --env-file ../.env --host 127.0.0.1 --port 8000 --reload
 ```
+
+Terminal bridge: từ gốc dự án, dùng `.venv/bin/python -m jetson_bridge.service` sau khi cấu hình theo [hướng dẫn tích hợp](docs/hardware-integration.md#default-safe-startup--operator-runs-later).
 
 Terminal frontend:
 
@@ -227,7 +241,7 @@ PBL6_BROWSER_PATH=/opt/google/chrome/chrome npm run test:e2e
 # Hoặc cài Chromium test browser một lần: npx playwright install chromium
 
 cd ../backend
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONPATH=.. ../.venv/bin/python -m pytest -q
 cd ..
 ./run.sh --check
 ```
@@ -244,7 +258,7 @@ cd ..
 - **Refresh route 404:** dùng Nginx cấu hình đi kèm hoặc Vite; static hosting khác cần SPA fallback `/index.html`.
 - **Chạy development trên cổng khác:** Vite proxy mặc định backend8000; cập nhật cấu hình hoặc VITE URLs.
 - **Settings không lưu:** bật browser storage; API demo settings kiểm tra quyền thư mục/volume. File lỗi được giữ nguyên và GET trả 503.
-- **Pytest load plugin ROS:** dùng lệnh có `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` trong backend venv.
+- **Pytest load plugin ROS:** dùng lệnh có `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` bằng venv/ ở gốc dự án.
 - **Không mở browser tự động:** copy URL do script in ra; xdg-open chỉ dùng khi có phiên desktop.
 
 ## 15. Độ trung thực thiết kế
@@ -272,3 +286,6 @@ URL ảnh manual trong HTML thực tế trả về một screenshot của toàn 
 ## 17. Hướng tích hợp Jetson/ROS 2
 
 Triển khai một adapter riêng theo `backend/app/services/ros_bridge.py`, ánh xạ topic/status vào schema đã có và chỉ gắn `source=live` khi đã xác minh dữ liệu. Bổ sung occupancy grid, path, stream capability và per-device health có timestamp thực. Sau đó thiết kế giao thức điều khiển riêng có ownership, heartbeat, watchdog, STOP acknowledgment và audit, kiểm thử trên hardware trước khi mở nút điều khiển LIVE. ROS 2 tiếp tục chạy ngoài Docker website cho tới khi có yêu cầu deployment đã xác minh.
+
+For optional native Jetson telemetry and authenticated, disabled-by-default
+Manual/Auto integration, see [Hardware integration](docs/hardware-integration.md).

@@ -15,9 +15,12 @@ from app.api.auth import router as auth_router
 from app.api.admin_users import router as admin_users_router
 from app.api.registration import router as registration_router
 from app.api.password_reset import router as password_reset_router
+from app.api.control import router as control_router
+from contextlib import suppress
 from app.core.config import Settings
 from app.db.database import Database, DatabaseConfigurationError
 from app.services.robot import RobotService
+from app.services.control import OperatorControl
 from app.services.settings_store import SettingsStore
 from app.websocket.telemetry import router as ws_router
 
@@ -25,26 +28,49 @@ from app.websocket.telemetry import router as ws_router
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
     database = Database(config)
+    robot = RobotService(config)
+    control = OperatorControl(config, robot.bridge)
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(app):
+        async def poll():
+            while True:
+                await asyncio.to_thread(robot.poll)
+                await asyncio.sleep(config.bridge_poll_interval)
+        async def watchdog():
+            while True:
+                await asyncio.to_thread(control.expire)
+                await asyncio.sleep(.05)
         try:
-            try:
-                await asyncio.to_thread(database.warmup)
-            except (SQLAlchemyError, DatabaseConfigurationError):
-                # Optional DB outages must not prevent DEMO/status service startup.
-                logging.getLogger(__name__).warning("Database warmup unavailable; authentication may need to reconnect.")
+            await asyncio.to_thread(database.warmup)
+        except (SQLAlchemyError, DatabaseConfigurationError):
+            logging.getLogger(__name__).warning("Database warmup unavailable; authentication may need to reconnect.")
+        task = asyncio.create_task(poll())
+        watchdog_task = asyncio.create_task(watchdog())
+        try:
             yield
         finally:
-            database.dispose()
+            task.cancel()
+            watchdog_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            with suppress(asyncio.CancelledError):
+                await watchdog_task
+            try:
+                if control.lease:
+                    await asyncio.to_thread(control.stop)
+            finally:
+                database.dispose()
 
-    app = FastAPI(lifespan=lifespan, title="PBL6 Robot Console API", version="1.0.0", description="Safe demo/status foundation. No physical movement or STOP endpoint is implemented.")
+    app = FastAPI(title="PBL6 Robot Console API", version="1.1.0", lifespan=lifespan,
+                  description="Demo and authenticated Jetson ROS integration. Physical movement is disabled by default.")
     app.state.database = database
     app.state.settings = config
-    app.state.robot = RobotService(config)
+    app.state.robot = robot
+    app.state.control = control
     app.state.store = SettingsStore(config.settings_file)
     app.add_middleware(CORSMiddleware, allow_origins=config.cors_origins,
-                       allow_methods=["GET", "POST", "PUT"], allow_headers=["Content-Type"], allow_credentials=True)
+                       allow_methods=["GET", "POST", "PUT"], allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"], allow_credentials=True)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
         if request.url.path.startswith(("/api/auth/", "/api/admin/")):
@@ -66,6 +92,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(registration_router)
     app.include_router(password_reset_router)
     app.include_router(api_router)
+    app.include_router(control_router)
     app.include_router(ws_router)
     return app
 

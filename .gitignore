@@ -2,6 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .venv/
+venv/
 __pycache__/
 .pytest_cache/
 .env
@@ -13,3 +14,7 @@ test-results/
 pbl6_robot_control_app/
 pbl6_ui_reference/
 pbl6_ui_login/
+
+.env.*
+!.env.example
+.venv-jetson/

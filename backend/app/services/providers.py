@@ -1,0 +1,143 @@
+"""Backend provider boundary. No ROS dependencies or hardware command publishers."""
+import json
+import time
+from threading import Lock
+from datetime import datetime, timezone
+from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
+from urllib.parse import urlsplit
+
+from app.schemas.robot import BridgeInfo, RobotEvent, RobotStatus, Snapshot
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # Do not forward the bridge credential to another host.
+
+
+class DemoProvider:
+    def __init__(self, factory):
+        self.factory = factory
+
+    def snapshot(self):
+        return self.factory()
+
+
+class JetsonRosProvider:
+    def __init__(self, settings, clock=time.monotonic):
+        self.settings, self.clock = settings, clock
+        self.latest = None
+        self.lock = Lock()
+        self.received = 0.
+        self.error = "Jetson bridge has not connected"
+        self.next_attempt = 0.
+        self.backoff = .5
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def request(self, path, method="GET", body=None, binary=False):
+        url = self.settings.jetson_bridge_url.rstrip("/")
+        parsed = urlsplit(url)
+        token = self.settings.jetson_bridge_token.get_secret_value()
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or len(token) < 32:
+            raise ValueError("Invalid bridge URL or missing backend-only token")
+        headers={"Authorization": "Bearer "+token}
+        if body is not None:
+            headers["Content-Type"]="application/json"
+        req = Request(url+path, data=json.dumps(body, allow_nan=False).encode() if body is not None else None, headers=headers, method=method)
+        with self.opener.open(req, timeout=self.settings.bridge_timeout) as response:
+            raw = response.read(3_000_001)
+            if len(raw) > 3_000_000:
+                raise ValueError("Bridge response exceeds size limit")
+            return raw if binary else json.loads(raw)
+
+    def poll(self):
+        if self.clock() < self.next_attempt:
+            return
+        started = self.clock()
+        try:
+            snap = Snapshot.model_validate(self.request("/snapshot"))
+            if snap.source != "live" or abs(datetime.now(timezone.utc).timestamp()-datetime.fromisoformat(snap.timestamp).timestamp()) > 5:
+                raise ValueError("Invalid/stale bridge snapshot timestamp")
+            for health in snap.sensors.values():
+                if health.ageMs is not None:
+                    health.ageMs += max(0., self.clock()-started)*1000
+            snap.status.controlVerified = bool(self.settings.enable_live_control and snap.control.enabled and snap.control.ready)
+            snap.control.enabled = bool(self.settings.enable_live_control and snap.control.enabled)
+            snap.control.ready = bool(snap.control.enabled and snap.control.ready)
+            snap.bridge.provider = "jetson_ros"
+            snap.bridge.connected = True
+            if snap.telemetry:
+                snap.telemetry.navigation.goalSubmissionEnabled = bool(self.settings.enable_navigation and snap.status.controlVerified and snap.telemetry.navigation.goalSubmissionEnabled)
+            with self.lock:
+                self.latest, self.received, self.error = snap, self.clock(), None
+            self.backoff = .5
+            self.next_attempt = 0.
+        except Exception as error:
+            # Never expose HTTP headers, credentials, URLs with passwords, or response bodies.
+            with self.lock:
+                self.latest = None
+                self.error = f"Jetson bridge unavailable ({type(error).__name__})"
+            self.next_attempt = self.clock()+self.backoff
+            self.backoff = min(8., self.backoff*2)
+
+    def snapshot(self):
+        with self.lock:
+            latest, received, error = self.latest, self.received, self.error
+        age = max(0., self.clock()-received)
+        if latest is None or age > 2:
+            return self.offline(error or "Jetson bridge response stale")
+        snap = latest.model_copy(deep=True)
+        # Account for time in the backend cache without refreshing sensor timestamps.
+        for key, health in snap.sensors.items():
+            if health.ageMs is not None:
+                health.ageMs += age*1000
+            ttl = {"diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000, "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000, "path": 2000, "feedback": 2000}.get(key, 1000)
+            if health.valid and (health.ageMs is None or health.ageMs > ttl):
+                health.valid, health.reason, health.state = False, "Stale data", "STALE"
+            if not health.valid and key in ("imu", "encoders", "diagnostics"):
+                snap.control.ready = snap.status.controlVerified = False
+                if snap.telemetry: snap.telemetry.navigation.goalSubmissionEnabled = False
+            if health.valid or snap.telemetry is None:
+                continue
+            t = snap.telemetry
+            if key in ("imu", "lidar", "map"):
+                setattr(t, key, None)
+            elif key in ("rgb", "depth"):
+                setattr(t.camera,key,False)
+                setattr(t.camera,key+"Url",None)
+            elif key == "path":
+                t.navigation.plannedPath=[]
+            elif key == "localization":
+                t.navigation.localized=False
+                t.navigation.goalSubmissionEnabled=False
+            elif key == "encoders":
+                t.wheels = []
+            elif key == "odom":
+                t.velocity = t.odomPose = None
+                snap.status.moving = None
+            elif key == "feedback":
+                t.navigation.distanceRemaining = t.navigation.navigationTime = None
+            elif key == "tf":
+                t.pose = None
+                t.navigation.localized = t.navigation.poseAvailable = False
+            elif key == "diagnostics":
+                snap.status.hardwareConnected = False
+                snap.status.state = "OFFLINE"
+                snap.bridge.diagnostics = {}
+                snap.control.ready = snap.status.controlVerified = False
+                t.navigation.goalSubmissionEnabled = False
+        return snap
+
+    def offline(self, reason):
+        return Snapshot(source="unavailable", timestamp=datetime.now(timezone.utc).isoformat(),
+            status=RobotStatus(state="OFFLINE", robot=self.settings.robot_name),
+            bridge=BridgeInfo(provider=self.settings.robot_provider, error=reason),
+            events=[RobotEvent(id="bridge-offline", time=datetime.now(timezone.utc).isoformat(), level="warning", title="Hardware unavailable", detail=reason)])
+
+    def stop(self):
+        try:
+            self.request("/control/stop", method="POST")
+            return {"requested": True, "acknowledged": False, "simulated": False,
+                    "message": "STOP requested at Jetson. Physical STOP unconfirmed; use physical emergency stop."}
+        except Exception:
+            return {"requested": True, "acknowledged": False, "simulated": False,
+                    "message": "STOP requested; Jetson unreachable. Physical STOP unconfirmed; use physical emergency stop."}

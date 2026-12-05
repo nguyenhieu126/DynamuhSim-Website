@@ -1,0 +1,74 @@
+"""Nav2 adapter: explicit ownership and readiness gates, no startup goals."""
+import math
+from threading import RLock
+
+
+class NavigationAdapter:
+    def __init__(self, node, cache, control, enabled=False):
+        self.node, self.cache, self.control, self.enabled = node, cache, control, enabled
+        self.handle, self.pending, self.lock = None, False, RLock()
+
+    def submit(self, lease, x, y, yaw):
+        with self.lock:
+            snap = self.cache.snapshot()
+            client = self.node.nav_client
+            if not self.enabled or not client or not client.server_is_ready() or not snap.telemetry.navigation.goalSubmissionEnabled:
+                raise PermissionError('Navigation/localization/safety readiness unverified')
+            if self.pending or self.handle is not None:
+                raise PermissionError('Cancel/finish current goal first')
+            if not all(math.isfinite(v) for v in (x, y, yaw)) or max(abs(x), abs(y)) > 100 or abs(yaw) > 180:
+                raise ValueError('Invalid goal')
+            from nav2_msgs.action import NavigateToPose
+            goal = NavigateToPose.Goal()
+            goal.pose.header.frame_id = 'map'
+            goal.pose.header.stamp = self.node.get_clock().now().to_msg()
+            goal.pose.pose.position.x, goal.pose.pose.position.y = float(x), float(y)
+            angle = math.radians(yaw)/2
+            goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = math.sin(angle), math.cos(angle)
+            generation = self.control.generation
+            self.pending = True
+            future = client.send_goal_async(goal, feedback_callback=lambda msg: self.cache.receive('feedback', msg))
+            future.add_done_callback(lambda f: self.accepted(f, lease, generation))
+            return {'requested': True, 'accepted': False, 'message': 'Awaiting Nav2 acknowledgement'}
+
+    def accepted(self, future, lease, generation):
+        with self.lock:
+            self.pending = False
+            try:
+                handle = future.result()
+                if not handle.accepted:
+                    self.cache.navigation_result = 'Goal rejected by Nav2'
+                    return
+                self.handle = handle
+                handle.get_result_async().add_done_callback(self.finished)
+                # STOP/mode switch during async acceptance must cancel, never revive motion.
+                if self.control.generation != generation or self.control.lease != lease:
+                    self.cancel()
+                    return
+                self.control.authorize_autonomous(lease)
+            except Exception:
+                self.control.stop('Nav2 goal acceptance fault')
+                self.cache.navigation_result = 'Goal acceptance fault'
+
+    def finished(self, future):
+        with self.lock:
+            try:
+                self.cache.navigation_result = {4:'Succeeded',5:'Canceled',6:'Aborted'}.get(future.result().status, 'Unknown result')
+            except Exception:
+                self.cache.navigation_result = 'Result unavailable'
+            self.handle = None
+            self.control.stop('Navigation finished; fresh ownership required')
+
+    def cancel(self):
+        with self.lock:
+            self.control.stop('Navigation cancellation requested')
+            if self.handle is None:
+                return {'requested': True, 'acknowledged': False, 'message': 'No accepted goal handle; any pending goal will be canceled on acceptance'}
+            self.handle.cancel_goal_async().add_done_callback(self.canceled)
+            return {'requested': True, 'acknowledged': False, 'message': 'Awaiting Nav2 cancellation acknowledgement'}
+
+    def canceled(self, future):
+        try:
+            self.cache.navigation_result = 'Cancellation accepted' if future.result().goals_canceling else 'Cancellation rejected/unconfirmed'
+        except Exception:
+            self.cache.navigation_result = 'Cancellation unconfirmed'

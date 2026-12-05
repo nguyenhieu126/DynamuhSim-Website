@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { operatorControl } from "../services/control";
 import { API_BASE } from "../services/providers";
 
 export type Permission = "view_data" | "operate_robot" | "edit_settings" | "manage_users" | "emergency_stop";
@@ -63,6 +64,7 @@ function useAuthStore() {
   }
   async function logout() {
     generation.current++;
+    await Promise.race([operatorControl.release(), new Promise(resolve => window.setTimeout(resolve, 1000))]);
     await request("logout", {});
     setUser(null); setError(""); setChecking(false);
     try { localStorage.setItem("pbl6-auth-change", String(Date.now())); } catch { /* Storage is optional, never an authentication source. */ }

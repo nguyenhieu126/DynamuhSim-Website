@@ -3,17 +3,11 @@ from typing import Protocol
 from app.schemas.robot import Snapshot
 
 
-class ROSBridge(Protocol):
-    """Read-only boundary for a future ROS 2 adapter.
+class RobotProvider(Protocol):
+    """Read-only website boundary, implemented by DemoProvider/JetsonRosProvider.
 
-    A real adapter must supply measured timestamps, truthful capabilities and
-    independent RGB/depth status. Control requires a separately reviewed
-    ownership + heartbeat + watchdog protocol; this interface cannot move motors.
+    The actual ROS client lives in the native jetson_bridge package. No ROS,
+    serial connection or command publisher is loaded in the website backend.
     """
 
-    async def read_snapshot(self) -> Snapshot: ...
-
-
-class UnavailableROSBridge:
-    async def read_snapshot(self) -> Snapshot:
-        raise ConnectionError("ROS 2 bridge has not been implemented or verified")
+    def snapshot(self) -> Snapshot: ...

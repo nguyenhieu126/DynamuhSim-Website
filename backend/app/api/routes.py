@@ -10,8 +10,10 @@ router = APIRouter(prefix="/api")
 
 @router.get("/health")
 def health(request: Request):
-    return {"status": "ok", "mode": request.app.state.settings.data_mode,
-            "hardware_connected": False, "ros_connected": False, "physical_control_enabled": False}
+    snap = request.app.state.robot.snapshot()
+    config = request.app.state.settings
+    return {"status": "ok", "mode": "live" if config.robot_provider != "demo" else config.data_mode,
+            "hardware_connected": snap.status.hardwareConnected, "ros_connected": snap.status.rosConnected, "physical_control_enabled": snap.control.enabled}
 
 
 @router.get("/health/database")
@@ -30,6 +32,33 @@ def telemetry(request: Request):
     return request.app.state.robot.snapshot()
 
 
+@router.get("/robot/diagnostics", dependencies=[Depends(require_user)])
+def diagnostics(request: Request):
+    snap = request.app.state.robot.snapshot()
+    return {"provider": request.app.state.settings.robot_provider, "bridge": snap.bridge,
+            "sensors": snap.sensors, "navigation": snap.telemetry.navigation if snap.telemetry else None,
+            "physical_control_enabled": snap.control.enabled}
+
+
+@router.post("/control/stop")
+async def stop(request: Request):
+    import asyncio
+    # STOP cannot grant ownership. Always allow it to override either source.
+    return await asyncio.to_thread(request.app.state.control.stop)
+
+
+@router.get("/navigation/status", dependencies=[Depends(require_user)])
+def navigation_status(request: Request):
+    from app.schemas.robot import Navigation
+    snap = request.app.state.robot.snapshot()
+    return snap.telemetry.navigation if snap.telemetry else Navigation()
+
+
+@router.post("/navigation/{operation:path}")
+def navigation_locked(operation: str):
+    raise HTTPException(423, "Goal submission/cancellation disabled; localization, ownership and safety verification pending")
+
+
 @router.get("/settings", response_model=DemoSettings, dependencies=[Depends(require_user)])
 def get_settings(request: Request):
     try:
@@ -40,7 +69,7 @@ def get_settings(request: Request):
 
 @router.put("/settings", dependencies=[Depends(require_settings_writer)])
 def save_settings(settings: DemoSettings, request: Request):
-    if request.app.state.settings.data_mode != "demo":
+    if request.app.state.settings.data_mode != "demo" or request.app.state.settings.robot_provider != "demo":
         raise HTTPException(423, "Live settings locked: no verified hardware settings adapter")
     if request.app.state.robot.snapshot().status.moving is not False:
         raise HTTPException(423, "Settings locked while motion state is moving or unknown")

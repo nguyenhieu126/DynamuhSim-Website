@@ -32,7 +32,7 @@ def test_login_me_and_api_permissions_match_role_policy(auth_client, pg_engine, 
     assert auth_client.get("/api/admin/users").status_code == (200 if role == Role.ADMIN else 403)
     # Authorization never manufactures a control adapter/endpoint.
     for path in ["/api/robot/move", "/api/robot/stop", "/api/cmd_vel", "/api/navigation/goal"]:
-        assert auth_client.post(path, json={"vx": 1}).status_code == 404
+        assert auth_client.post(path, json={"vx": 1}).status_code == (423 if path == "/api/navigation/goal" else 404)
 
 
 def test_unknown_role_denies_permissions_by_default():
