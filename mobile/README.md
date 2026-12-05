@@ -1,8 +1,14 @@
-# PBL6 Mobile — native DEMO UI
+# PBL6 Mobile — authentication and robot DEMO
 
-A standalone React Native + Expo Router application. All views use native primitives,
-StyleSheet, SVG, and local assets. Existing `frontend/`, `backend/`, Docker and robot
-integration are unchanged. There is no HTTP, WebSocket, ROS 2, or ESP32 implementation.
+A React Native + Expo Router application with real FastAPI authentication and
+ADMIN user management, plus the existing local robot DEMO. Native components,
+StyleSheet, SVG, local assets and five-item navigation are preserved. The approved
+backend native-session addition shares website users/sessions without migrations;
+frontend source, Docker configuration and robot integrations are unchanged.
+
+Connection setup, exact APIs, storage/security, roles and Android acceptance:
+[AUTHENTICATION.md](AUTHENTICATION.md). Accounts require the reachable backend;
+robot telemetry and movement remain local previews with no physical commands.
 
 ## Run on Android
 
@@ -29,7 +35,7 @@ configure EAS and verify the application on physical Android hardware first.
 ## Navigation
 
 Home → Dashboard; Control → Manual Control; Map → Mapping & Navigation;
-AI → AI Monitoring; More → Sensors & Telemetry / Settings.
+AI → AI Monitoring; More → Profile / Sensors & Telemetry / Settings, plus Manage Users for ADMIN.
 There is one shared bottom bar on every route. Android stacks provide Back
 navigation; tabs use history. More also includes a local state simulator for all
 seven backend robot states. No selection grants physical control authority.
@@ -48,9 +54,12 @@ seven backend robot states. No selection grants physical control authority.
 - Live is a disconnected preview state. Its physical controls are disabled.
 - Map preview/save/load, tracks, camera modes and chart filters act locally.
 - Camera depth and SVG maps are illustrative, not inferred from the RGB pictures.
-- Local settings/theme persist using AsyncStorage. Unsupported calibration is
-  disabled. Backend URL is blank by default, validated and stored locally;
-  Test Connection explicitly reports that no network request was made.
+- Local settings/theme persist using AsyncStorage; authentication credentials use
+  SecureStore. Login configures the public API origin; Settings shows that origin
+  and Test Connection probes only API health. Calibration remains unavailable.
+- Authenticated routes require verified server sessions. Settings writes are ADMIN-only;
+  OPERATOR/VIEWER can read them and choose their own appearance. Logout, invalid
+  session and permission changes also revoke local DEMO movement authority.
 - Safety/motion/AI values in Settings are preview preferences. Saving does not
   configure hardware or change the fixed local watchdog. Languages other than
   English are preferences for a future translation task, not translated UI.
@@ -114,7 +123,8 @@ SVG visualizations based on the reference, not camera measurements.
 Implement a provider for `/api/health`, `/api/robot/status`,
 `/api/robot/telemetry`, `/ws/telemetry`, and `/api/settings`. DTOs retain backend
 field names (`vx/vy/wz`, `yaw` in radians, `FL/FR/RL/RR`, nullable camera URLs, etc.).
-Add authentication, reconnect freshness handling, explicit ownership and stale
+Authentication and ADMIN user management now use the real API (see AUTHENTICATION.md).
+The robot provider still needs reconnect freshness handling, explicit ownership and stale
 state handling. Keep unavailable values N/A and hardware controls disabled until
 physical motion and STOP acknowledgment APIs are verified. Never assume an HTTP
 response means a physical robot has stopped.

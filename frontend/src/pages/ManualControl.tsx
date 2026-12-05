@@ -30,6 +30,7 @@ export default function ManualControl() {
   const { active, press, release, enabled } = useManualControl(speed);
   const {
     mode,
+    canOperate,
     owner,
     claim,
     command,
@@ -40,6 +41,7 @@ export default function ManualControl() {
   return (
     <div className="page-stack">
       <RobotSummary />
+      {!canOperate && <Notice>Read-only access. An Admin or Operator role is required to control the robot.</Notice>}
       <div className="grid manual-grid">
         <div className="page-stack">
           <CameraViewer variant="manual" />
@@ -66,7 +68,7 @@ export default function ManualControl() {
           <Card
             title="Drive Control"
             icon={Gamepad2}
-            action={<Badge tone="purple">Preview only</Badge>}
+            action={<Badge tone="purple">{canOperate ? "Preview only" : "Read only"}</Badge>}
           >
             <div className="control-authorization">
               <span>
@@ -78,7 +80,7 @@ export default function ManualControl() {
               </span>
               <Button
                 variant="primary"
-                disabled={mode === "live"}
+                disabled={!canOperate || mode === "live"}
                 onClick={() => claim(owner === "manual" ? null : "manual")}
               >
                 {owner === "manual" ? "Release control" : "Enable demo control"}
@@ -141,14 +143,16 @@ export default function ManualControl() {
                 min="0"
                 max="100"
                 value={speed}
-                onChange={(e) => setSpeed(+e.target.value)}
+                disabled={!canOperate || mode === "live"}
+                onChange={(e) => { if (canOperate && mode === "demo") setSpeed(+e.target.value); }}
               />
               <div className="speed-presets">
                 {[25, 50, 60, 75, 100].map((v) => (
                   <Button
                     key={v}
+                    disabled={!canOperate || mode === "live"}
                     variant={v === speed ? "primary" : "secondary"}
-                    onClick={() => setSpeed(v)}
+                    onClick={() => { if (canOperate && mode === "demo") setSpeed(v); }}
                   >
                     {v}%
                   </Button>

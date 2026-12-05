@@ -1,0 +1,40 @@
+/* All dashboard additions remain scoped to Manage Users. */
+.manage-users .users-add { margin-left: auto; flex-shrink: 0; }
+.manage-users .users-filters { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
+.manage-users .users-filters label, .users-dialog label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: var(--font-label); }
+.manage-users .users-filters label:first-child { flex: 1 1 220px; }
+.manage-users input, .manage-users select, .users-dialog input, .users-dialog select { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--input); color: var(--text); }
+.manage-users .users-filters label { min-width: 145px; }
+.manage-users .table-scroll { max-width: 100%; }
+.manage-users td { vertical-align: middle; }
+.manage-users .users-name { display: flex; align-items: center; gap: 10px; min-width: 145px; }
+.manage-users .users-avatar { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--blue-soft); color: var(--brand); font-weight: 600; }
+.manage-users .users-email { font-family: 'JetBrains Mono', monospace; font-size: var(--font-table); }
+.manage-users .users-actions { display: flex; gap: 6px; }
+.manage-users .users-actions button { min-width: 36px; min-height: 36px; padding: 7px; }
+.manage-users .users-pagination, .manage-users .users-pagination > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.manage-users .users-pagination { margin-top: 20px; justify-content: space-between; color: var(--muted); }
+.users-dialog { width: min(520px, calc(100% - 32px)); max-width: 520px; max-height: calc(100dvh - 32px); overflow-y: auto; padding: 28px; }
+.users-dialog form { display: grid; gap: 16px; margin-top: 20px; }
+.users-dialog .users-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; margin-top: 20px; }
+.users-dialog .users-details { margin: 20px 0; }
+.users-dialog .users-details > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); padding: 10px 0; border-bottom: 1px solid var(--border); gap: 12px; }
+.users-dialog dt { color: var(--muted); }
+.users-dialog dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 1100px) { .manage-users .users-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+ .manage-users .page-heading { flex-wrap: wrap; }
+ .manage-users .users-add { margin-left: 0; }
+ .manage-users .users-filters label { flex: 1 1 100%; }
+ .manage-users .users-pagination > div { gap: 8px; }
+ .users-dialog { padding: 20px; }
+ .users-dialog .users-details > div { grid-template-columns: 1fr; gap: 2px; }
+}
+
+.users-dialog-description { margin-top: 16px; line-height: 1.6; }
+.users-dialog [role="alert"] { color: var(--danger, #ef4444); margin-top: 12px; }
+.manage-users .users-name strong { overflow-wrap: anywhere; max-width: 200px; }
+.manage-users .users-email { overflow-wrap: anywhere; }
+
+.manage-users .table-scroll table { min-width: 980px; }
+.manage-users .users-email { display: block; min-width: 190px; max-width: 250px; }

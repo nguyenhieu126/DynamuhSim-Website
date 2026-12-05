@@ -12,23 +12,28 @@ import {
   Square,
   Sun,
   X,
+  Users,
 } from "lucide-react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { Badge, Button, Notice } from "../components/common/UI";
+import { ProfileMenu } from "../components/common/ProfileMenu";
+import { useAuth } from "../contexts/AuthContext";
 const routes = [
   ["/", "Dashboard", LayoutDashboard],
   ["/manual-control", "Manual Control", Gamepad2],
   ["/mapping-navigation", "Mapping & Navigation", Map],
   ["/ai-monitoring", "AI Monitoring", Camera],
   ["/sensors-telemetry", "Sensors & Telemetry", Activity],
+  ["/manage-users", "Manage Users", Users],
   ["/settings", "Settings", Settings],
 ] as const;
 export function AppLayout() {
   const {
     mode,
+    canOperate,
     setMode,
     connection,
     snapshot,
@@ -39,10 +44,13 @@ export function AppLayout() {
     stopPending,
     error,
   } = useRobot();
+  const { can } = useAuth();
   const { theme, setTheme } = useTheme();
   const [menu, setMenu] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const { pathname } = useLocation();
+  const managingUsers = pathname === "/manage-users";
+  const navigation = routes.filter(([path]) => path !== "/manage-users" || can("manage_users"));
   const title = routes.find((r) => r[0] === pathname)?.[1] || "PBL6";
   return (
     <div className="app-shell">
@@ -78,7 +86,7 @@ export function AppLayout() {
           </button>
         </div>
         <nav aria-label="Main navigation">
-          {routes.map(([path, label, Icon]) => (
+          {navigation.map(([path, label, Icon]) => (
             <NavLink
               key={path}
               to={path}
@@ -140,7 +148,7 @@ export function AppLayout() {
                   : "Robot Control & Monitoring System"}
               </span>
             </div>
-            <Badge
+            {!managingUsers && <Badge
               tone={
                 mode === "demo"
                   ? "purple"
@@ -150,10 +158,10 @@ export function AppLayout() {
               }
             >
               {mode === "demo" ? "DEMO" : connection}
-            </Badge>
+            </Badge>}
           </div>
           <div className="header-controls">
-            <div className="segmented ownership" aria-label="Command ownership">
+            {canOperate && <div className="segmented ownership" aria-label="Command ownership">
               <button
                 disabled={mode === "live"}
                 className={owner === "manual" ? "active" : ""}
@@ -170,7 +178,7 @@ export function AppLayout() {
               >
                 Autonomous
               </button>
-            </div>
+            </div>}
             <Button
               variant="danger"
               onClick={() => void requestStop()}
@@ -215,10 +223,11 @@ export function AppLayout() {
                 </div>
               )}
             </div>
+            <ProfileMenu onOpen={() => setNotifications(false)} />
           </div>
         </header>
         <main>
-          <div className={`environment-bar ${mode}`}>
+          {!managingUsers && <div className={`environment-bar ${mode}`}>
             <span>
               <b>{mode === "demo" ? "DEMO MODE" : "LIVE MODE · READ ONLY"}</b>{" "}
               {mode === "demo"
@@ -236,20 +245,20 @@ export function AppLayout() {
                 <option value="live">Live API</option>
               </select>
             </label>
-          </div>
+          </div>}
           {stopMessage && (
             <Notice critical={mode === "live"}>{stopMessage}</Notice>
           )}
-          {error && <Notice critical>{error}</Notice>}
+          {!managingUsers && error && <Notice critical>{error}</Notice>}
           <Outlet />
           <footer>
             <span>PBL6 · Mecanum Robotics Console</span>
-            <span>
+            {!managingUsers && <span>
               {snapshot
                 ? `${mode === "demo" ? "Simulation" : "Backend"} updated ${new Date(snapshot.timestamp).toLocaleTimeString()}`
                 : "No telemetry received"}{" "}
               · Physical E-stop required
-            </span>
+            </span>}
           </footer>
         </main>
       </div>

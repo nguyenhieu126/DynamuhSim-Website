@@ -4,6 +4,7 @@ import Slider from "@react-native-community/slider";
 import { Screen, StopButton } from "../components/common/AppShell";
 import {
   Action,
+  ReadOnlyControls,
   Badge,
   ConnectionErrorState,
   KeyValue,
@@ -15,16 +16,19 @@ import {
 import { CameraPanel } from "../components/camera/CameraPanel";
 import { WheelCards } from "../components/robot/Telemetry";
 import { Joystick } from "../components/robot/Joystick";
+import { useAuth } from "../contexts/AuthContext";
 import { useRobot } from "../contexts/RobotContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useDeadman } from "../hooks/useDeadman";
 export default function ManualControl() {
   const { control, dispatch } = useRobot();
   const { colors } = useTheme();
+  const canOperate = useAuth().can("operate_robot");
   useDeadman();
   return (
     <Screen>
-      <Segments
+      {!canOperate && <Label muted>Read-only access. Robot operation requires ADMIN or OPERATOR permission.</Label>}
+      <ReadOnlyControls value={!canOperate}><Segments
         label="Control ownership"
         options={["Manual", "Auto"]}
         value={control.state === "AUTONOMOUS" ? "Auto" : "Manual"}
@@ -34,7 +38,7 @@ export default function ManualControl() {
             state: v === "Auto" ? "AUTONOMOUS" : "STOPPED",
           })
         }
-      />
+      /></ReadOnlyControls>
       <SectionCard>
         <Row style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
           <Label mono size={12}>
@@ -50,7 +54,7 @@ export default function ManualControl() {
       </SectionCard>
       {control.source === "live" && <ConnectionErrorState />}
       <CameraPanel initialMode="RGB" />
-      <SectionCard
+      <ReadOnlyControls value={!canOperate}><SectionCard
         title="Drive Control"
         icon="game-controller-outline"
         aside={<Badge>Preview only</Badge>}
@@ -80,6 +84,7 @@ export default function ManualControl() {
           >
             <Slider
               accessibilityLabel="Demo speed"
+              disabled={!canOperate}
               minimumValue={0.25}
               maximumValue={1}
               step={0.05}
@@ -107,7 +112,7 @@ export default function ManualControl() {
             />
           </SectionCard>
         </View>
-      </SectionCard>
+      </SectionCard></ReadOnlyControls>
       <SectionCard title="Current Velocity & Motors" icon="pulse-outline">
         {(["vx", "vy", "wz"] as const).map((k) => (
           <KeyValue

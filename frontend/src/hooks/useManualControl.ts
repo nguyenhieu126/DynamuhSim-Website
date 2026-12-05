@@ -10,7 +10,7 @@ export const directions = {
 } as const;
 export type Direction = keyof typeof directions;
 export function useManualControl(speed: number) {
-  const { mode, owner, move, halt } = useRobot();
+  const { mode, owner, move, halt, canOperate } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
@@ -22,11 +22,11 @@ export function useManualControl(speed: number) {
   }, [halt]);
   const press = useCallback(
     (key: Direction) => {
-      if (mode !== "demo" || owner !== "manual") return;
+      if (!canOperate || mode !== "demo" || owner !== "manual") return;
       held.current = key;
       setActive(key);
     },
-    [mode, owner],
+    [mode, owner, canOperate],
   );
   useEffect(() => {
     const editable = (target: EventTarget | null) =>
@@ -71,7 +71,7 @@ export function useManualControl(speed: number) {
   }, [press, release]);
   useEffect(() => {
     release();
-  }, [mode, owner, release]);
+  }, [mode, owner, canOperate, release]);
   useEffect(() => {
     const tick = () => {
       const key = held.current;
@@ -91,6 +91,6 @@ export function useManualControl(speed: number) {
     active,
     press,
     release,
-    enabled: mode === "demo" && owner === "manual",
+    enabled: canOperate && mode === "demo" && owner === "manual",
   };
 }

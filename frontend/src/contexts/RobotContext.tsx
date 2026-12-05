@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { useAuth } from "./AuthContext";
 import { demoProvider, liveProvider } from "../services/providers";
 import type {
   ChartSample,
@@ -19,6 +20,8 @@ import type {
 
 const zero: RobotVelocity = { vx: 0, vy: 0, wz: 0 };
 function useRobotStore() {
+  const { user, can } = useAuth();
+  const canOperate = can("operate_robot");
   const [mode, setModeState] = useState<DataMode>(() =>
     import.meta.env.VITE_DATA_MODE === "live" ? "live" : "demo",
   );
@@ -37,6 +40,10 @@ function useRobotStore() {
     commandRef.current = zero;
     setCommand(zero);
   }, []);
+  useEffect(() => {
+    halt();
+    setOwner(null);
+  }, [canOperate, user?.id, halt]);
   const setMode = useCallback(
     (m: DataMode) => {
       halt();
@@ -156,14 +163,14 @@ function useRobotStore() {
     };
   }, [halt]);
   const move = (velocity: RobotVelocity) => {
-    if (mode !== "demo" || owner !== "manual" || document.hidden) return;
+    if (!canOperate || mode !== "demo" || owner !== "manual" || document.hidden) return;
     lastHeartbeat.current = Date.now();
     commandRef.current = velocity;
     setCommand(velocity);
   };
   const claim = (next: Ownership) => {
     halt();
-    setOwner(mode === "demo" ? next : null);
+    setOwner(canOperate && mode === "demo" ? next : null);
   };
   const requestStop = async () => {
     halt();
@@ -184,6 +191,7 @@ function useRobotStore() {
     }
   };
   return {
+    canOperate,
     mode,
     setMode,
     snapshot,

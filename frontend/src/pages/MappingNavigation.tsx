@@ -16,14 +16,14 @@ import { LidarView } from "../components/mapping/LidarView";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
-  const { mode, telemetry: t, owner, claim } = useRobot();
+  const { mode, telemetry: t, owner, claim, canOperate } = useRobot();
   const [view, setView] = useState("map");
   const [goal, setGoal] = useState<RobotPose>({ x: 7.5, y: 4.2, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
-    if (mode !== "demo" || owner !== "autonomous") setStaged(null);
-  }, [mode, owner]);
+    if (!canOperate || mode !== "demo" || owner !== "autonomous") setStaged(null);
+  }, [mode, owner, canOperate]);
   useEffect(
     () => () => {
       claim(null);
@@ -31,7 +31,7 @@ export default function MappingNavigation() {
     [],
   );
   const start = () => {
-    if (mode !== "demo" || owner === "manual") return;
+    if (!canOperate || mode !== "demo" || owner === "manual") return;
     if (
       ![goal.x, goal.y, goal.yaw].every(Number.isFinite) ||
       Math.abs(goal.x) > 20 ||
@@ -48,11 +48,13 @@ export default function MappingNavigation() {
     );
   };
   const cancel = () => {
+    if (!canOperate) return;
     setStaged(null);
     claim(null);
     setFeedback("Demo goal canceled. No hardware command sent.");
   };
   const save = () => {
+    if (!canOperate || mode !== "demo") return;
     try {
       localStorage.setItem(
         "pbl6-demo-map",
@@ -66,6 +68,7 @@ export default function MappingNavigation() {
     }
   };
   const load = () => {
+    if (!canOperate || mode !== "demo") return;
     try {
       const raw = localStorage.getItem("pbl6-demo-map");
       if (!raw) throw new Error("No saved demo map in this browser.");
@@ -99,6 +102,7 @@ export default function MappingNavigation() {
           Nav2 {t?.navigation.nav2 ? "confirmed" : "unavailable"}
         </Badge>
       </div>
+      {!canOperate && <Notice>Read-only access. An Admin or Operator role is required to change maps or navigation goals.</Notice>}
       <div className="grid mapping-grid">
         <div className="page-stack">
           <Card
@@ -209,10 +213,10 @@ export default function MappingNavigation() {
                     min={i === 2 ? -180 : -20}
                     max={i === 2 ? 180 : 20}
                     value={goal[k]}
-                    onChange={(e) =>
-                      setGoal({ ...goal, [k]: e.target.valueAsNumber })
-                    }
-                    disabled={mode !== "demo"}
+                    onChange={(e) => {
+                      if (canOperate && mode === "demo") setGoal({ ...goal, [k]: e.target.valueAsNumber });
+                    }}
+                    disabled={!canOperate || mode !== "demo"}
                   />
                 </label>
               ))}
@@ -220,13 +224,13 @@ export default function MappingNavigation() {
             <div className="button-row">
               <Button
                 variant="primary"
-                disabled={mode !== "demo" || owner === "manual"}
+                disabled={!canOperate || mode !== "demo" || owner === "manual"}
                 onClick={start}
               >
                 <Play size={16} />
                 Preview Goal
               </Button>
-              <Button disabled={!staged} onClick={cancel}>
+              <Button disabled={!canOperate || !staged} onClick={cancel}>
                 <X size={16} />
                 Cancel Goal
               </Button>
@@ -241,13 +245,13 @@ export default function MappingNavigation() {
             <div className="button-row">
               <Button
                 variant="primary"
-                disabled={mode !== "demo"}
+                disabled={!canOperate || mode !== "demo"}
                 onClick={save}
               >
                 <Save size={16} />
                 Save Map
               </Button>
-              <Button disabled={mode !== "demo"} onClick={load}>
+              <Button disabled={!canOperate || mode !== "demo"} onClick={load}>
                 <Upload size={16} />
                 Load Map
               </Button>

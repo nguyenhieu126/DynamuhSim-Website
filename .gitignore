@@ -10,3 +10,6 @@ backend/data/
 *.log
 playwright-report/
 test-results/
+pbl6_robot_control_app/
+pbl6_ui_reference/
+pbl6_ui_login/

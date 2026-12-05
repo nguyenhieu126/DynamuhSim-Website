@@ -1,5 +1,7 @@
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 
+from app.api.auth import require_user, require_settings_writer
 from app.schemas.robot import RobotStatus, Snapshot
 from app.schemas.settings import DemoSettings
 
@@ -12,17 +14,23 @@ def health(request: Request):
             "hardware_connected": False, "ros_connected": False, "physical_control_enabled": False}
 
 
-@router.get("/robot/status", response_model=RobotStatus)
+@router.get("/health/database")
+def database_health(request: Request):
+    status = request.app.state.database.health()
+    return JSONResponse({"status": status}, status_code=200 if status == "ok" else 503)
+
+
+@router.get("/robot/status", response_model=RobotStatus, dependencies=[Depends(require_user)])
 def status(request: Request):
     return request.app.state.robot.snapshot().status
 
 
-@router.get("/robot/telemetry", response_model=Snapshot)
+@router.get("/robot/telemetry", response_model=Snapshot, dependencies=[Depends(require_user)])
 def telemetry(request: Request):
     return request.app.state.robot.snapshot()
 
 
-@router.get("/settings", response_model=DemoSettings)
+@router.get("/settings", response_model=DemoSettings, dependencies=[Depends(require_user)])
 def get_settings(request: Request):
     try:
         return request.app.state.store.read()
@@ -30,7 +38,7 @@ def get_settings(request: Request):
         raise HTTPException(503, "Stored demo settings are invalid or unreadable; file preserved") from error
 
 
-@router.put("/settings")
+@router.put("/settings", dependencies=[Depends(require_settings_writer)])
 def save_settings(settings: DemoSettings, request: Request):
     if request.app.state.settings.data_mode != "demo":
         raise HTTPException(423, "Live settings locked: no verified hardware settings adapter")

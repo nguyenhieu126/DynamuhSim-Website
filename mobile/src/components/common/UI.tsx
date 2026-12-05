@@ -1,4 +1,4 @@
-import React, { type PropsWithChildren, type ComponentProps } from "react";
+import React, { createContext, useContext, type PropsWithChildren, type ComponentProps } from "react";
 import {
   View,
   Text,
@@ -14,6 +14,8 @@ import {
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useTheme } from "../../contexts/ThemeContext";
 import { fonts, type as sizes } from "../../theme/tokens";
+const ReadOnly = createContext(false);
+export function ReadOnlyControls({ value, children }: PropsWithChildren<{ value: boolean }>) { return <ReadOnly.Provider value={value}>{children}</ReadOnly.Provider>; }
 export type IconName = ComponentProps<typeof Ionicons>["name"];
 export function Icon({
   name,
@@ -132,6 +134,8 @@ export function Action({
 }> &
   Omit<ComponentProps<typeof Pressable>, "style" | "children" | "onPress">) {
   const { colors } = useTheme();
+  const readOnly = useContext(ReadOnly);
+  disabled = disabled || readOnly;
   const c =
     tone === "danger"
       ? colors.red
@@ -183,6 +187,7 @@ export function Segments({
   label?: string;
 }) {
   const { colors } = useTheme();
+  const readOnly = useContext(ReadOnly);
   return (
     <View
       accessibilityLabel={label}
@@ -196,7 +201,8 @@ export function Segments({
           key={o}
           accessibilityRole="button"
           accessibilityLabel={o}
-          accessibilityState={{ selected: value === o }}
+          accessibilityState={{ selected: value === o, disabled: readOnly }}
+          disabled={readOnly}
           onPress={() => onChange(o)}
           style={[
             s.segment,
@@ -330,12 +336,14 @@ export function StatCard({
 }
 export function Field({ label, ...props }: { label: string } & TextInputProps) {
   const { colors } = useTheme();
+  const readOnly = useContext(ReadOnly);
   return (
     <View style={{ gap: 6, marginBottom: 12 }}>
       <Label size={12}>{label}</Label>
       <TextInput
         {...props}
         accessibilityLabel={label}
+        editable={!readOnly && props.editable !== false}
         placeholderTextColor={colors.muted}
         style={[
           s.input,

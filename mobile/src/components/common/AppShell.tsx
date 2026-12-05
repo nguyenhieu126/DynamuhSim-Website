@@ -160,7 +160,7 @@ export function BottomNavigation() {
       {nav.map(([href, label, icon]) => {
         const active =
           path === href ||
-          (href === "/more" && ["/sensors", "/settings"].includes(path));
+          (href === "/more" && ["/sensors", "/settings", "/profile", "/manage-users"].includes(path));
         return (
           <Pressable
             key={href}

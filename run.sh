@@ -63,7 +63,14 @@ start_stack() {
   docker_ready || return
   stack_ports || return
   case "$1" in
-    build) docker compose up -d --build --wait --wait-timeout 120 || return ;;
+    build)
+      printf 'Building frontend and backend from current source...\n'
+      # Finish both builds before replacing running containers. Recreate both so
+      # Nginx also reconnects to the current backend container after a rebuild.
+      docker compose build frontend backend || { error 'Build failed. Containers were not recreated.'; return 1; }
+      printf 'Recreating frontend and backend with the built images (preserving data)...\n'
+      docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 120 frontend backend || return
+      ;;
     quick) docker compose up -d --no-build --pull never --wait --wait-timeout 120 || { error 'Quick start failed. Use option 1 if project images have not been built.'; return 1; } ;;
     recreate) docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 120 || return ;;
   esac
@@ -77,7 +84,7 @@ frontend_dev() {
   (
     cd -- "$ROOT/frontend" || exit 1
     [[ -d node_modules ]] || npm ci --no-audit --no-fund || exit 1
-    printf 'Starting local DEMO UI. Ctrl+C stops the dev server.\n'
+    printf 'Starting Vite UI (demo robot data). Sign-in requires a backend. Ctrl+C stops Vite.\n'
     VITE_DATA_MODE=demo npm run dev -- --port "$port" --strictPort
   )
 }
@@ -87,10 +94,12 @@ backend_dev() {
   free_port "$port" || return
   (
     cd -- "$ROOT/backend" || exit 1
-    [[ -x .venv/bin/python ]] || python3 -m venv .venv || exit 1
-    .venv/bin/python -c 'import fastapi, uvicorn, pydantic_settings' >/dev/null 2>&1 || .venv/bin/python -m pip install -r requirements.txt || exit 1
-    printf 'Starting safe backend in DEMO mode. API docs: http://localhost:%s/docs\n' "$port"
-    PBL6_DATA_MODE=demo .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$port" --reload
+    [[ -x "$ROOT/.venv/bin/python" ]] || python3 -m venv "$ROOT/.venv" || exit 1
+    env -u PYTHONPATH "$ROOT/.venv/bin/python" -c 'import fastapi, uvicorn, pydantic_settings, sqlalchemy, psycopg, alembic, argon2' >/dev/null 2>&1 || env -u PYTHONPATH "$ROOT/.venv/bin/python" -m pip install -r requirements.txt || exit 1
+    printf 'Starting FastAPI with auto-reload (demo robot data). API docs: http://localhost:%s/docs\n' "$port"
+    local -a backend_env_args=()
+    [[ ! -f "$ROOT/.env" ]] || backend_env_args=(--env-file "$ROOT/.env")
+    PBL6_DATA_MODE=demo "$ROOT/.venv/bin/python" -m uvicorn app.main:app "${backend_env_args[@]}" --host 127.0.0.1 --port "$port" --reload
   )
 }
 status() {
@@ -104,19 +113,15 @@ logs() {
   local choice; read -r -p 'Logs [1] Frontend [2] Backend [3] All (default): ' choice || return
   case "$choice" in 1) docker compose logs --tail 100 -f frontend;; 2) docker compose logs --tail 100 -f backend;; 3|'') docker compose logs --tail 100 -f;; *) error 'Invalid log choice.'; return 1;; esac
 }
-open_page() {
-  local choice port url
-  read -r -p 'Open [1] Website (default) [2] API docs: ' choice || return
-  case "$choice" in 1|'') port="$(port_value FRONTEND_PORT 8080)" || return; url="http://localhost:$port";; 2) port="$(port_value BACKEND_PORT 8000)" || return; url="http://localhost:$port/docs";; *) error 'Invalid choice'; return 1;; esac
-  printf '%s\n' "$url"
-  if command -v xdg-open >/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then xdg-open "$url" >/dev/null 2>&1 || error 'Unable to open browser. Use the URL above.'; fi
-}
 checks() {
   need curl || return; need python3 || return
   local fp bp route code; fp="$(port_value FRONTEND_PORT 8080)" || return; bp="$(port_value BACKEND_PORT 8000)" || return
   curl -fsS --max-time 5 "http://localhost:$bp/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["physical_control_enabled"] is False; print("PASS API health / physical control disabled")' || return
-  curl -fsS --max-time 5 "http://localhost:$fp/api/robot/telemetry" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source"] in ("demo","unavailable","live"); assert not d["status"]["controlVerified"]; print("PASS Nginx API proxy / no physical control")' || return
-  for route in / /manual-control /mapping-navigation /ai-monitoring /sensors-telemetry /settings; do
+  curl -fsS --max-time 5 "http://localhost:$fp/api/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"; print("PASS Nginx API proxy")' || return
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:$fp/api/robot/telemetry")" || return
+  [[ "$code" == 401 ]] || { error 'Telemetry must require a signed-in session'; return 1; }
+  printf 'PASS anonymous telemetry access denied\n'
+  for route in /login / /manual-control /mapping-navigation /ai-monitoring /sensors-telemetry /settings; do
     curl -fsS --max-time 5 "http://localhost:$fp$route" | python3 -c 'import sys; assert "id=\"root\"" in sys.stdin.read()' || { error "Route failed: $route"; return 1; }
     printf 'PASS SPA direct route %s\n' "$route"
   done
@@ -130,6 +135,46 @@ clean_project() {
   local answer; read -r -p 'Remove only PBL6 project containers and its network? Volumes and images are preserved. Type CLEAN: ' answer || return
   [[ "$answer" == CLEAN ]] || { printf 'Cleanup canceled.\n'; return 0; }
   docker compose down # Deliberately no -v, --rmi, or global prune.
+}
+development_menu() {
+  local choice
+  while true; do
+    cat <<'DEV'
+
+PBL6 DEVELOPMENT - local processes with auto-reload (no Docker)
+[1] Frontend: Vite UI (requires a backend for sign-in)
+[2] Backend: FastAPI API (.venv; demo robot data)
+[0] Back / exit
+DEV
+    read -r -p 'Development action [1]: ' choice || return 0
+    case "$choice" in
+      1|'') frontend_dev; return $?;;
+      2) backend_dev; return $?;;
+      0) return 0;;
+      *) error 'Invalid development action.';;
+    esac
+  done
+}
+diagnostics_menu() {
+  local choice
+  while true; do
+    cat <<'DIAGNOSTICS'
+
+PBL6 DIAGNOSTICS - inspect the system without rebuilding
+[1] Status: Docker containers and API health
+[2] Logs: follow frontend / backend / all logs (Ctrl+C exits)
+[3] Checks: verify API, proxy, sign-in requirement and page routes
+[0] Back / exit
+DIAGNOSTICS
+    read -r -p 'Diagnostics action [1]: ' choice || return 0
+    case "$choice" in
+      1|'') status; return $?;;
+      2) logs; return $?;;
+      3) checks; return $?;;
+      0) return 0;;
+      *) error 'Invalid diagnostics action.';;
+    esac
+  done
 }
 # Mobile runs independently: no Docker, backend or .env setup is required.
 mobile_ready() {
@@ -254,19 +299,27 @@ MOBILE
 help_text() {
   cat <<'HELP'
 Usage: ./run.sh [option]
-  --build      Build and start full Docker stack
-  --quick      Start existing Docker images without rebuilding
-  --frontend   Local demo frontend (Node.js 20.19+ or 22+)
-  --backend    Local safe demo backend (Python 3.12+)
-  --recreate   Reload backend environment / recreate existing images
-  --status     Project container and API status
-  --check      Targeted API and six-route smoke checks (stack must run)
-  --stop       Stop project services, preserve data
-  --mobile     Independent mobile menu (QR / USB)
-  --mobile-qr  Open/update UI via Expo Go QR on the same Wi-Fi
-  --mobile-usb Build and install/update Android debug app via USB
+Main menu (renumbered from the previous 12-item menu):
+  1 / --build        Build current source and recreate frontend + backend
+  2 / --quick        Start existing Docker images; does not build source changes
+  3 / --dev          Local development submenu (Vite / FastAPI, auto-reload)
+  4 / --recreate     Reload Docker runtime .env using existing images; no build
+  5 / --diagnostics  Diagnostics submenu (status / logs / checks)
+  6 / --stop         Stop Docker services; preserve containers and data
+  7 / --mobile       Independent mobile submenu (QR / USB)
+  0                 Exit the interactive menu; services keep running
+Direct commands:
+  --frontend        Local Vite frontend (Node.js 20.19+ or 22+); API needed for sign-in
+  --backend         Local FastAPI backend (.venv, Python 3.12+, demo robot data)
+  --status          Project container and API status
+  --logs            Choose and follow frontend / backend / all Docker logs
+  --check           API, proxy, sign-in requirement and page-route smoke checks
+  --clean           Advanced: confirm CLEAN to remove project containers/network;
+                    preserve images and volumes. Not needed before rebuilding.
+  --mobile-qr       Open/update UI via Expo Go QR on the same Wi-Fi
+  --mobile-usb      Build and install/update Android debug app via USB
   --mobile-usb-update  Serve JavaScript to an installed debug app via USB
-  --help       Show this help
+  --help            Show this help
 Mobile requires Node.js 22.13+. USB requires ADB; building also needs Android SDK/JDK.
 MOBILE_PORT defaults to 8081 (example: MOBILE_PORT=8082 ./run.sh --mobile-qr).
 Without an option, display the interactive management menu.
@@ -274,10 +327,22 @@ HELP
 }
 dispatch() {
   case "$1" in
-    1|--build|'') start_stack build;; 2|--quick) start_stack quick;; 3|--frontend) frontend_dev;; 4|--backend) backend_dev;;
-    5|--recreate) start_stack recreate;; 6|--status) status;; 7) logs;; 8) open_page;; 9|--check) checks;; 10|--stop) stop_services;; 11) clean_project;;
-    12|--mobile) mobile_menu;; --mobile-qr) mobile_run qr;;
-    --mobile-usb) mobile_run usb-install;; --mobile-usb-update) mobile_run usb-update;;
+    1|--build|'') start_stack build;;
+    2|--quick) start_stack quick;;
+    3|--dev) development_menu;;
+    4|--recreate) start_stack recreate;;
+    5|--diagnostics) diagnostics_menu;;
+    6|--stop) stop_services;;
+    7|--mobile) mobile_menu;;
+    --frontend) frontend_dev;;
+    --backend) backend_dev;;
+    --status) status;;
+    --logs) logs;;
+    --check) checks;;
+    --clean) clean_project;;
+    --mobile-qr) mobile_run qr;;
+    --mobile-usb) mobile_run usb-install;;
+    --mobile-usb-update) mobile_run usb-update;;
     --help|-h) help_text;; *) error 'Unknown option. Use --help.'; return 1;;
   esac
 }
@@ -288,19 +353,14 @@ while true; do
 ========================================
  PBL6 - ROBOT CONTROL & MONITORING
 ========================================
-[1] Build and start full stack (default)
-[2] Quick start using existing Docker images
-[3] Start Frontend (Demo UI)
-[4] Start Backend (API)
-[5] Recreate containers / reload .env
-[6] Show system status
-[7] View logs
-[8] Open website / API documentation
-[9] Run system checks
-[10] Stop services (preserve data)
-[11] Clean project containers safely
-[12] Mobile app (independent QR / USB)
-[0] Exit
+[1] Build current source + recreate Docker stack (default)
+[2] Quick start Docker stack (existing images, no build)
+[3] Development: local Frontend / Backend with auto-reload
+[4] Reload Docker .env / recreate containers (no build)
+[5] Diagnostics: status / logs / system checks
+[6] Stop Docker services (preserve data)
+[7] Mobile app (independent QR / USB)
+[0] Exit menu (services keep running)
 MENU
   read -r -p 'Select [1]: ' selection || exit 0
   [[ "$selection" == 0 ]] && exit 0

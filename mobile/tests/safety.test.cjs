@@ -105,7 +105,7 @@ test("settings validate URL, numeric ranges and watchdog ordering", () => {
   assert.equal(validBackendUrl("https://operator:secret@robot.example"), false);
   assert.equal(validBackendUrl("https://robot.example"), true);
 });
-test("UI phase has no network or hardware command implementation", () => {
+test("robot providers have no network or hardware command implementation", () => {
   const source = fs.readFileSync(
     path.resolve(__dirname, "../src/services/providers.ts"),
     "utf8",

@@ -9,16 +9,22 @@ import React, {
   type PropsWithChildren,
 } from "react";
 import { AppState } from "react-native";
+import { useAuth } from "./AuthContext";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   controlReducer,
+  allowControlAction,
   initialControl,
   validateSettings,
+  type ControlAction,
 } from "../services/demoControl";
 import { defaultSettings, type LocalSettings } from "../data/demo";
 import type { RobotVelocity } from "../types/robot";
 function useRobotValue() {
-  const [control, dispatch] = useReducer(controlReducer, initialControl);
+  const [control, rawDispatch] = useReducer(controlReducer, initialControl);
+  const auth = useAuth();
+  const { subscribeRevocation } = auth;
+  const canOperate = auth.can("operate_robot"), canEdit = auth.can("edit_settings");
   const [settings, setSettings] = useState(defaultSettings);
   const [notice, setNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -26,21 +32,30 @@ function useRobotValue() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   }, []);
+  const dispatch = useCallback((action: ControlAction) => {
+    if (!allowControlAction(canOperate, action)) {
+      clear(); rawDispatch({ type: "blur" });
+      setNotice("This account has read-only robot access.");
+      return;
+    }
+    rawDispatch(action);
+  }, [canOperate, clear]);
   const release = useCallback(() => {
     clear();
     dispatch({ type: "release" });
-  }, [clear]);
+  }, [clear, dispatch]);
   const revoke = useCallback(() => {
     clear();
     dispatch({ type: "blur" });
-  }, [clear]);
+  }, [clear, dispatch]);
+  useEffect(() => subscribeRevocation(revoke), [subscribeRevocation, revoke]);
   const move = useCallback(
     (velocity: RobotVelocity) => {
       dispatch({ type: "move", velocity });
       clear();
       timer.current = setTimeout(() => dispatch({ type: "timeout" }), 500);
     },
-    [clear],
+    [clear, dispatch],
   );
   const stop = () => {
     clear();
@@ -60,7 +75,7 @@ function useRobotValue() {
       sub.remove();
       clear();
     };
-  }, [clear]);
+  }, [clear, dispatch]);
   useEffect(() => {
     let active = true;
     AsyncStorage.getItem("pbl6-mobile-settings")
@@ -69,7 +84,7 @@ function useRobotValue() {
         try {
           const parsed = JSON.parse(v);
           const merged = { ...defaultSettings, ...parsed };
-          if (active && !validateSettings(merged)) setSettings(merged);
+          if (active && !validateSettings(merged, __DEV__)) setSettings(merged);
         } catch {}
       })
       .catch(() => {});
@@ -78,7 +93,8 @@ function useRobotValue() {
     };
   }, []);
   const saveSettings = async (s: LocalSettings) => {
-    const error = validateSettings(s);
+    if (!canEdit) { setNotice("Only Administrators can change system settings."); return false; }
+    const error = validateSettings(s, __DEV__);
     if (error) {
       setNotice(error);
       return false;

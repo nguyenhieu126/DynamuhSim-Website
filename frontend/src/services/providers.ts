@@ -186,7 +186,9 @@ export const liveProvider: RobotDataProvider = {
       try {
         const response = await fetch(`${API_BASE}/api/robot/telemetry`, {
           signal: abort.signal,
+          credentials: "include",
         });
+        if (response.status === 401) window.dispatchEvent(new Event("pbl6:unauthorized"));
         if (!response.ok)
           throw new Error(`Backend returned HTTP ${response.status}`);
         accept(await response.json());

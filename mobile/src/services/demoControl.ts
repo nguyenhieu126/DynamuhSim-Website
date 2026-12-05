@@ -21,6 +21,7 @@ export type ControlAction =
   | { type: "move"; velocity: RobotVelocity }
   | { type: "speed"; speed: number }
   | { type: "stop" | "release" | "blur" | "background" | "timeout" };
+export const allowControlAction = (canOperate: boolean, action: ControlAction) => canOperate || !["enable", "move", "speed", "state"].includes(action.type);
 export function controlReducer(s: DemoControl, a: ControlAction): DemoControl {
   switch (a.type) {
     case "source":
@@ -73,7 +74,7 @@ export function controlReducer(s: DemoControl, a: ControlAction): DemoControl {
       };
   }
 }
-export function validBackendUrl(value: string) {
+export function validBackendUrl(value: string, allowLoopback = false) {
   try {
     const u = new URL(value);
     return (
@@ -81,7 +82,7 @@ export function validBackendUrl(value: string) {
       !u.username &&
       !u.password &&
       !!u.hostname &&
-      !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)
+      (allowLoopback || !["localhost", "127.0.0.1", "[::1]"].includes(u.hostname))
     );
   } catch {
     return false;
@@ -89,10 +90,11 @@ export function validBackendUrl(value: string) {
 }
 export function validateSettings(
   s: import("../data/demo").LocalSettings,
+  development = false,
 ): string | null {
   if (!s.robotName.trim() || s.robotName.trim().length > 48)
     return "Robot name must contain 1–48 characters.";
-  if (s.backendUrl && !validBackendUrl(s.backendUrl))
+  if (s.backendUrl && !validBackendUrl(s.backendUrl, development))
     return "Use an HTTP(S) device-accessible URL, without credentials or localhost.";
   const fields: [number, number, number][] = [
     [s.maxSpeed, 0.01, 2],

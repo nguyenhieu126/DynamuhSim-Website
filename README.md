@@ -96,7 +96,8 @@ Tương đương không tương tác:
 ```bash
 ./run.sh --build
 # Hoặc:
-docker compose up -d --build --wait
+docker compose build frontend backend &&
+  docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 120 frontend backend
 ```
 
 - Website: <http://localhost:8080>
@@ -109,32 +110,51 @@ Chỉ bind loopback theo mặc định. Nginx proxy bằng tên service `backend
 
 Script tự xác định project root nên có thể gọi từ thư mục khác. `bash run.sh` cũng hoạt động. Nếu chưa có `.env`, các thao tác Docker tạo từ cấu hình mẫu an toàn.
 
-| Mục | Hành động |
-| --- | --- |
-| 1 / `--build` | Build và khởi động full stack, đợi healthcheck |
-| 2 / `--quick` | Dùng image hiện có, không build/pull |
-| 3 / `--frontend` | Vite frontend-only, ép DEMO, cài dependency nếu thiếu |
-| 4 / `--backend` | FastAPI demo-only, venv riêng, reload để debug |
-| 5 / `--recreate` | Tạo lại container từ image hiện có; áp dụng backend `.env`, giữ volume |
-| 6 / `--status` | Container status và API health |
-| 7 | Chọn frontend/backend/all logs |
-| 8 | Mở website hoặc docs bằng xdg-open nếu có desktop |
-| 9 / `--check` | Health/API proxy, sáu direct routes, không có movement endpoint |
-| 10 / `--stop` | Dừng service, giữ container và dữ liệu |
-| 11 | Yêu cầu gõ `CLEAN`, chỉ xóa container/network của dự án, giữ image/volume |
-| 0 | Thoát menu |
+Menu đã được gom từ 12 thành **7 mục chính** và đánh số lại. Các lệnh CLI cũ (`--build`, `--quick`, `--frontend`, `--backend`, `--recreate`, `--status`, `--check`, `--stop`, `--mobile` và các lệnh mobile trực tiếp) vẫn hoạt động.
 
-`./run.sh --help` liệt kê CLI. Ctrl+C ngắt tác vụ hiện hành; không xóa dữ liệu. Không dùng `docker system prune` hay `down -v`. Sau khi thay biến **VITE_** dùng mục 1 để build lại vì biến này được nhúng lúc build; mục 5 đủ cho biến runtime backend.
+| Mục mới | Hành động và điểm khác biệt |
+| --- | --- |
+| 1 / `--build` | Dùng lần đầu hoặc khi đổi code/dependency/biến build `VITE_`: build mã hiện tại, tạo lại cả frontend/backend từ image vừa build, đợi healthcheck. |
+| 2 / `--quick` | Chạy image đã build, không build/pull. Phù hợp sau khi khởi động máy hoặc dừng dịch vụ mà chưa sửa code. Không cập nhật mã nguồn mới; Compose vẫn có thể tạo lại container khi cấu hình runtime thay đổi. |
+| 3 / `--dev` | Menu phụ: **1** chạy Vite frontend, **2** chạy FastAPI backend. Chạy trực tiếp ngoài Docker, tự reload khi sửa code; chạy cả hai bằng hai terminal nếu cần. Vite cần API backend để đăng nhập thật. FastAPI dùng `.venv/` ở gốc, nạp root `.env`; DEMO ở đây chỉ là dữ liệu robot. |
+| 4 / `--recreate` | Tạo lại cả hai container từ image đã có để nạp runtime `.env`, giữ volume. Nhanh hơn mục 1 vì không build; sửa code hoặc biến build `VITE_` phải dùng mục 1. |
+| 5 / `--diagnostics` | Menu phụ: **1** trạng thái container và API health, **2** theo dõi logs frontend/backend/all, **3** kiểm tra API, Nginx proxy, telemetry yêu cầu đăng nhập và bảy SPA routes. Chỉ kiểm tra, không build hoặc sửa dữ liệu. |
+| 6 / `--stop` | Dừng dịch vụ Docker; giữ container, image và dữ liệu. Không dừng các tiến trình Vite/FastAPI/Metro chạy riêng ở terminal khác. |
+| 7 / `--mobile` | Chạy mobile độc lập: **1** QR/Expo Go cùng Wi-Fi, **2** build/cài hoặc cập nhật Android debug app qua USB, **3** cập nhật JavaScript qua USB không build lại APK. QR mở app trong Expo Go, không cài APK độc lập. |
+| 0 | Thoát menu, dịch vụ đang chạy vẫn tiếp tục. |
+
+Đối chiếu đủ 12 mục trước đây:
+
+| Mục cũ | Xử lý | Lý do |
+| --- | --- | --- |
+| 1 — Build full stack | Giữ ở mục 1 | Cập nhật mã nguồn và tạo lại cả hai container. |
+| 2 — Quick start | Giữ ở mục 2 | Chạy nhanh image có sẵn, khác build mã mới. |
+| 3 — Frontend | Gom vào mục 3 → 1; vẫn có `--frontend` | Chế độ phát triển UI với Vite, không thay thế full stack Docker. |
+| 4 — Backend | Gom vào mục 3 → 2; vẫn có `--backend` | Phát triển/debug API với auto-reload, khác Vite. |
+| 5 — Recreate / reload .env | Chuyển thành mục 4 | Áp dụng runtime `.env` mà không phải build lại. |
+| 6 — Status | Gom vào mục 5 → 1; vẫn có `--status` | Xem nhanh dịch vụ đang chạy và sức khỏe API. |
+| 7 — Logs | Gom vào mục 5 → 2; thêm `--logs` | Đọc diễn biến/lỗi ứng dụng; khác xem trạng thái hiện tại. |
+| 8 — Open website / API docs | Bỏ | Script đã in URL; mở đường dẫn không cần một mục riêng. |
+| 9 — System checks | Gom vào mục 5 → 3; vẫn có `--check` | Kiểm tra phản hồi HTTP và yêu cầu đăng nhập, kỹ hơn status. |
+| 10 — Stop | Chuyển thành mục 6 | Dừng nhưng không xóa container hoặc dữ liệu. |
+| 11 — Clean containers | Bỏ khỏi menu, chỉ giữ `--clean` nâng cao | Không cần trước khi build. Chỉ dùng khi thật sự muốn gỡ container/network của dự án; vẫn yêu cầu gõ `CLEAN`, giữ image/volume. |
+| 12 — Mobile | Chuyển thành mục 7 | Cần cho quy trình QR/USB, hoạt động độc lập website/backend. |
+
+Mục 1 chỉ tạo lại container khi cả hai image build thành công, giữ nguyên volume và dữ liệu. Docker vẫn tái sử dụng các lớp cache còn hợp lệ để tiết kiệm thời gian. Không cần dọn container trước khi build.
+
+`./run.sh --help` liệt kê menu và lệnh trực tiếp. Ctrl+C ngắt tác vụ hiện hành; không xóa dữ liệu. Không dùng `docker system prune` hay `down -v`. Có thể gọi trực tiếp `./run.sh --logs`, `./run.sh --status` hoặc `./run.sh --check` mà không đi qua menu phụ.
 
 ## 8. Development độc lập
 
 Terminal backend:
 
 ```bash
-cd backend
+# Chạy từ thư mục gốc dự án; dùng duy nhất .venv/ ở gốc.
 python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-dev.txt
-PBL6_DATA_MODE=demo .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+env -u PYTHONPATH .venv/bin/python -m pip install -r backend/requirements-dev.txt
+source .venv/bin/activate
+cd backend
+PBL6_DATA_MODE=demo ../.venv/bin/python -m uvicorn app.main:app --env-file ../.env --host 127.0.0.1 --port 8000 --reload
 ```
 
 Terminal frontend:
@@ -145,7 +165,7 @@ npm ci
 npm run dev
 ```
 
-Vite proxy `/api` và `/ws` đến `127.0.0.1:8000`. UI DEMO không cần backend. Khi đổi cổng backend cho development, cập nhật target trong `frontend/vite.config.ts` hoặc đặt `VITE_API_BASE_URL` và `VITE_WS_URL` trong `frontend/.env.local`. Backend cũng có thể đọc biến môi trường hoặc `.env` trong working directory của nó; root `.env` được Docker Compose nạp.
+Vite proxy `/api` và `/ws` đến `127.0.0.1:8000`. Website bắt buộc đăng nhập qua backend và Neon trước khi vào Dashboard; DEMO chỉ là nguồn dữ liệu robot sau đăng nhập. Khi đổi cổng backend cho development, cập nhật target trong `frontend/vite.config.ts` hoặc đặt `VITE_API_BASE_URL` và `VITE_WS_URL` trong `frontend/.env.local`. Backend cũng có thể đọc biến môi trường hoặc `.env` trong working directory của nó; root `.env` được Docker Compose nạp.
 
 ## 9. Biến môi trường
 

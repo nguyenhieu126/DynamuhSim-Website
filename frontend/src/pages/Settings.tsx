@@ -15,12 +15,13 @@ import {
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useBlocker } from "react-router-dom";
 import { useRobot } from "../contexts/RobotContext";
+import { useAuth } from "../contexts/AuthContext";
+import { settingsRequest } from "../services/settings";
 import { useTheme } from "../contexts/ThemeContext";
 import { API_BASE } from "../services/providers";
-import { Badge, Button, Card, Notice } from "../components/common/UI";
+import { Badge, Button, Card, Empty, Notice } from "../components/common/UI";
 import {
   defaultSettings,
-  loadSettings,
   numericBounds,
   validateSettings,
   type ConsoleSettings,
@@ -36,20 +37,27 @@ const tabs = [
 ] as const;
 export default function Settings() {
   const { mode, snapshot, telemetry } = useRobot();
+  const { user, can } = useAuth();
+  const canEdit = can("edit_settings");
   const { theme, setTheme } = useTheme();
-  const [saved, setSaved] = useState(loadSettings);
+  const [saved, setSaved] = useState({ ...defaultSettings });
+  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const savingRef = useRef(false);
   const [draft, setDraft] = useState(saved);
   const [message, setMessage] = useState("");
   const [isError, setIsError] = useState(false);
   const [active, setActive] = useState("general");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  const dirty = loaded && canEdit && JSON.stringify(draft) !== JSON.stringify(saved);
   const moving =
     !!snapshot?.status.moving ||
     !!(
       telemetry &&
       (telemetry.velocity.vx || telemetry.velocity.vy || telemetry.velocity.wz)
     );
-  const locked = mode === "live" || moving;
+  const locked = !canEdit || mode === "live" || moving || loading || saving || !loaded;
   const blocker = useBlocker(dirty);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -66,10 +74,21 @@ export default function Settings() {
     if (blocker.state === "blocked") dialog.current?.showModal();
     else dialog.current?.close();
   }, [blocker.state]);
+  useEffect(() => {
+    const abort = new AbortController();
+    setLoading(true); setLoaded(false); setMessage("");
+    settingsRequest(undefined, abort.signal).then(data => {
+      if (!abort.signal.aborted && data) { setSaved(data); setDraft(data); setLoaded(true); }
+    }).catch(failure => {
+      if (!abort.signal.aborted) { setIsError(true); setMessage(failure instanceof Error ? failure.message : "Unable to load settings. Please retry."); }
+    }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
+    return () => abort.abort();
+  }, [user?.id, retry]);
+  useEffect(() => { if (!canEdit) setDraft({ ...saved }); }, [canEdit, saved]);
   const update = <K extends keyof ConsoleSettings>(
     key: K,
     value: ConsoleSettings[K],
-  ) => setDraft((d) => ({ ...d, [key]: value }));
+  ) => { if (!locked) setDraft((d) => ({ ...d, [key]: value })); };
   const numeric = (key: keyof ConsoleSettings, label: string, unit: string) => {
     const bounds = numericBounds[key]!;
     return (
@@ -92,40 +111,38 @@ export default function Settings() {
       </label>
     );
   };
-  const save = (e: FormEvent) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setIsError(true);
+    if (!canEdit) { setMessage("Only Administrators can change system settings."); return; }
     if (locked) {
-      setMessage(
-        "Stop demo motion before saving. Live settings are read-only until a verified adapter exists.",
-      );
+      setMessage("Stop demo motion before saving. Live settings are read-only until a verified adapter exists.");
       return;
     }
     const error = validateSettings(draft);
-    if (error) {
-      setMessage(error);
-      return;
-    }
+    if (error) { setMessage(error); return; }
+    savingRef.current = true; setSaving(true);
     try {
-      localStorage.setItem("pbl6-demo-settings", JSON.stringify(draft));
+      await settingsRequest(draft);
       setSaved({ ...draft });
-      setMessage(
-        "Demo configuration saved in this browser. No hardware settings were changed.",
-      );
+      setMessage("Demo configuration saved on the server. No hardware settings were changed.");
       setIsError(false);
-    } catch {
-      setMessage(
-        "Save failed: browser storage unavailable. Changes are still unsaved.",
-      );
-    }
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : "Unable to save settings. Please retry.");
+    } finally { savingRef.current = false; setSaving(false); }
   };
   const cancel = () => {
     setDraft({ ...saved });
     setMessage("Unsaved changes canceled.");
     setIsError(false);
   };
+  if (loading || !loaded) return <div className="page-stack">
+    <div className="page-heading"><SettingsIcon /><div><h1>Settings</h1><p>System configuration</p></div></div>
+    {loading ? <Empty loading title="Loading settings" detail="Fetching system configuration…" /> : <><Notice critical>{message}</Notice><Button onClick={() => setRetry(value => value + 1)}>Retry</Button></>}
+  </div>;
   return (
-    <form onSubmit={save} className="page-stack">
+    <form onSubmit={event => void save(event)} className="page-stack">
       <div className="page-heading">
         <SettingsIcon />
         <div>
@@ -151,6 +168,7 @@ export default function Settings() {
           </Button>
         ))}
       </div>
+      {!canEdit && <Notice>Read-only access. Only Administrators can change system settings.</Notice>}
       {message && <Notice critical={isError}>{message}</Notice>}
       {mode === "live" && (
         <Notice>
@@ -168,7 +186,7 @@ export default function Settings() {
                 required
                 maxLength={48}
                 value={draft.robotName}
-                disabled={mode === "live"}
+                disabled={locked}
                 onChange={(e) => update("robotName", e.target.value)}
               />
             </label>
@@ -176,7 +194,7 @@ export default function Settings() {
               Language
               <select
                 value={draft.language}
-                disabled={mode === "live"}
+                disabled={locked}
                 onChange={(e) => update("language", e.target.value)}
               >
                 <option>English</option>
@@ -225,13 +243,7 @@ export default function Settings() {
                     <span>{detail}</span>
                   </div>
                   <Badge>
-                    {i === 2
-                      ? mode === "demo"
-                        ? "Not used"
-                        : snapshot
-                          ? "Available"
-                          : "Unavailable"
-                      : "Unavailable"}
+                    {i === 2 ? "Available" : "Unavailable"}
                   </Badge>
                 </div>
               ))}
@@ -252,8 +264,8 @@ export default function Settings() {
                 <dd>Disabled</dd>
               </div>
               <div>
-                <dt>Demo storage</dt>
-                <dd>This browser</dd>
+                <dt>Configuration storage</dt>
+                <dd>Server · demo only</dd>
               </div>
             </dl>
             <p className="muted small">
@@ -308,7 +320,7 @@ export default function Settings() {
                 AI Model
                 <select
                   value={draft.aiModel}
-                  disabled={mode === "live"}
+                  disabled={locked}
                   onChange={(e) => update("aiModel", e.target.value)}
                 >
                   <option>YOLOv8 (Human Detection)</option>
@@ -325,7 +337,7 @@ export default function Settings() {
                   max="1"
                   step=".01"
                   value={draft.confidence}
-                  disabled={mode === "live"}
+                  disabled={locked}
                   onChange={(e) => update("confidence", +e.target.value)}
                 />
                 <output className="mono">{draft.confidence.toFixed(2)}</output>
@@ -338,7 +350,7 @@ export default function Settings() {
                       type="checkbox"
                       role="switch"
                       checked={draft[key]}
-                      disabled={mode === "live"}
+                      disabled={locked}
                       onChange={(e) => update(key, e.target.checked)}
                     />
                     {draft[key] ? "On" : "Off"}
@@ -410,6 +422,7 @@ export default function Settings() {
           <div className="settings-actions">
             <Button
               onClick={() => {
+                if (locked) return;
                 setDraft({ ...defaultSettings });
                 setMessage("Defaults loaded. Save to keep them.");
                 setIsError(false);
@@ -419,12 +432,12 @@ export default function Settings() {
               <Undo2 size={17} />
               Reset
             </Button>
-            <Button onClick={cancel} disabled={!dirty}>
+            <Button onClick={cancel} disabled={!dirty || saving}>
               Cancel
             </Button>
             <Button type="submit" variant="primary" disabled={!dirty || locked}>
               <Save size={17} />
-              Save Changes
+              {saving ? "Saving…" : "Save Changes"}
             </Button>
           </div>
         </div>

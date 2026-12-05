@@ -13,9 +13,11 @@ import {
   styles,
 } from "../components/common/UI";
 import { MapPanel } from "../components/mapping/MapPanel";
+import { useAuth } from "../contexts/AuthContext";
 import { useRobot } from "../contexts/RobotContext";
 export default function Mapping() {
   const { setNotice } = useRobot();
+  const canOperate = useAuth().can("operate_robot");
   const [layer, setLayer] = useState("2D Map");
   const [goal, setGoal] = useState(false);
   const [x, setX] = useState("7.50"),
@@ -27,6 +29,7 @@ export default function Mapping() {
     yaw: string;
   }>(null);
   const preview = () => {
+    if (!canOperate) return;
     if ([x, y, yaw].some((v) => !v.trim() || !Number.isFinite(Number(v)))) {
       setNotice("Enter finite X, Y and yaw values.");
       return;
@@ -97,6 +100,7 @@ export default function Mapping() {
             <View key={label as string} style={{ flex: 1, minWidth: 70 }}>
               <Field
                 label={label as string}
+                editable={canOperate}
                 value={value as string}
                 onChangeText={set as (v: string) => void}
                 keyboardType="numbers-and-punctuation"
@@ -105,10 +109,10 @@ export default function Mapping() {
           ))}
         </View>
         <Row>
-          <Action onPress={preview} icon="play-outline" style={{ flex: 1 }}>
+          <Action disabled={!canOperate} onPress={preview} icon="play-outline" style={{ flex: 1 }}>
             Preview Goal
           </Action>
-          <Action onPress={() => setGoal(false)} style={{ flex: 1 }}>
+          <Action disabled={!canOperate} onPress={() => setGoal(false)} style={{ flex: 1 }}>
             Cancel Goal
           </Action>
         </Row>
@@ -122,6 +126,7 @@ export default function Mapping() {
         <Row>
           <Action
             icon="save-outline"
+            disabled={!canOperate}
             onPress={() => {
               setSaved({ x, y, yaw });
               setNotice(
@@ -134,6 +139,7 @@ export default function Mapping() {
           </Action>
           <Action
             icon="folder-open-outline"
+            disabled={!canOperate}
             onPress={() => {
               if (saved) {
                 setX(saved.x);

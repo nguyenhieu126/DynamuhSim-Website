@@ -4,6 +4,7 @@ import Slider from "@react-native-community/slider";
 import { Screen } from "../components/common/AppShell";
 import {
   Action,
+  ReadOnlyControls,
   Badge,
   Field,
   FilterChips,
@@ -15,6 +16,8 @@ import {
 } from "../components/common/UI";
 import { SensorStatusCard } from "../components/robot/Telemetry";
 import { useTheme, type ThemeChoice } from "../contexts/ThemeContext";
+import { api } from "../services/apiClient";
+import { useAuth } from "../contexts/AuthContext";
 import { useRobot } from "../contexts/RobotContext";
 import { defaultSettings, type LocalSettings } from "../data/demo";
 const numericKeys = [
@@ -38,6 +41,7 @@ export default function Settings() {
 }
 function SettingsForm() {
   const { theme, setTheme, colors } = useTheme();
+  const auth = useAuth(), canEdit = auth.can("edit_settings");
   const { settings, saveSettings, setNotice, control, dispatch } = useRobot();
   const [draft, setDraft] = useState(settings),
     [values, setValues] = useState(strings(settings)),
@@ -50,6 +54,7 @@ function SettingsForm() {
   const save = async () => {
     const merged = {
       ...draft,
+      backendUrl: auth.baseUrl,
       ...Object.fromEntries(
         numericKeys.map((k) => [k, values[k].trim() ? Number(values[k]) : NaN]),
       ),
@@ -70,6 +75,7 @@ function SettingsForm() {
       <Label style={{ flex: 1 }}>{label}</Label>
       <Switch
         accessibilityLabel={label}
+        disabled={!canEdit}
         value={draft[key]}
         onValueChange={(v) => setDraft({ ...draft, [key]: v })}
         trackColor={{ true: colors.primary, false: colors.border }}
@@ -77,11 +83,12 @@ function SettingsForm() {
     </Row>
   );
   return (
-    <Screen
+    <ReadOnlyControls value={!canEdit}><Screen
       title="Settings"
       subtitle="Local mobile preferences · Hardware configuration unavailable"
     >
-      <FilterChips
+      {!canEdit && <Label muted>Read-only settings. Only Administrators can save changes; appearance remains a personal preference.</Label>}
+      <ReadOnlyControls value={false}><FilterChips
         options={[
           "All",
           "General",
@@ -94,7 +101,7 @@ function SettingsForm() {
         ]}
         value={section}
         onChange={setSection}
-      />
+      /></ReadOnlyControls>
       {show("General") && (
         <SettingsSection title="General Settings" icon="settings-outline">
           <Label muted size={12} style={{ marginBottom: 12 }}>
@@ -115,11 +122,11 @@ function SettingsForm() {
           <Label size={12} style={{ marginTop: 12 }}>
             Theme
           </Label>
-          <Segments
+          <ReadOnlyControls value={false}><Segments
             options={["Light", "Dark", "System"]}
             value={theme[0].toUpperCase() + theme.slice(1)}
             onChange={(v) => setTheme(v.toLowerCase() as ThemeChoice)}
-          />
+          /></ReadOnlyControls>
           <Label muted size={11} style={{ marginTop: 8 }}>
             Theme applies immediately and is saved on this device.
           </Label>
@@ -136,14 +143,14 @@ function SettingsForm() {
             autoCorrect={false}
             keyboardType="url"
             placeholder="Enter your robot bridge URL"
-            value={draft.backendUrl}
-            onChangeText={(v) => setDraft({ ...draft, backendUrl: v })}
+            value={auth.baseUrl}
+            editable={false}
           />
           <Label muted size={11}>
-            Use a device-accessible network URL. No connection is made in this
-            UI phase.
+            Authentication uses this backend. Sign out to change it on Login.
+            Telemetry and physical control remain DEMO / unavailable.
           </Label>
-          <KeyValue label="API status" value="Not connected" />
+          <KeyValue label="API status" value="Authenticated · Robot telemetry unavailable" />
           <KeyValue label="WebSocket" value="Not started" />
           <Label size={12}>Data source</Label>
           <Segments
@@ -158,11 +165,7 @@ function SettingsForm() {
           />
           <Row style={{ marginTop: 10 }}>
             <Action
-              onPress={() =>
-                setNotice(
-                  "Connection testing is not implemented in this UI phase. No network request was made.",
-                )
-              }
+              onPress={() => void api.request<{ status: string }>("/api/health").then(result => setNotice(result.status === "ok" ? "Backend reachable. Robot hardware and physical control remain unavailable." : "Backend health is unavailable.")).catch(error => setNotice(error.message))}
               style={{ flex: 1 }}
             >
               Test Connection
@@ -301,7 +304,7 @@ function SettingsForm() {
           icon="code-slash-outline"
         >
           <KeyValue label="App version" value="1.0.0 · UI preview" />
-          <KeyValue label="FastAPI bridge" value="Not connected" />
+          <KeyValue label="FastAPI bridge" value="Auth connected · No physical control" />
           <KeyValue label="Storage" value="On-device preferences" />
           <Row style={{ flexWrap: "wrap" }}>
             <Action
@@ -362,6 +365,6 @@ function SettingsForm() {
           Save Changes
         </Action>
       </Row>
-    </Screen>
+    </Screen></ReadOnlyControls>
   );
 }

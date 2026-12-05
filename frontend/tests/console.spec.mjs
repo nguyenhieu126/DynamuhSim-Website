@@ -1,4 +1,6 @@
 import { test, expect } from "@playwright/test";
+import { signIn } from "./auth-helpers.mjs";
+test.beforeEach(async ({ page }) => { await signIn(page); });
 
 test("all six pages render directly, reload, and use only local demo resources", async ({
   page,
@@ -98,21 +100,22 @@ test("manual ownership, release, focus loss, route departure and STOP are fail c
   expect(writes).toEqual([]);
 });
 
-test("settings persist locally, cancel edits, block navigation and validate", async ({
+test("settings persist on server, cancel edits, block navigation and validate", async ({
   page,
 }) => {
   await page.goto("/settings");
   const name = page.getByLabel("Robot Name", { exact: true });
-  await name.fill("Lab Demo");
+  const savedName = `Lab Demo ${Date.now()}`;
+  await name.fill(savedName);
   await page.getByRole("button", { name: "Save Changes" }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "saved in this browser" }),
+    page.getByRole("status").filter({ hasText: "saved on the server" }),
   ).toBeVisible();
   await page.reload();
-  await expect(name).toHaveValue("Lab Demo");
+  await expect(name).toHaveValue(savedName);
   await name.fill("Discard this");
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
-  await expect(name).toHaveValue("Lab Demo");
+  await expect(name).toHaveValue(savedName);
   await name.fill("Unsaved");
   await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -211,7 +214,7 @@ test("live freshness expires and depth capability never implies RGB", async ({
   page,
   request,
 }) => {
-  const fixture = await (await request.get("/api/robot/telemetry")).json();
+  const fixture = await (await page.request.get("/api/robot/telemetry")).json();
   fixture.source = "live";
   fixture.status.state = "STOPPED";
   fixture.status.hardwareConnected = true;

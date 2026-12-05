@@ -11,7 +11,12 @@
       "package": "com.pbl6.robotconsole",
       "predictiveBackGestureEnabled": true
     },
-    "plugins": ["expo-router", "expo-font", "expo-asset"],
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-asset",
+      "expo-secure-store"
+    ],
     "ios": {
       "supportsTablet": true
     },

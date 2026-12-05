@@ -7,6 +7,19 @@ services:
       PBL6_DATA_MODE: ${PBL6_DATA_MODE:-demo}
       PBL6_ROBOT_NAME: ${PBL6_ROBOT_NAME:-PBL6-01}
       PBL6_CORS_ORIGINS: ${PBL6_CORS_ORIGINS:-["http://localhost:8080","http://127.0.0.1:8080","http://localhost:5173","http://127.0.0.1:5173"]}
+      # Runtime uses pooled URL; only explicit migration/CLI commands use direct URL.
+      PBL6_DATABASE_URL: ${PBL6_DATABASE_URL:-}
+      PBL6_DATABASE_URL_DIRECT: ${PBL6_DATABASE_URL_DIRECT:-}
+      PBL6_AUTH_COOKIE_SECURE: ${PBL6_AUTH_COOKIE_SECURE:-false}
+      PBL6_PUBLIC_WEB_URL: ${PBL6_PUBLIC_WEB_URL:-http://localhost:8080}
+      PBL6_EMAIL_PROVIDER: ${PBL6_EMAIL_PROVIDER:-brevo}
+      PBL6_SMTP_HOST: ${PBL6_SMTP_HOST:-}
+      PBL6_SMTP_PORT: ${PBL6_SMTP_PORT:-587}
+      PBL6_SMTP_USERNAME: ${PBL6_SMTP_USERNAME:-}
+      PBL6_SMTP_PASSWORD: ${PBL6_SMTP_PASSWORD:-}
+      PBL6_EMAIL_FROM: ${PBL6_EMAIL_FROM:-}
+      PBL6_EMAIL_FROM_NAME: ${PBL6_EMAIL_FROM_NAME:-PBL6}
+      PBL6_OTP_PEPPER: ${PBL6_OTP_PEPPER:-}
       PBL6_SETTINGS_FILE: /app/data/demo-settings.json
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
