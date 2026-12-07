@@ -22,9 +22,9 @@ npx expo start
 ```
 
 Open the QR code in a compatible Expo Go client on an Android device on the same
-network. For a connected emulator/device with Expo Go, use `npm run android`.
+network. For a standalone Android debug build on a USB phone, use `../run.sh --mobile-usb` from this directory.
 An SDK 58-compatible client is required; Expo will report a mismatch if the phone
-has a different SDK client. Installing/building a client or APK is outside this task.
+has a different SDK client. The root launcher supports USB builds with a configured Android SDK/JDK; see [network setup](../docs/network-setup.md).
 Use `npx expo start --clear` if switching SDK/client versions.
 
 This project is configured with Android package `com.pbl6.robotconsole`, icon,

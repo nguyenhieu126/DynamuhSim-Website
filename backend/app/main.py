@@ -20,6 +20,7 @@ from contextlib import suppress
 from app.core.config import Settings
 from app.db.database import Database, DatabaseConfigurationError
 from app.services.robot import RobotService
+from app.services.camera import CameraRelay
 from app.services.control import OperatorControl
 from app.services.settings_store import SettingsStore
 from app.websocket.telemetry import router as ws_router
@@ -41,21 +42,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             while True:
                 await asyncio.to_thread(control.expire)
                 await asyncio.sleep(.05)
+        async def authority_refresh():
+            while True:
+                try:
+                    await asyncio.to_thread(control.refresh_authority, database)
+                except Exception:
+                    logging.getLogger(__name__).warning("Control authority refresh unavailable; grants expire automatically.")
+                await asyncio.sleep(1)
         try:
             await asyncio.to_thread(database.warmup)
         except (SQLAlchemyError, DatabaseConfigurationError):
             logging.getLogger(__name__).warning("Database warmup unavailable; authentication may need to reconnect.")
         task = asyncio.create_task(poll())
         watchdog_task = asyncio.create_task(watchdog())
+        authority_task = asyncio.create_task(authority_refresh())
         try:
             yield
         finally:
             task.cancel()
             watchdog_task.cancel()
+            authority_task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
             with suppress(asyncio.CancelledError):
                 await watchdog_task
+            with suppress(asyncio.CancelledError):
+                await authority_task
             try:
                 if control.lease:
                     await asyncio.to_thread(control.stop)
@@ -67,6 +79,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.database = database
     app.state.settings = config
     app.state.robot = robot
+    app.state.camera_relay = CameraRelay(robot.bridge)
     app.state.control = control
     app.state.store = SettingsStore(config.settings_file)
     app.add_middleware(CORSMiddleware, allow_origins=config.cors_origins,

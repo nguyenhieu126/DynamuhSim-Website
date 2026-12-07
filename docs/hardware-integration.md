@@ -1,5 +1,8 @@
 # DynamuhSim Website ↔ Hardware integration
 
+> Integration remains incomplete; physical motor/STOP/navigation acceptance is pending.
+> Repository paths now use `pbl6-web-bridge/jetson_bridge/`. On Jetson the deployment root is `~/pbl6-web-bridge`.
+
 ## Scope, revisions and ownership
 
 This local integration was implemented against:
@@ -34,7 +37,7 @@ implementation of navigation or firmware control in Website.
 
 Website containers import no ROS modules, mount no USB devices and join no DDS
 network. The Jetson bridge is a separate process. It can be deployed with only
-`jetson_bridge/`, `backend/app/schemas/robot.py` and `backend/requirements.txt`
+`pbl6-web-bridge/` (including its schema and requirements subtree)
 from Website, preserving those relative paths; frontend assets/builds are not
 needed on Jetson. The calibrated Hardware ROS package must additionally be
 installed/sourced **only for optional motor control**.
@@ -109,83 +112,27 @@ There are no append-only frame or command queues.
 
 ## Default safe startup — operator runs later
 
-From `PBL6/DynamuhSim-Website` on Jetson, in a terminal with the actual ROS 2
-installation and robot workspace sourced:
+The canonical source is `pbl6-web-bridge/jetson_bridge/`. Copy the complete
+`pbl6-web-bridge/` folder to Jetson. PC backend and frontend remain on the PC.
+The package's `backend/` subtree contains only shared DTOs and requirements.
+
+On Jetson, source Jazzy and the actual robot workspace, then:
 
 ```bash
-source /opt/ros/jazzy/setup.bash
-source /path/to/robot_ws/install/setup.bash
-python3 -m venv --system-site-packages venv
-venv/bin/python -m pip install -r jetson_bridge/requirements.txt
+cd ~/pbl6-web-bridge
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r jetson_bridge/requirements.txt
+# Create private jetson_bridge/.env from .env.example and configure LAN IP/token.
+bash jetson_bridge/start.sh
 ```
 
-This root `venv/` is shared with the backend; do not create separate environments
-inside `backend/` or `jetson_bridge/`. Activate it with `source venv/bin/activate`.
-Use system Python matching the apt ROS Python ABI. Camera preview additionally
-needs native `python3-opencv` and `python3-numpy` on Jetson; check them before
-installation. No such installation is required for the website containers.
+Default startup is read-only. Follow [manual-control-auth.md](manual-control-auth.md)
+for the separate supervised Manual mode; integration and hardware acceptance
+are not complete. Do not start motor publishers just to test telemetry.
 
-Generate separate random secrets for bridge and operator with
-`python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`. Set secrets only
-in private shell/systemd environment files, never Git, Vite variables or URLs.
-The operator key is a separate credential entered into the password field of
-Manual Control; the **bridge** token must never be entered in the browser.
-
-```bash
-export ROS_DOMAIN_ID=0                  # replace with verified robot domain
-export PBL6_BRIDGE_HOST=127.0.0.1        # or specific trusted Jetson LAN IP
-export PBL6_BRIDGE_PORT=8765
-# Set PBL6_BRIDGE_TOKEN privately, at least 32 random characters.
-export PBL6_ENABLE_LIVE_CONTROL=false
-export PBL6_SAFETY_ACCEPTED=false
-export PBL6_ENABLE_NAVIGATION=false
-venv/bin/python -m jetson_bridge.service
-```
-
-This starts a ROS telemetry client only; it does not start sensors, Agent, Nav2,
-firmware or a command publisher. `ros2 launch jetson_bridge/readonly.launch.py`
-is an alternative from this working directory and forces output/navigation off.
-Stop with Ctrl+C; native lifecycle closes camera workers, executor and nodes.
-
-For another PC to connect, bind to the Jetson's **specific private LAN IP** and
-firewall TCP/8765 to the Website backend host only. The service rejects wildcard
-binding; do not forward it publicly. Use TLS reverse proxy or an authenticated
-private tunnel. Bearer authentication over plain HTTP does not encrypt traffic.
-DDS must stay on a trusted robot network; graph checks are not DDS authentication.
-All bridge endpoints including health/readiness require its server-side bearer
-credential. STOP bypasses request rate limiting and invalidates both sources.
-
-Website root `.env` (use real local values; placeholders are not working secrets):
-
-```dotenv
-ROBOT_PROVIDER=jetson_ros
-PBL6_DATA_MODE=live
-PBL6_JETSON_BRIDGE_URL=http://ACTUAL_JETSON_LAN_IP:8765
-PBL6_JETSON_BRIDGE_TOKEN=SET_PRIVATELY
-PBL6_BRIDGE_TIMEOUT=0.8
-PBL6_BRIDGE_POLL_INTERVAL=0.25
-PBL6_ENABLE_LIVE_CONTROL=false
-PBL6_ENABLE_NAVIGATION=false
-PBL6_OPERATOR_KEY=SET_SEPARATELY_AND_PRIVATELY
-PBL6_SECURE_COOKIES=true
-VITE_DATA_MODE=demo
-```
-
-Then, on the Website host, only when ready to update the local website:
-
-```bash
-docker compose config -q
-docker compose up -d --build
-./run.sh --check
-```
-
-No deployment was run automatically during this task. Existing run.sh/menu,
-ports, volumes and healthcheck remain. Compose adds only backend environment
-variables, no ROS/DDS/USB access. In a container, 127.0.0.1 means that container,
-so configure the actual Jetson LAN address. Browser starts in Demo and must be
-explicitly switched to Live. Reconnect never switches mode or grants ownership.
-`ROBOT_PROVIDER=demo` remains the default. Legacy Wi-Fi/HTTP stays separate and
-is not contacted by this provider.
+On the PC, configure root .env with ROBOT_PROVIDER=jetson_ros,
+PBL6_JETSON_BRIDGE_URL and the matching backend-only token. Keep control and
+navigation disabled unless explicitly carrying out the supervised procedure.
 
 ## Safe connection verification (read only)
 
@@ -234,7 +181,7 @@ Backend retries use exponential backoff 0.5–8 s; its snapshot cache expires at
 ## Operator authentication and control flow
 
 Default gates are off at backend and Jetson. CORS alone is not authorization.
-`POST /api/control/session` verifies `PBL6_OPERATOR_KEY`, sets a five-minute
+`POST /api/control/session` verifies the account and operation permission, sets a five-minute
 HttpOnly SameSite=Strict cookie, and returns a CSRF token kept only in browser
 memory. Control writes require both, reject unknown origins, and login attempts
 are bounded. Cookies default to Secure: deploy the website behind HTTPS. Only
@@ -306,8 +253,8 @@ cut/physical STOP. These steps are **not** performed by automated tests:
    `PBL6_ENABLE_LIVE_CONTROL=true` and `PBL6_SAFETY_ACCEPTED=true`; separately set
    backend `PBL6_ENABLE_LIVE_CONTROL=true`. Restart those services deliberately.
    This is a documented future activation step, not the default or a test action.
-6. Authenticate in Manual Control using the separate operator key, acquire a
-   fresh manual lease and test minimal bounded movement. Measure release,
+6. Sign in as ADMIN/OPERATOR and click Acquire live manual control to obtain a
+   fresh account-bound manual lease and test minimal bounded movement. Measure release,
    lost-tab/network and watchdog stop latency; confirm PWM-zero evidence and
    actual wheel stoppage independently. Never change firmware limits to pass.
 7. Navigation stays off until separately accepted. Then explicitly set
@@ -435,17 +382,17 @@ Created:
 - `frontend/src/components/robot/HardwareDiagnostics.tsx`
 - `frontend/src/services/control.ts`
 - `frontend/tests/hardware.spec.mjs`
-- `jetson_bridge/.env.example`
-- `jetson_bridge/README.md`
-- `jetson_bridge/__init__.py`
-- `jetson_bridge/camera.py`
-- `jetson_bridge/navigation.py`
-- `jetson_bridge/readonly.launch.py`
-- `jetson_bridge/requirements.txt`
-- `jetson_bridge/ros_node.py`
-- `jetson_bridge/runtime.py`
-- `jetson_bridge/service.py`
-- `jetson_bridge/telemetry.py`
+- `pbl6-web-bridge/jetson_bridge/.env.example`
+- `pbl6-web-bridge/jetson_bridge/README.md`
+- `pbl6-web-bridge/jetson_bridge/__init__.py`
+- `pbl6-web-bridge/jetson_bridge/camera.py`
+- `pbl6-web-bridge/jetson_bridge/navigation.py`
+- `pbl6-web-bridge/jetson_bridge/readonly.launch.py`
+- `pbl6-web-bridge/jetson_bridge/requirements.txt`
+- `pbl6-web-bridge/jetson_bridge/ros_node.py`
+- `pbl6-web-bridge/jetson_bridge/runtime.py`
+- `pbl6-web-bridge/jetson_bridge/service.py`
+- `pbl6-web-bridge/jetson_bridge/telemetry.py`
 
 ### Hardware
 
@@ -466,3 +413,5 @@ Created:
 - `ros2/dynamuhsim_navigation/dynamuhsim_control/ros_node.py`
 - `ros2/dynamuhsim_navigation/tests/test_arbiter.py`
 - `ros2/dynamuhsim_navigation/tests/test_ros_node_mock.py`
+
+Current account-based control session details: [manual-control-auth.md](manual-control-auth.md).

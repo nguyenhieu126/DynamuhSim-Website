@@ -17,7 +17,7 @@ import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
 import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
-  const { mode, telemetry: t, owner, claim, authenticated, snapshot, canOperate } = useRobot();
+  const { mode, telemetry: t, owner, claim, snapshot, canOperate } = useRobot();
   const [view, setView] = useState("map");
   const [goal, setGoal] = useState<RobotPose>({ x: 7.5, y: 4.2, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
@@ -230,7 +230,7 @@ export default function MappingNavigation() {
                 </label>
               ))}
             </div>
-            {mode === "live" && <Button disabled={!canOperate || !authenticated || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
+            {mode === "live" && <Button disabled={!canOperate || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
             <div className="button-row">
               <Button
                 variant="primary"

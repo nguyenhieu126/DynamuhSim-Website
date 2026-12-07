@@ -23,9 +23,7 @@ const zero: RobotVelocity = { vx: 0, vy: 0, wz: 0 };
 function useRobotStore() {
   const { user, can } = useAuth();
   const canOperate = can("operate_robot");
-  const [mode, setModeState] = useState<DataMode>(() =>
-    import.meta.env.VITE_DATA_MODE === "live" ? "live" : "demo",
-  );
+  const [mode, setModeState] = useState<DataMode>("live");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connection, setConnection] = useState<RobotState>("CONNECTING");
   const [error, setError] = useState("");
@@ -34,6 +32,8 @@ function useRobotStore() {
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const claimAt = useRef(0);
+  const claimGeneration = useRef(0);
+  const claimPending = useRef(false);
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   const [command, setCommand] = useState(zero);
@@ -44,6 +44,7 @@ function useRobotStore() {
   const lastReceipt = useRef(0);
   const lastHeartbeat = useRef(0);
   const halt = useCallback(() => {
+    claimGeneration.current++;
     operatorControl.release();
     if (modeRef.current === "live") setOwner(null);
     commandRef.current = zero;
@@ -56,6 +57,7 @@ function useRobotStore() {
   }, [canOperate, user?.id, halt]);
   const setMode = useCallback(
     (m: DataMode) => {
+      if (m !== "live") return;
       halt();
       setOwner(null);
       setSnapshot(null);
@@ -194,17 +196,25 @@ function useRobotStore() {
     setCommand(velocity);
   };
   const claim = async (next: Ownership) => {
+    if (claimPending.current) return;
     halt();
     if (!canOperate) { setOwner(null); return; }
     if (mode === "demo") { setOwner(next); return; }
-    if (!next || !authenticated || !snapshot?.status.controlVerified) return;
+    if (!next || !snapshot?.status.controlVerified) return;
+    const generation = claimGeneration.current;
+    claimPending.current = true;
     try {
-      if (await operatorControl.claim(next)) { claimAt.current=Date.now(); setOwner(next); }
-    } catch (e) { if (String(e).includes("401")) setAuthenticated(false); setError(String(e)); }
-  };
-  const authenticate = async (key: string) => {
-    try { await operatorControl.authenticate(key); setAuthenticated(true); setError(""); }
-    catch (e) { setAuthenticated(false); setError(String(e)); }
+      if (!authenticated) await operatorControl.authenticate();
+      if (generation !== claimGeneration.current) return;
+      setAuthenticated(true);
+      setError("");
+      if (await operatorControl.claim(next)) {
+        if (generation !== claimGeneration.current) { operatorControl.release(); return; }
+        claimAt.current=Date.now(); setOwner(next);
+      }
+    } catch (e) {
+      setAuthenticated(false); setError(String(e));
+    } finally { claimPending.current = false; }
   };
   const requestStop = async () => {
     halt();
@@ -242,7 +252,6 @@ function useRobotStore() {
     stopPending,
     history,
     authenticated,
-    authenticate,
   };
 }
 type RobotContextValue = ReturnType<typeof useRobotStore>;

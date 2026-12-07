@@ -1,5 +1,6 @@
+import { LiveCameraImage } from "./LiveCameraImage";
 import { Camera, Maximize2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRobot } from "../../contexts/RobotContext";
 import { Badge, Button, Card, Empty } from "../common/UI";
 import dashboardScene from "../../assets/dashboard-scene.png";
@@ -30,6 +31,15 @@ export function CameraViewer({
         : "rgb",
   );
   const [imageFailed, setImageFailed] = useState(false);
+  const [fps, setFps] = useState<{ rgb: number | null; depth: number | null }>({ rgb: null, depth: null });
+  const onFps = useCallback((channel: "rgb" | "depth", value: number | null) => {
+    setFps(previous => previous[channel] === value ? previous : { ...previous, [channel]: value });
+  }, []);
+  const rate = (value: number | null) => value === null ? "—" : value.toFixed(1);
+  const fpsLabel = view === "split"
+    ? `RGB ${rate(fps.rgb)} · Depth ${rate(fps.depth)} FPS`
+    : `${rate(fps[view])} FPS`;
+
   const root = useRef<HTMLDivElement>(null);
   const camera = telemetry?.camera;
   const title = depthOnly
@@ -69,9 +79,7 @@ export function CameraViewer({
           <Badge tone={mode === "demo" ? "purple" : "neutral"}>
             {mode === "demo"
               ? "DEMO image"
-              : camera?.fps
-                ? `${camera.fps} FPS`
-                : "No stream"}
+              : fpsLabel}
           </Badge>
           {!depthOnly && (
             <div className="segmented camera-tabs">
@@ -130,6 +138,8 @@ export function CameraViewer({
                       height="364"
                     />
                   </svg>
+                ) : mode === "live" && rgbAvailable ? (
+                  <LiveCameraImage channel="rgb" onFps={onFps} />
                 ) : rgbAvailable ? (
                   <img
                     src={mode === "demo" ? scene : camera?.rgbUrl || ""}
@@ -186,11 +196,7 @@ export function CameraViewer({
                     </div>
                   </>
                 ) : camera?.depth && camera.depthUrl ? (
-                  <img
-                    src={camera.depthUrl}
-                    onError={() => setImageFailed(true)}
-                    alt="Backend depth stream"
-                  />
+                  <LiveCameraImage channel="depth" onFps={onFps} />
                 ) : (
                   <Empty title="Depth stream unavailable" />
                 )}
@@ -199,7 +205,7 @@ export function CameraViewer({
             <div className="camera-hud">
               {mode === "demo"
                 ? "REFERENCE IMAGE · NOT A LIVE STREAM"
-                : `LIVE · ${camera?.fps ?? "N/A"} FPS`}
+                : `LIVE · ${fpsLabel}`}
             </div>
           </>
         )}

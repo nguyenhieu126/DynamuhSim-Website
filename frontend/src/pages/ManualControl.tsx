@@ -26,7 +26,6 @@ const keys = [
   ["s", "Backward", ArrowDown],
 ] as const;
 export default function ManualControl() {
-  const [operatorKey, setOperatorKey] = useState("");
   const [speed, setSpeed] = useState(60);
   const { active, press, release, enabled } = useManualControl(speed);
   const {
@@ -38,8 +37,6 @@ export default function ManualControl() {
     telemetry: t,
     snapshot,
     requestStop,
-    authenticated,
-    authenticate,
   } = useRobot();
   return (
     <div className="page-stack">
@@ -73,10 +70,6 @@ export default function ManualControl() {
             icon={Gamepad2}
             action={<Badge tone="purple">{!canOperate ? "Read only" : mode === "demo" ? "Preview only" : snapshot?.control?.ready ? "Operator gate ready" : "Live output locked"}</Badge>}
           >
-            {canOperate && mode === "live" && !authenticated && <div className="control-authorization">
-              <label className="field">Operator key<input type="password" value={operatorKey} autoComplete="off" onChange={e=>setOperatorKey(e.target.value)} /></label>
-              <Button onClick={()=>{ void authenticate(operatorKey); setOperatorKey(""); }}>Authenticate operator</Button>
-            </div>}
             <div className="control-authorization">
               <span>
                 {mode === "live"
@@ -87,7 +80,7 @@ export default function ManualControl() {
               </span>
               <Button
                 variant="primary"
-                disabled={!canOperate || mode === "live" && (!authenticated || !snapshot?.status.controlVerified)}
+                disabled={!canOperate || mode === "live" && (!snapshot?.status.controlVerified)}
                 onClick={() => claim(owner === "manual" ? null : "manual")}
               >
                 {owner === "manual" ? "Release control" : mode === "demo" ? "Enable demo control" : "Acquire live manual control"}

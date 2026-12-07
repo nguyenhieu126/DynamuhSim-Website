@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 import pytest
 from fastapi import HTTPException, Request
@@ -19,12 +20,12 @@ from uuid import UUID
 def account_app(settings):
     app = create_app(settings)
     def account(request: Request):
+        request.state.auth_session_expires_at = datetime.now(timezone.utc)+timedelta(hours=1)
         request.state.auth_session_id = UUID("00000000-0000-0000-0000-000000000002")
         return CurrentUser(id=UUID("00000000-0000-0000-0000-000000000001"), full_name="Unit Operator", email="operator@example.com", role=Role.OPERATOR)
     app.dependency_overrides[require_user] = account
     return app
 
-KEY='operator-test-key-only-not-a-real-secret-0000'
 
 
 class Bridge:
@@ -41,14 +42,15 @@ class Bridge:
 
 @pytest.fixture
 def client(tmp_path):
-    settings=Settings(robot_provider='jetson_ros',enable_live_control=True,operator_key=KEY,secure_cookies=False,settings_file=tmp_path/'test.json')
+    settings=Settings(robot_provider='jetson_ros',enable_live_control=True,secure_cookies=False,settings_file=tmp_path/'test.json')
     app=account_app(settings); bridge=Bridge()
     app.state.control.bridge=bridge
     return TestClient(app),bridge
 
 
 def auth(client):
-    result=client.post('/api/control/session',headers={'Authorization':'Bearer '+KEY})
+    client.cookies.set('pbl6_session','a'*43)
+    result=client.post('/api/control/session',headers={'Origin':'http://localhost:8080'})
     assert result.status_code==200
     assert 'HttpOnly' in result.headers['set-cookie'] and 'SameSite=strict' in result.headers['set-cookie']
     return {'X-CSRF-Token':result.json()['csrf']}
@@ -57,12 +59,13 @@ def auth(client):
 def test_auth_csrf_origin_and_secret_isolation(client):
     client,bridge=client
     assert client.post('/api/control/claim',json={'source':'manual'}).status_code==401
-    assert client.post('/api/control/session',headers={'Authorization':'Bearer wrong'}).status_code==401
+    assert client.post('/api/control/session').status_code==403
+    assert client.post('/api/control/session',headers={'Origin':'https://evil.invalid'}).status_code==403
     headers=auth(client)
     assert client.post('/api/control/claim',json={'source':'manual'}).status_code==401
     assert client.post('/api/control/claim',headers={**headers,'Origin':'https://evil.invalid'},json={'source':'manual'}).status_code==403
     assert client.post('/api/control/claim',headers=headers,json={'source':'manual'}).status_code==200
-    assert KEY not in client.get('/api/robot/diagnostics').text
+    assert headers['X-CSRF-Token'] not in client.get('/api/robot/diagnostics').text
     assert len([c for c in bridge.calls if c[0]=='/control/claim'])==1
 
 
@@ -87,7 +90,7 @@ def test_stale_malformed_and_default_gate(client,tmp_path):
     client.post('/api/control/claim',headers=headers,json={'source':'manual'})
     body={'sequence':1,'issuedAtMs':(time.time()-1)*1000,'vx':.05,'vy':0.,'wz':0.}
     assert client.post('/api/control/command',headers=headers,json=body).status_code==422
-    default=TestClient(account_app(Settings(operator_key=KEY,secure_cookies=False,settings_file=tmp_path/'default.json')))
+    default=TestClient(account_app(Settings(secure_cookies=False,settings_file=tmp_path/'default.json')))
     assert default.post('/api/control/claim',headers=auth(default),json={'source':'manual'}).status_code==423
 
 
@@ -96,8 +99,8 @@ def test_backend_independent_watchdog_and_session_expiry():
         value=100.
         def __call__(self):return self.value
     clock=Clock();bridge=Bridge()
-    c=OperatorControl(Settings(robot_provider='jetson_ros',enable_live_control=True,operator_key=KEY),bridge,clock=clock)
-    session,csrf=c.login(KEY)
+    c=OperatorControl(Settings(robot_provider='jetson_ros',enable_live_control=True),bridge,clock=clock)
+    session,csrf=c.login()
     c.claim(session,'manual')
     clock.value+=.21;c.expire()
     assert c.lease is None and bridge.calls[-1][0]=='/control/stop'

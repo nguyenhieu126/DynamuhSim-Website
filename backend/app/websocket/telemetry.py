@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocke
 
 from starlette.concurrency import run_in_threadpool
 from app.api.auth import require_user
+from app.services.camera import FRAME_PERIOD
 
 router = APIRouter()
 
@@ -37,3 +38,61 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
                 continue
     except (WebSocketDisconnect, RuntimeError):
         return
+
+
+# Camera authority is scoped to this connection, never a global login flag.
+CAMERA_SESSION_RECHECK_SECONDS = 10
+
+
+@router.websocket('/ws/camera/{channel}')
+async def camera_socket(websocket: WebSocket, channel: str, _user=Depends(require_user)):
+    if (channel not in ('rgb', 'depth')
+            or websocket.headers.get('origin') not in websocket.app.state.settings.cors_origins
+            or websocket.app.state.settings.robot_provider != 'jetson_ros'):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    async def verify_session():
+        while True:
+            await asyncio.sleep(CAMERA_SESSION_RECHECK_SECONDS)
+            # A slow database must not stall frames or retain authority indefinitely.
+            await asyncio.wait_for(run_in_threadpool(require_user, websocket), timeout=3)
+
+    async def send_frames():
+        while True:
+            started = time.monotonic()
+            data = await websocket.app.state.camera_relay.read(channel)
+            if data is None:
+                await websocket.send_json({'available': False})
+            else:
+                await websocket.send_bytes(data)
+            # At most one frame in flight for each viewer. Slow viewers drop frames.
+            if await asyncio.wait_for(websocket.receive_text(), timeout=2) != 'next':
+                raise WebSocketException(code=1008)
+            await asyncio.sleep(max(0, FRAME_PERIOD - (time.monotonic() - started)))
+
+    sender = asyncio.create_task(send_frames())
+    verifier = asyncio.create_task(verify_session())
+    try:
+        completed, _ = await asyncio.wait((sender, verifier), return_when=asyncio.FIRST_COMPLETED)
+        for task in completed:
+            task.result()
+    except WebSocketException as error:
+        # Stop the sender before sending a close frame.
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+        await websocket.close(code=error.code)
+    except asyncio.TimeoutError:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+        await websocket.close(code=1013)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except Exception:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
+        await websocket.close(code=1013)
+    finally:
+        sender.cancel()
+        verifier.cancel()
+        await asyncio.gather(sender, verifier, return_exceptions=True)

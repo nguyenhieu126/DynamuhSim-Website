@@ -2,6 +2,8 @@
 
 Website điều khiển và giám sát robot tự hành bốn bánh Mecanum của đồ án PBL6. Giao diện được chuyển từ sáu bản xuất Stitch sang React/TypeScript; backend FastAPI chạy độc lập. Mặc định **DEMO**, hoạt động khi không có robot và không gửi lệnh đến động cơ.
 
+> **Tích hợp server–phần cứng chưa hoàn tất.** Camera/telemetry và luồng control đang được tích hợp; chưa xác nhận đầy đủ chuyển động thật, STOP, mất kết nối hoặc Autonomous. Không coi bản này là bản vận hành đã nghiệm thu.
+
 ## 1. Tổng quan và phần cứng
 
 | Thành phần | Vai trò dự kiến | Trạng thái tích hợp website |
@@ -51,8 +53,10 @@ backend/
   app/{api,core,schemas,services,websocket}/
   tests/
   requirements.txt, requirements-dev.txt, Dockerfile
-jetson_bridge/              # Bridge ROS 2 native, chạy ngoài Docker website
-venv/                       # Python dùng chung cho backend và jetson_bridge (ignored)
+pbl6-web-bridge/            # Nguồn bridge duy nhất; chép nguyên gói sang Jetson
+  jetson_bridge/            # ROS/HTTP bridge, .env.example và start.sh
+  backend/                  # Chỉ DTO robot.py và requirements, không chạy backend web
+.venv/                      # Python backend trên máy tính (ignored)
 pbl6-ui-reference/          # Bản gốc được giữ nguyên
 docs/                      # architecture.md, api.md, verification.md
 compose.yaml, .env.example, run.sh
@@ -148,15 +152,15 @@ Mục 1 chỉ tạo lại container khi cả hai image build thành công, giữ
 
 ## 8. Development độc lập
 
-Từ gốc `PBL6/DynamuhSim-Website`, tạo một môi trường Python dùng chung cho backend và `jetson_bridge`:
+Trên máy tính, môi trường `.venv/` ở gốc dùng để phát triển backend và chạy test. Jetson tự tạo `.venv/` riêng bên trong gói triển khai:
 
 ```bash
 python3 -m venv --system-site-packages .venv
-.venv/bin/python -m pip install -r backend/requirements-dev.txt -r jetson_bridge/requirements.txt
+.venv/bin/python -m pip install -r backend/requirements-dev.txt -r pbl6-web-bridge/jetson_bridge/requirements.txt
 source .venv/bin/activate
 ```
 
-`--system-site-packages` cho phép dùng thư viện ROS 2 cài bằng hệ thống trên Jetson; cần source ROS Jazzy và robot workspace trước khi chạy bridge. Không tạo thêm venv trong hai thư mục con. Lệnh `./run.sh --backend` (mục 3 → 2) cũng tự tạo và dùng `.venv/` ở gốc. Docker dùng môi trường riêng trong container.
+`--system-site-packages` cho phép dùng thư viện ROS 2 cài bằng hệ thống trên Jetson; cần source ROS Jazzy và robot workspace trước khi chạy bridge. Không sao chép môi trường Python của máy tính sang Jetson. Lệnh `./run.sh --backend` (mục 3 → 2) cũng tự tạo và dùng `.venv/` ở gốc. Docker dùng môi trường riêng trong container.
 
 Terminal backend:
 
@@ -166,10 +170,10 @@ python3 -m venv .venv
 env -u PYTHONPATH .venv/bin/python -m pip install -r backend/requirements-dev.txt
 source .venv/bin/activate
 cd backend
-PBL6_DATA_MODE=demo ../.venv/bin/python -m uvicorn app.main:app --env-file ../.env --host 127.0.0.1 --port 8000 --reload
+../.venv/bin/python -m uvicorn app.main:app --env-file ../.env --host 127.0.0.1 --port 8000 --reload
 ```
 
-Terminal bridge: từ gốc dự án, dùng `.venv/bin/python -m jetson_bridge.service` sau khi cấu hình theo [hướng dẫn tích hợp](docs/hardware-integration.md#default-safe-startup--operator-runs-later).
+Terminal bridge chạy trên Jetson: `cd ~/pbl6-web-bridge` rồi `bash jetson_bridge/start.sh`. Xem [hướng dẫn gói bridge](pbl6-web-bridge/jetson_bridge/README.md).
 
 Terminal frontend:
 
@@ -179,7 +183,7 @@ npm ci
 npm run dev
 ```
 
-Vite proxy `/api` và `/ws` đến `127.0.0.1:8000`. Website bắt buộc đăng nhập qua backend và Neon trước khi vào Dashboard; DEMO chỉ là nguồn dữ liệu robot sau đăng nhập. Khi đổi cổng backend cho development, cập nhật target trong `frontend/vite.config.ts` hoặc đặt `VITE_API_BASE_URL` và `VITE_WS_URL` trong `frontend/.env.local`. Backend cũng có thể đọc biến môi trường hoặc `.env` trong working directory của nó; root `.env` được Docker Compose nạp.
+Vite proxy `/api` và `/ws` đến backend local; `./run.sh --frontend` tự đọc `BACKEND_PORT` trong `.env`. Website bắt buộc đăng nhập qua backend và Neon trước khi vào Dashboard; DEMO chỉ là nguồn dữ liệu robot sau đăng nhập. Khi chạy Vite trực tiếp bằng npm, có thể đặt `PBL6_DEV_API_TARGET=http://127.0.0.1:PORT`. Backend cũng có thể đọc biến môi trường hoặc `.env` trong working directory của nó; root `.env` được Docker Compose nạp.
 
 ## 9. Biến môi trường
 
@@ -198,13 +202,11 @@ Vite proxy `/api` và `/ws` đến `127.0.0.1:8000`. Website bắt buộc đăng
 
 Thay cổng browser phải thêm origin tương ứng vào `PBL6_CORS_ORIGINS`. Không đặt secret vào biến `VITE_` vì nội dung có trong bundle. Không có thông tin đăng nhập hoặc IP thiết bị được hardcode.
 
-## 10. DEMO và LIVE
+## 10. Dữ liệu LIVE
 
-**DEMO:** local fixture cập nhật mỗi 500 ms, tất cả panel có ngữ cảnh DEMO chung. Ảnh camera là tài sản Stitch, không phải video stream. Jetson/ESP32/ROS/AI vẫn ghi unavailable. Điều khiển chỉ cập nhật commanded velocity và phản hồi mô phỏng cục bộ; không có POST điều khiển. Dữ liệu demo frontend độc lập với demo API.
+Website hiện chỉ sử dụng LIVE, không có bộ chọn DEMO hoặc tự chèn dữ liệu giả khi mất kết nối. Backend phải đặt ROBOT_PROVIDER=jetson_ros và PBL6_DATA_MODE=live để nhận dữ liệu từ bridge. Các fixture/provider DEMO còn lại phục vụ kiểm thử độc lập và mobile robot preview, không phải luồng vận hành website.
 
-**LIVE:** chọn “Live API” trong data source. Provider lấy snapshot REST, sau đó subscribe WS, retry sau 3 giây. Payload sai, nguồn demo/unavailable hoặc dữ liệu cũ hơn 5 giây sẽ xóa telemetry và hiển thị N/A/offline. Sai lệch đồng hồ quá 5 giây cũng bị từ chối. Không tự chèn fixture demo. Chế độ này hiện **read-only**; status API hoạt động không đồng nghĩa robot được kết nối.
-
-Settings UI demo lưu trong `localStorage`; không tự đồng bộ sang backend. API demo settings có lưu JSON riêng để kiểm thử nền tảng backend. Các giá trị motion/safety đã lưu là cấu hình xem trước; watchdog UI cố định 0.5 s và demo kinematics dùng giá trị mặc định đã ghi trong code. Live settings và calibration bị khóa. Không thay đổi tham số vật lý.
+Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã giải mã; encoder/relay đặt mục tiêu 15 FPS. Telemetry có kiểm tra độ mới và trả N/A khi dữ liệu không hợp lệ. Manual cần tài khoản ADMIN/OPERATOR, lease và readiness; các cờ điều khiển mặc định tắt. Xem [control auth](docs/manual-control-auth.md). Live settings và calibration chưa có adapter ghi phần cứng.
 
 ## 11. API và WebSocket
 
@@ -256,7 +258,7 @@ cd ..
 - **LIVE không có dữ liệu:** đây là trạng thái đúng khi backend demo hoặc chưa có adapter. Quay về DEMO để xem UI; không đổi nhãn thành Online.
 - **WS bị từ chối:** đối chiếu Origin browser với `PBL6_CORS_ORIGINS`; recreate backend sau khi sửa `.env`.
 - **Refresh route 404:** dùng Nginx cấu hình đi kèm hoặc Vite; static hosting khác cần SPA fallback `/index.html`.
-- **Chạy development trên cổng khác:** Vite proxy mặc định backend8000; cập nhật cấu hình hoặc VITE URLs.
+- **Chạy development trên cổng khác:** đặt `BACKEND_PORT` trong `.env` rồi khởi động lại hai tiến trình bằng `run.sh`.
 - **Settings không lưu:** bật browser storage; API demo settings kiểm tra quyền thư mục/volume. File lỗi được giữ nguyên và GET trả 503.
 - **Pytest load plugin ROS:** dùng lệnh có `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` bằng venv/ ở gốc dự án.
 - **Không mở browser tự động:** copy URL do script in ra; xdg-open chỉ dùng khi có phiên desktop.
@@ -271,21 +273,25 @@ URL ảnh manual trong HTML thực tế trả về một screenshot của toàn 
 
 ## 16. Trạng thái triển khai
 
-- [x] React/TypeScript/Vite, sáu routes và shared components.
-- [x] Light/Dark, responsive, demo không cần thiết bị.
-- [x] Tách demo/live providers, typed schema, freshness, trạng thái disconnected.
-- [x] Manual preview, ownership, UI watchdog và STOP không giả ack.
-- [x] Map/AI/telemetry UI, filters, settings validation và unsaved warning.
-- [x] FastAPI status/telemetry/WS và demo settings persistence.
-- [x] Docker Compose, Nginx API/WS proxy, runner menu, tài liệu.
-- [ ] Jetson/ESP32/ROS 2/Nav2/micro-ROS thật.
-- [ ] Camera RGB/depth streams và AI inference thật.
-- [ ] Physical control, physical STOP acknowledgment, backend/device watchdog.
-- [ ] Authentication/roles, deployment ngoài localhost và TLS.
+- [x] Website sáu trang, Light/Dark, responsive, đăng nhập và phân quyền.
+- [x] Auth/quản lý user dùng chung backend web/mobile; robot provider mobile vẫn là preview.
+- [x] Bridge ROS, kiểm tra freshness, camera RGB/Depth và relay mục tiêu 15 FPS.
+- [x] Control session theo tài khoản, lease, watchdog và launcher Manual tùy chọn đã có code/test.
+- [x] Docker, Nginx proxy, launcher local và Android QR/USB.
+- [ ] Nghiệm thu end-to-end Manual trên phần cứng thật: chuyển động, STOP, mất mạng và timeout.
+- [ ] Hoàn tất tích hợp mapping/navigation, bản đồ lớn, đồng bộ thời gian và các nguồn sensor còn thiếu.
+- [ ] AI inference thật và adapter ghi cấu hình phần cứng.
+- [ ] Nghiệm thu vận hành ngoài localhost/TLS và bảo mật mạng thực tế.
 
-## 17. Hướng tích hợp Jetson/ROS 2
+## 17. Tích hợp Jetson/ROS 2 đang thực hiện
 
-Triển khai một adapter riêng theo `backend/app/services/ros_bridge.py`, ánh xạ topic/status vào schema đã có và chỉ gắn `source=live` khi đã xác minh dữ liệu. Bổ sung occupancy grid, path, stream capability và per-device health có timestamp thực. Sau đó thiết kế giao thức điều khiển riêng có ownership, heartbeat, watchdog, STOP acknowledgment và audit, kiểm thử trên hardware trước khi mở nút điều khiển LIVE. ROS 2 tiếp tục chạy ngoài Docker website cho tới khi có yêu cầu deployment đã xác minh.
+Bridge duy nhất nằm trong `pbl6-web-bridge/jetson_bridge/`. Backend chạy trên máy tính; bridge và ROS chạy trên Jetson. Các thao tác mở output phải theo [hướng dẫn Manual](docs/manual-control-auth.md), không tự bật khi chỉ thử camera/telemetry. Code/test đã có không đồng nghĩa phần cứng đã nghiệm thu; tích hợp server–phần cứng **chưa hoàn tất**.
 
 For optional native Jetson telemetry and authenticated, disabled-by-default
 Manual/Auto integration, see [Hardware integration](docs/hardware-integration.md).
+
+## Cấu hình IP backend, Jetson và Android
+
+Xem [hướng dẫn kết nối LAN / USB / QR](docs/network-setup.md) để đổi IP, cổng và nguồn dữ liệu mà không sửa code.
+
+Nguồn bridge duy nhất nằm tại `pbl6-web-bridge/jetson_bridge/`; không còn bản ở gốc repo. Các bản DTO/requirements trong gói phải đồng bộ với backend; test kiểm tra tính đồng bộ.

@@ -15,9 +15,10 @@ async function post(path: string, body: unknown, keepalive = false) {
   return response.json();
 }
 export const operatorControl = {
-  async authenticate(key: string) {
+  async authenticate() {
+    await pendingRelease;
     const response = await fetch(`${API_BASE}/api/control/session`, {
-      method:'POST', credentials:'include', headers:{Authorization:`Bearer ${key}`}, signal:AbortSignal.timeout(3000),
+      method:'POST', credentials:'include', headers:{'Content-Type':'application/json'}, body:'{}', signal:AbortSignal.timeout(3000),
     });
     if (!response.ok) throw new Error('Operator authentication failed');
     const result = await response.json();

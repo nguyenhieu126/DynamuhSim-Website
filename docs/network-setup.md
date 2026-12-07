@@ -1,0 +1,148 @@
+# Chạy web/app và đổi IP backend hoặc Jetson
+
+## 1. Luồng kết nối
+
+Website → Nginx/Vite `/api`, `/ws` → FastAPI → Jetson bridge → ROS 2/phần cứng.
+Android → URL backend cấu hình ở Login → FastAPI (auth/quản lý user).
+
+Mobile hiện chỉ có auth/quản lý user dùng API thật. Telemetry/điều khiển robot trên app vẫn là DEMO; đổi IP không tự biến app thành bộ điều khiển phần cứng.
+
+Ví dụ bên dưới dùng máy chạy backend/web **192.168.1.10** và Jetson **192.168.1.20**. Thay bằng IP thật (xem `hostname -I` trên từng máy). Các IP này chỉ là ví dụ, không được script tự ghi vào `.env` riêng của bạn.
+
+## 2. Chạy backend và frontend
+
+Tại thư mục gốc `DynamuhSim-Website`:
+
+```bash
+./run.sh --build       # build code hiện tại và recreate cả frontend/backend
+# Website: http://localhost:8080
+```
+
+Hoặc chạy local ở **hai terminal**, không chạy trùng cổng với Docker:
+
+```bash
+# Terminal 1
+./run.sh --backend
+# Terminal 2
+./run.sh --frontend
+# Website: http://localhost:5173
+```
+
+Các lệnh local đọc cấu hình ở `.env` gốc. Backend dùng `.venv/`; frontend tự proxy API/WebSocket đến `BACKEND_BIND_HOST:BACKEND_PORT` (0.0.0.0 được đổi thành 127.0.0.1 khi kết nối). Không còn ép DEMO khi `.env` đã chọn live. Nếu chạy npm trực tiếp thay vì launcher, đặt `PBL6_DEV_API_TARGET=http://127.0.0.1:8000` khi cần đổi target.
+
+## 3. Khi Jetson đổi IP
+
+Sửa **`.env` gốc trên máy chạy backend**, không sửa React, mobile hay địa chỉ database:
+
+```dotenv
+ROBOT_PROVIDER=jetson_ros
+PBL6_DATA_MODE=live
+VITE_DATA_MODE=live
+PBL6_JETSON_BRIDGE_URL=http://192.168.1.20:8765
+# PBL6_JETSON_BRIDGE_TOKEN phải trùng token trên Jetson, ít nhất 32 ký tự.
+PBL6_ENABLE_LIVE_CONTROL=false
+PBL6_ENABLE_NAVIGATION=false
+```
+
+Giữ hai cờ cuối false để kiểm tra nhận dữ liệu trước. Bật điều khiển là bước riêng theo [hướng dẫn phần cứng](hardware-integration.md), không cần cho việc đổi IP. Frontend có thể chọn LIVE từ bộ chọn nguồn dữ liệu; `VITE_DATA_MODE=live` chỉ đặt nguồn ban đầu khi build/start Vite.
+
+**Trên Jetson**, bridge phải lắng nghe trên địa chỉ LAN thật, không chỉ 127.0.0.1. Từ thư mục dự án sau khi source ROS Jazzy và workspace:
+
+```bash
+# Dùng .venv có --system-site-packages và các requirements của bridge đã cài.
+export PBL6_BRIDGE_HOST=192.168.1.20
+export PBL6_BRIDGE_PORT=8765
+# Đặt PBL6_BRIDGE_TOKEN qua cấu hình riêng trên Jetson, trùng backend.
+.venv/bin/python -m jetson_bridge.service
+```
+
+Bridge yêu cầu IP LAN cụ thể; không chấp nhận 0.0.0.0. Nếu chạy bridge bằng service, sửa biến môi trường của service rồi restart service. Chỉ máy backend cần truy cập cổng bridge 8765; không đưa token này vào frontend/mobile.
+
+Sau khi chỉ đổi URL Jetson trong Docker:
+
+```bash
+./run.sh --recreate
+```
+
+Nếu đồng thời đổi `VITE_DATA_MODE` hoặc code frontend:
+
+```bash
+./run.sh --build
+```
+
+Backend local: dừng rồi chạy lại `./run.sh --backend` sau khi sửa `.env`; auto-reload code không đảm bảo nạp lại file môi trường.
+
+## 4. Truy cập bằng điện thoại / khi máy backend đổi IP
+
+Mặc định web/API chỉ bind localhost. Để dùng qua Wi-Fi trong mạng tin cậy, sửa `.env` gốc:
+
+```dotenv
+FRONTEND_BIND_HOST=0.0.0.0
+BACKEND_BIND_HOST=0.0.0.0
+FRONTEND_PORT=8080
+BACKEND_PORT=8000
+PBL6_PUBLIC_WEB_URL=http://192.168.1.10:8080
+PBL6_CORS_ORIGINS=["http://localhost:8080","http://127.0.0.1:8080","http://localhost:5173","http://127.0.0.1:5173","http://192.168.1.10:8080","http://192.168.1.10:5173"]
+```
+
+0.0.0.0 là địa chỉ **lắng nghe**, không phải URL nhập trên điện thoại. Trên điện thoại mở `http://192.168.1.10:8080`; app dùng `http://192.168.1.10:8000`. Giới hạn firewall ở mạng/thiết bị thử nghiệm. HTTP chỉ dành cho phát triển; triển khai thực tế dùng HTTPS và cookie Secure.
+
+Chạy `./run.sh --recreate` sau khi thay các biến runtime trên; local thì khởi động lại cả hai tiến trình. Khi IP máy backend đổi, cập nhật IP trong `PBL6_PUBLIC_WEB_URL`, danh sách CORS và URL app. Website cùng origin qua Nginx/Vite không cần hardcode IP backend trong React. Không đổi tên service Docker `backend:8000` theo IP LAN.
+
+Nếu web/frontend nằm trên máy khác với backend, xem cấu hình `VITE_API_BASE_URL` / `VITE_WS_URL` trong `.env.example`; đó là cấu hình build frontend, cần build lại. Hướng dẫn ở đây ưu tiên web và API cùng máy, cùng origin.
+
+## 5. QR / Expo Go qua Wi-Fi
+
+Cần Node **22.13+**, Expo Go tương thích SDK của dự án và máy/điện thoại cùng Wi-Fi. Backend phải chạy trước để đăng nhập.
+
+Tạo/sửa **`mobile/.env.local`** (chỉ cấu hình công khai):
+
+```dotenv
+EXPO_PUBLIC_API_BASE_URL=http://192.168.1.10:8000
+EXPO_PUBLIC_WEB_URL=http://192.168.1.10:8080
+```
+
+`EXPO_PUBLIC_WEB_URL` phải khớp `PBL6_PUBLIC_WEB_URL` để nhận link xác minh/đặt lại mật khẩu đúng website.
+
+```bash
+./run.sh --mobile-qr
+```
+
+Quét QR để mở app trong **Expo Go**; thao tác này không cài APK riêng. Đổi EXPO_PUBLIC URL cần dừng/khởi động lại Metro và reload app. Có thể để API URL trống để nhập URL ở Login; biến EXPO_PUBLIC không rỗng được ưu tiên hơn URL đã lưu.
+
+## 6. USB: cài app hoặc cập nhật
+
+Bật USB debugging trên Android, cắm cáp, chấp nhận cấp quyền ADB. Build cần Android SDK và JDK đã cấu hình.
+
+```bash
+./run.sh --mobile-usb          # build và cài/cập nhật app debug
+./run.sh --mobile-usb-update   # lần sau: chỉ phục vụ JS, không build lại APK
+```
+
+Launcher tự `adb reverse` ba cổng Metro (**8081** mặc định), API (`BACKEND_PORT`) và web (`FRONTEND_PORT`) cho đúng điện thoại được chọn. API/web vẫn phải chạy trên máy tính. USB localhost forwarding cần bind 127.0.0.1 hoặc 0.0.0.0, không chỉ bind vào một IP LAN riêng.
+
+Nếu dùng USB thay cho Wi-Fi, sửa `mobile/.env.local`:
+
+```dotenv
+EXPO_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+EXPO_PUBLIC_WEB_URL=http://localhost:8080
+```
+
+Ví dụ này giả định backend đặt `PBL6_PUBLIC_WEB_URL=http://localhost:8080`. Nếu vẫn dùng web URL LAN, giữ hai WEB_URL cùng giá trị đó. Khi dùng cổng khác, thay URL app cho khớp. Với web local Vite 5173 thay vì Docker8080, tự forward thêm `adb reverse tcp:5173 tcp:5173` và dùng WEB_URL/CORS đúng 5173.
+
+`--mobile-usb-update` yêu cầu app debug đã được cài bằng bước build, cùng MOBILE_PORT. Thay native dependency/plugin cần build lại. QR/USB là luồng phát triển cần Metro đang chạy; không phải phát hành APK production hoặc OTA production. Nếu Android client chặn HTTP, dùng HTTPS; launcher không tắt kiểm tra TLS.
+
+## 7. Kiểm tra khi chưa thấy dữ liệu
+
+```bash
+./run.sh --status
+./run.sh --check
+./run.sh --logs
+```
+
+- App không đăng nhập: kiểm tra API URL, backend đang chạy, LAN bind hoặc USB reverse. `localhost` trên điện thoại là chính điện thoại trừ khi đã reverse qua USB.
+- Browser báo origin không tin cậy: thêm đúng origin truy cập web (gồm scheme/port) vào `PBL6_CORS_ORIGINS`; recreate/restart backend.
+- Web vẫn DEMO: chọn LIVE hoặc build lại sau khi đặt `VITE_DATA_MODE=live`.
+- Web LIVE nhưng disconnected: kiểm tra URL Jetson, bind LAN của bridge, token hai bên, firewall và ROS environment. Không cần mở điều khiển chỉ để xem telemetry.
+- Khi dùng HTTP localhost, cookie auth và operator có cấu hình riêng. `PBL6_SECURE_COOKIES=true` mặc định dành cho operator HTTPS; không đổi cờ này để thử điều khiển trước khi hoàn thành kiểm thử phần cứng.
+- Đổi IP không sửa Neon URL, SMTP, migrations hoặc code điều khiển.

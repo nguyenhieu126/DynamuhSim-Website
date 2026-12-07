@@ -11,10 +11,10 @@ backend/data/
 *.log
 playwright-report/
 test-results/
-pbl6_robot_control_app/
-pbl6_ui_reference/
-pbl6_ui_login/
+UI_Reference/
 
 .env.*
 !.env.example
 .venv-jetson/
+
+# Jetson source is versioned; private .env and .venv remain ignored globally.

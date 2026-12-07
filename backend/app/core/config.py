@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     bridge_poll_interval: float = Field(default=.25, ge=.2, le=2)
     enable_live_control: bool = False
     enable_navigation: bool = False
-    operator_key: SecretStr = SecretStr("")
     secure_cookies: bool = True
     robot_name: str = "PBL6-01"
     cors_origins: list[str] = [

@@ -21,42 +21,65 @@ docker_ready() {
   docker info >/dev/null 2>&1 || { error 'Docker daemon unavailable or access denied. Start Docker and verify your user permissions.'; return 1; }
   docker compose config -q || { error 'Invalid Compose or .env configuration.'; return 1; }
 }
-port_value() {
-  # Read only numeric ports. Never source/eval .env as a shell program.
+config_value() {
+  # Read .env as data, never source/eval credentials as shell code.
   need python3 || return
-  python3 - "$1" "$2" <<'PY'
+  python3 - "$1" "$2" "$ROOT/.env" <<'PYCONFIG'
 import os, pathlib, sys
-key, default = sys.argv[1:]
+key, default, env_path = sys.argv[1:]
 value = os.environ.get(key)
-path = pathlib.Path('.env')
+path = pathlib.Path(env_path)
 if value is None and path.exists():
     for line in path.read_text().splitlines():
         k, sep, v = line.strip().partition('=')
         if sep and k == key:
-            value = v.strip().strip('"\x27')
-value = value or default
-if not value.isdecimal() or not 1 <= int(value) <= 65535:
-    sys.exit(f'ERROR: Invalid port {key}; expected 1–65535')
-print(value)
-PY
+            value = v.strip().strip("\"'")
+print(value or default)
+PYCONFIG
+}
+port_value() {
+  local value
+  value="$(config_value "$1" "$2")" || return
+  [[ "$value" =~ ^[0-9]{1,5}$ ]] && (( 10#$value >= 1 && 10#$value <= 65535 )) || {
+    error "Invalid port $1; expected 1–65535"; return 1;
+  }
+  printf '%s\n' "$((10#$value))"
+}
+bind_host() {
+  local value
+  value="$(config_value "$1" 127.0.0.1)" || return
+  python3 - "$value" <<'PYHOST'
+import ipaddress, sys
+try:
+    ipaddress.IPv4Address(sys.argv[1])
+except ValueError:
+    sys.exit('ERROR: Bind host must be an IPv4 address (127.0.0.1, LAN IP or 0.0.0.0).')
+print(sys.argv[1])
+PYHOST
+}
+connection_host() {
+  local host; host="$(bind_host "$1")" || return
+  [[ "$host" != 0.0.0.0 ]] || host=127.0.0.1
+  printf '%s\n' "$host"
 }
 free_port() {
   need python3 || return
-  python3 - "$1" <<'PY'
+  python3 - "$1" "${2:-127.0.0.1}" <<'PY'
 import socket, sys
 with socket.socket() as s:
-    try: s.bind(('127.0.0.1', int(sys.argv[1])))
+    try: s.bind((sys.argv[2], int(sys.argv[1])))
     except OSError: sys.exit(f'ERROR: Port {sys.argv[1]} is occupied. Stop its owner or change the port in .env.')
 PY
 }
 stack_ports() {
-  local fp bp service port
+  local fp bp service port host
   fp="$(port_value FRONTEND_PORT 8080)" || return
   bp="$(port_value BACKEND_PORT 8000)" || return
   [[ "$fp" != "$bp" ]] || { error 'Frontend and backend ports must differ.'; return 1; }
   for service in frontend backend; do
-    port="$fp"; [[ "$service" == backend ]] && port="$bp"
-    if [[ -z "$(docker compose ps --status running -q "$service")" ]]; then free_port "$port" || return; fi
+    port="$fp"; host="$(bind_host FRONTEND_BIND_HOST)" || return
+    if [[ "$service" == backend ]]; then port="$bp"; host="$(bind_host BACKEND_BIND_HOST)" || return; fi
+    if [[ -z "$(docker compose ps --status running -q "$service")" ]]; then free_port "$port" "$host" || return; fi
   done
 }
 start_stack() {
@@ -74,39 +97,46 @@ start_stack() {
     quick) docker compose up -d --no-build --pull never --wait --wait-timeout 120 || { error 'Quick start failed. Use option 1 if project images have not been built.'; return 1; } ;;
     recreate) docker compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 120 || return ;;
   esac
-  printf 'Website: http://localhost:%s\nAPI docs: http://localhost:%s/docs\n' "$(port_value FRONTEND_PORT 8080)" "$(port_value BACKEND_PORT 8000)"
+  printf 'Website: http://%s:%s\nAPI docs: http://%s:%s/docs\n' "$(connection_host FRONTEND_BIND_HOST)" "$(port_value FRONTEND_PORT 8080)" "$(connection_host BACKEND_BIND_HOST)" "$(port_value BACKEND_PORT 8000)"
 }
 frontend_dev() {
   need node || return; need npm || return
   [[ -f frontend/package-lock.json ]] || { error 'Missing frontend/package-lock.json'; return 1; }
-  local port; port="$(port_value DEV_FRONTEND_PORT 5173)" || return
-  free_port "$port" || return
+  local port backend_port backend_host host data_mode
+  port="$(port_value DEV_FRONTEND_PORT 5173)" || return
+  backend_port="$(port_value BACKEND_PORT 8000)" || return
+  backend_host="$(connection_host BACKEND_BIND_HOST)" || return
+  host="$(bind_host FRONTEND_BIND_HOST)" || return
+  data_mode="$(config_value VITE_DATA_MODE demo)" || return
+  free_port "$port" "$host" || return
   (
     cd -- "$ROOT/frontend" || exit 1
     [[ -d node_modules ]] || npm ci --no-audit --no-fund || exit 1
-    printf 'Starting Vite UI (demo robot data). Sign-in requires a backend. Ctrl+C stops Vite.\n'
-    VITE_DATA_MODE=demo npm run dev -- --port "$port" --strictPort
+    printf 'Starting Vite; API proxy: http://%s:%s. Sign-in requires a backend. Ctrl+C stops Vite.\n' "$backend_host" "$backend_port"
+    PBL6_DEV_API_TARGET="http://$backend_host:$backend_port" VITE_DATA_MODE="$data_mode" npm run dev -- --host "$host" --port "$port" --strictPort
   )
 }
 backend_dev() {
   need python3 || return
-  local port; port="$(port_value BACKEND_PORT 8000)" || return
-  free_port "$port" || return
+  local port host; port="$(port_value BACKEND_PORT 8000)" || return
+  host="$(bind_host BACKEND_BIND_HOST)" || return
+  free_port "$port" "$host" || return
   (
     cd -- "$ROOT/backend" || exit 1
     [[ -x "$ROOT/.venv/bin/python" ]] || python3 -m venv "$ROOT/.venv" || exit 1
     env -u PYTHONPATH "$ROOT/.venv/bin/python" -c 'import fastapi, uvicorn, pydantic_settings, sqlalchemy, psycopg, alembic, argon2' >/dev/null 2>&1 || env -u PYTHONPATH "$ROOT/.venv/bin/python" -m pip install -r requirements.txt || exit 1
-    printf 'Starting FastAPI with auto-reload (demo robot data). API docs: http://localhost:%s/docs\n' "$port"
+    printf 'Starting FastAPI with root .env and auto-reload. API docs host: %s:%s/docs\n' "$host" "$port"
     local -a backend_env_args=()
     [[ ! -f "$ROOT/.env" ]] || backend_env_args=(--env-file "$ROOT/.env")
-    PBL6_DATA_MODE=demo "$ROOT/.venv/bin/python" -m uvicorn app.main:app "${backend_env_args[@]}" --host 127.0.0.1 --port "$port" --reload
+    "$ROOT/.venv/bin/python" -m uvicorn app.main:app "${backend_env_args[@]}" --host "$host" --port "$port" --reload
   )
 }
 status() {
   docker_ready || return
   docker compose ps -a || return
-  local port; port="$(port_value BACKEND_PORT 8000)" || return
-  if command -v curl >/dev/null; then curl -fsS --max-time 3 "http://localhost:$port/api/health" || printf 'API health unavailable.\n'; printf '\n'; fi
+  local port host; port="$(port_value BACKEND_PORT 8000)" || return
+  host="$(connection_host BACKEND_BIND_HOST)" || return
+  if command -v curl >/dev/null; then curl -fsS --max-time 3 "http://$host:$port/api/health" || printf 'API health unavailable.\n'; printf '\n'; fi
 }
 logs() {
   docker_ready || return
@@ -115,17 +145,18 @@ logs() {
 }
 checks() {
   need curl || return; need python3 || return
-  local fp bp route code; fp="$(port_value FRONTEND_PORT 8080)" || return; bp="$(port_value BACKEND_PORT 8000)" || return
-  curl -fsS --max-time 5 "http://localhost:$bp/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["physical_control_enabled"] is False; print("PASS API health / physical control disabled")' || return
-  curl -fsS --max-time 5 "http://localhost:$fp/api/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"; print("PASS Nginx API proxy")' || return
-  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://localhost:$fp/api/robot/telemetry")" || return
+  local fp bp fh bh route code; fp="$(port_value FRONTEND_PORT 8080)" || return; bp="$(port_value BACKEND_PORT 8000)" || return
+  fh="$(connection_host FRONTEND_BIND_HOST)" || return; bh="$(connection_host BACKEND_BIND_HOST)" || return
+  curl -fsS --max-time 5 "http://$bh:$bp/api/health" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and isinstance(d["physical_control_enabled"], bool); print("PASS API health; physical_control_enabled=" + str(d["physical_control_enabled"]))' || return
+  curl -fsS --max-time 5 "http://$fh:$fp/api/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"; print("PASS Nginx API proxy")' || return
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://$fh:$fp/api/robot/telemetry")" || return
   [[ "$code" == 401 ]] || { error 'Telemetry must require a signed-in session'; return 1; }
   printf 'PASS anonymous telemetry access denied\n'
   for route in /login / /manual-control /mapping-navigation /ai-monitoring /sensors-telemetry /settings; do
-    curl -fsS --max-time 5 "http://localhost:$fp$route" | python3 -c 'import sys; assert "id=\"root\"" in sys.stdin.read()' || { error "Route failed: $route"; return 1; }
+    curl -fsS --max-time 5 "http://$fh:$fp$route" | python3 -c 'import sys; assert "id=\"root\"" in sys.stdin.read()' || { error "Route failed: $route"; return 1; }
     printf 'PASS SPA direct route %s\n' "$route"
   done
-  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X POST "http://localhost:$fp/api/robot/move")" || return
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -X POST "http://$fh:$fp/api/robot/move")" || return
   [[ "$code" == 404 ]] || { error 'Unexpected physical movement endpoint exposed'; return 1; }
   printf 'PASS no unverified movement endpoint\n'
 }
@@ -143,7 +174,7 @@ development_menu() {
 
 PBL6 DEVELOPMENT - local processes with auto-reload (no Docker)
 [1] Frontend: Vite UI (requires a backend for sign-in)
-[2] Backend: FastAPI API (.venv; demo robot data)
+[2] Backend: FastAPI API (.venv; root .env configuration)
 [0] Back / exit
 DEV
     read -r -p 'Development action [1]: ' choice || return 0
@@ -176,9 +207,9 @@ DIAGNOSTICS
     esac
   done
 }
-# Mobile runs independently: no Docker, backend or .env setup is required.
+# Metro runs independently. Account login requires a reachable backend.
 mobile_ready() {
-  need node || return; need npm || return; need npx || return
+  need node || return; need npm || return; need npx || return; need python3 || return
   if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)'; then
     error "Mobile requires Node.js 22.13+; found $(node --version). Run: nvm install 22 && nvm use 22"
     return 1
@@ -236,6 +267,25 @@ mobile_device() {
   done
   return 1
 }
+mobile_usb_forward() {
+  local adb="$1" serial="$2" metro_port="$3" api_port web_port forward_port host_key host
+  api_port="$(port_value BACKEND_PORT 8000)" || return
+  web_port="$(port_value FRONTEND_PORT 8080)" || return
+  [[ "$metro_port" != "$api_port" && "$metro_port" != "$web_port" && "$api_port" != "$web_port" ]] || {
+    error 'Metro, backend and frontend ports must differ.'; return 1;
+  }
+  for host_key in BACKEND_BIND_HOST FRONTEND_BIND_HOST; do
+    host="$(bind_host "$host_key")" || return
+    [[ "$host" == 127.0.0.1 || "$host" == 0.0.0.0 ]] || {
+      error "USB localhost forwarding requires $host_key=127.0.0.1 or 0.0.0.0; see docs/network-setup.md."; return 1;
+    }
+  done
+  for forward_port in "$metro_port" "$api_port" "$web_port"; do
+    "$adb" -s "$serial" reverse "tcp:$forward_port" "tcp:$forward_port" || return
+  done
+  printf 'USB API URL: http://127.0.0.1:%s (set on app Login or mobile/.env.local).\n' "$api_port"
+  printf 'Backend must already be running on this computer. Web/email origin must match PBL6_PUBLIC_WEB_URL.\n'
+}
 mobile_run() (
   local mode="$1" port adb serial app_id installed
   mobile_ready || return
@@ -246,6 +296,7 @@ mobile_run() (
     printf '\nQR / Expo Go: install an SDK-compatible Expo Go client on Android.\n'
     printf 'Connect the phone and computer to the same Wi-Fi, then scan the QR code.\n'
     printf 'This opens the mobile UI inside Expo Go; it does not install a standalone APK.\n'
+    printf 'Login requires a LAN-reachable backend URL, not the phone localhost. See docs/network-setup.md.\n'
     printf 'Save code to refresh; press r to reload. Ctrl+C stops Metro.\n\n'
     npx --no-install expo start --go --lan --port "$port"
     return
@@ -257,14 +308,14 @@ mobile_run() (
     printf '\nBuild and install/update the Android debug app on %s.\n' "$serial"
     printf 'Android SDK and a JDK are required. Metro stays running after installation.\n'
     printf 'Use this again after native dependency or app configuration changes.\n\n'
-    "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" || return
+    mobile_usb_forward "$adb" "$serial" "$port" || return
     ANDROID_SERIAL="$serial" npx --no-install expo run:android --device "$serial" --port "$port"
   elif [[ "$mode" == usb-update ]]; then
     app_id="$(node -p 'JSON.parse(require("node:fs").readFileSync("app.json", "utf8")).expo.android.package')" || return
     [[ "$app_id" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || { error 'Invalid Android package in mobile/app.json.'; return 1; }
     installed="$("$adb" -s "$serial" shell pm path "$app_id")" || return
     [[ "$installed" == *package:* ]] || { error 'PBL6 app is not installed. Use --mobile-usb to build and install it first.'; return 1; }
-    "$adb" -s "$serial" reverse "tcp:$port" "tcp:$port" || return
+    mobile_usb_forward "$adb" "$serial" "$port" || return
     printf '\nUSB JavaScript update on %s (no APK rebuild).\n' "$serial"
     printf 'When Metro is ready, open the installed PBL6 app on your phone; press r to reload.\n'
     printf 'This requires the debug app installed with --mobile-usb. Native changes require another build.\n'
@@ -280,7 +331,7 @@ mobile_menu() {
   while true; do
     cat <<'MOBILE'
 
-PBL6 MOBILE - runs independently of the website / backend
+PBL6 MOBILE - Metro runs independently; login requires a backend
 [1] QR: open / update UI in Expo Go (same Wi-Fi)
 [2] USB: build and install / update Android debug app
 [3] USB: update JavaScript in installed debug app (no rebuild)
@@ -310,7 +361,7 @@ Main menu (renumbered from the previous 12-item menu):
   0                 Exit the interactive menu; services keep running
 Direct commands:
   --frontend        Local Vite frontend (Node.js 20.19+ or 22+); API needed for sign-in
-  --backend         Local FastAPI backend (.venv, Python 3.12+, demo robot data)
+  --backend         Local FastAPI backend (.venv, Python 3.12+, root .env)
   --status          Project container and API status
   --logs            Choose and follow frontend / backend / all Docker logs
   --check           API, proxy, sign-in requirement and page-route smoke checks
@@ -322,6 +373,7 @@ Direct commands:
   --help            Show this help
 Mobile requires Node.js 22.13+. USB requires ADB; building also needs Android SDK/JDK.
 MOBILE_PORT defaults to 8081 (example: MOBILE_PORT=8082 ./run.sh --mobile-qr).
+LAN / Jetson / mobile IP setup: docs/network-setup.md.
 Without an option, display the interactive management menu.
 HELP
 }

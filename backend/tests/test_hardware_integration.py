@@ -187,8 +187,15 @@ def test_backend_websocket_mock_and_reconnect_without_ownership(cache, tmp_path)
 def test_proposed_launch_never_starts_competing_publisher():
     root = Path(__file__).resolve().parents[2]
     for name in ("ros_node.py", "service.py", "readonly.launch.py"):
-        source = (root/"jetson_bridge"/name).read_text()
+        source = (root/"pbl6-web-bridge/jetson_bridge"/name).read_text()
         tree = ast.parse(source)
         assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "create_publisher" for n in ast.walk(tree))
-    launch = (root/"jetson_bridge/readonly.launch.py").read_text()
+    launch = (root/"pbl6-web-bridge/jetson_bridge/readonly.launch.py").read_text()
     assert "navigation.launch.py" not in launch and "cmd_vel_bridge_node.py" not in launch
+
+
+def test_deployment_shared_files_match_pc_backend():
+    root = Path(__file__).resolve().parents[2]
+    for name in ('requirements.txt', 'app/schemas/robot.py'):
+        assert (root/'backend'/name).read_bytes() == (root/'pbl6-web-bridge/backend'/name).read_bytes()
+    assert not (root/'jetson_bridge').exists()

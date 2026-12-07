@@ -7,6 +7,7 @@ import secrets
 import time
 from threading import RLock
 from fastapi import HTTPException
+from app.services.control_authority import ControlAuthority
 
 
 class OperatorControl:
@@ -15,24 +16,23 @@ class OperatorControl:
         self.lock=RLock()
         self.sessions={}
         self.account_sessions={}
+        self.authority=ControlAuthority()
         self.owner=self.lease=None
         self.deadline=0.
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
 
-    def login(self,key):
+    def login(self):
         with self.lock:
             now=self.clock()
             self.login_attempts=[t for t in self.login_attempts if now-t < 60]
             if len(self.login_attempts)>=10:
                 raise HTTPException(429,'Operator login rate limit')
             self.login_attempts.append(now)
-            expected=self.settings.operator_key.get_secret_value()
-            if len(expected)<32 or not secrets.compare_digest(key.encode(),expected.encode()):
-                raise HTTPException(401,'Invalid operator credentials')
             self.sessions={s:v for s,v in self.sessions.items() if v[1]>now}
             self.account_sessions={s:v for s,v in self.account_sessions.items() if s in self.sessions}
+            self.authority.prune(self.sessions)
             if len(self.sessions)>=32:
                 raise HTTPException(429,'Too many operator sessions')
             session,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
@@ -124,12 +124,29 @@ class OperatorControl:
         return self.bridge.request('/navigation/goal',method='POST',body=payload)
 
 
-    def release_auth_session(self, auth_session_id):
+    def revoke_sessions(self, keys):
         with self.lock:
-            sessions = [key for key, binding in self.account_sessions.items() if binding[1] == auth_session_id]
-            owned = self.owner in sessions
-            for key in sessions:
+            owned = self.owner in keys
+            self.authority.remove(keys=keys)
+            for key in keys:
                 self.sessions.pop(key, None)
                 self.account_sessions.pop(key, None)
+            if owned:
+                self.revoke_local()
         if owned:
-            return self.stop()
+            self.bridge.stop()
+
+    def release_auth_session(self, auth_session_id):
+        with self.lock:
+            keys = {key for key, binding in self.account_sessions.items() if binding[1] == auth_session_id}
+        self.revoke_sessions(keys | self.authority.remove(auth_id=auth_session_id))
+
+    def release_user(self, user_id):
+        with self.lock:
+            keys = {key for key, binding in self.account_sessions.items() if binding[0] == user_id}
+        self.revoke_sessions(keys | self.authority.remove(user_id=user_id))
+
+    def refresh_authority(self, database):
+        with self.lock:
+            keys = {self.owner} if self.owner else set()
+        self.revoke_sessions(self.authority.refresh(database, keys))

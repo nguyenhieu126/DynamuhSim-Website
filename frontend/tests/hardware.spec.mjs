@@ -31,7 +31,6 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   });
   await page.route('**/api/control/stop', route=>route.fulfill({json:{requested:true,acknowledged:false,simulated:false,message:'STOP requested; physical STOP unconfirmed'}}));
   await page.goto('/');
-  await page.getByRole('combobox',{name:'Data source',exact:true}).selectOption('live');
   await expect(page.locator('.metric').nth(1)).toContainText('N/A');
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeDisabled();
@@ -74,11 +73,9 @@ test('authenticated Live manual uses bounded commands and release revokes the le
     releases.push(1);current.status.ownership=null;current.control.state='STOPPED';return r.fulfill({json:{requested:true,acknowledged:false}});
   });
   await page.goto('/manual-control');
-  await page.getByRole('combobox',{name:'Data source',exact:true}).selectOption('live');
   const acquire=page.getByRole('button',{name:'Acquire live manual control',exact:true});
-  await expect(acquire).toBeDisabled();
-  await page.getByLabel('Operator key',{exact:true}).fill('fake-browser-test-key-never-hardware');
-  await page.getByRole('button',{name:'Authenticate operator',exact:true}).click();
+  await expect(page.getByLabel('Operator key',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Authenticate operator',exact:true})).toHaveCount(0);
   await expect(acquire).toBeEnabled();await acquire.click();
   const forward=page.getByRole('button',{name:'Forward (W)',exact:true});
   await expect(forward).toBeEnabled();
@@ -97,4 +94,44 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await expect.poll(()=>connections).toBeGreaterThan(1);
   await expect(forward).toBeDisabled();
   await expect(acquire).toBeEnabled();
+});
+
+test('live camera streams frames without HTTP image requests or reconnecting on telemetry', async ({page}) => {
+  const current=frame();
+  current.telemetry.camera={rgb:true,depth:true,fps:null,rgbUrl:'/api/camera/rgb?v=1',depthUrl:'/api/camera/depth?v=1'};
+  const jpeg=Buffer.from(await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=4;c.height=4;
+    return c.toDataURL('image/jpeg').split(',')[1];
+  }),'base64');
+  let requests=0,connections=0,acks=0,paused=false;
+  await page.route('**/api/camera/**',r=>{requests++;return r.fulfill({status:500});});
+  await page.route('**/api/robot/telemetry',r=>r.fulfill({json:current}));
+  await page.routeWebSocket('**/ws/telemetry',ws=>{
+    let v=0;
+    const timer=setInterval(()=>ws.send(JSON.stringify({...current,timestamp:new Date().toISOString(),telemetry:{...current.telemetry,camera:{...current.telemetry.camera,rgbUrl:`/api/camera/rgb?v=${v++}`}}})),100);
+    ws.onClose(()=>clearInterval(timer));
+  });
+  await page.routeWebSocket('**/ws/camera/*',ws=>{
+    connections++;
+    let timer;
+    ws.send(jpeg);
+    ws.onMessage(message=>{expect(message).toBe('next');acks++;timer=setTimeout(()=>{if(!paused)ws.send(jpeg);},200);});
+    ws.onClose(()=>clearTimeout(timer));
+  });
+  await page.goto('/');
+  await expect(page.getByAltText('Live rgb camera')).toBeVisible();
+  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  await expect.poll(()=>acks).toBeGreaterThan(4);
+  await expect(page.locator('.camera-hud')).toContainText(/RGB \d+\.\d · Depth \d+\.\d FPS/);
+  await expect(page.getByRole('combobox',{name:'Data source',exact:true})).toHaveCount(0);
+  const initialConnections=connections, initialAcks=acks;
+  // React StrictMode may open/close an initial development connection.
+  await expect.poll(()=>acks).toBeGreaterThan(initialAcks+6);
+  expect(connections).toBe(initialConnections);expect(requests).toBe(0);
+  await page.getByRole('button',{name:'DEPTH',exact:true}).click();
+  await expect(page.getByAltText('Live rgb camera')).toHaveCount(0);
+  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  paused=true;
+  await expect(page.getByAltText('Live depth camera')).toHaveCount(0);
+  await expect(page.getByText('Waiting for a fresh frame.')).toBeVisible();
 });

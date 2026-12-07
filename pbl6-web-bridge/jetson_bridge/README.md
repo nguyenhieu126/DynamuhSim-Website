@@ -1,0 +1,79 @@
+# Jetson telemetry bridge
+
+FastAPI website/backend runs on the PC. This separate native process runs on
+Jetson, reads existing ROS 2 topics and serves the PC on port 8765. It does not
+start firmware, micro-ROS Agent, drivers, SLAM or Nav2. Keep existing hardware
+bringup running separately. No ROS installation is needed in the PC containers.
+
+## Files to copy from Website
+
+Preserve these paths under a separate `~/pbl6-web-bridge/` on Jetson:
+
+```text
+pbl6-web-bridge/
+├── jetson_bridge/              # Entire directory, INCLUDING private .env
+└── backend/
+    ├── requirements.txt
+    └── app/schemas/robot.py
+```
+
+`jetson_bridge/` alone is insufficient: Python imports the shared schema and
+requirements references the backend dependency list. This small backend subtree
+is not another running website backend. No database/SMTP credentials are needed
+on Jetson. Do not copy PC .venv, node_modules, root .env or frontend builds.
+
+## One-time setup on Jetson
+
+```bash
+cd ~/pbl6-web-bridge
+source /opt/ros/jazzy/setup.bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r jetson_bridge/requirements.txt
+chmod 600 jetson_bridge/.env
+```
+
+Use system Python compatible with the installed ROS Python ABI. Do not copy a
+PC virtual environment. Camera preview additionally needs importable `cv2` and
+`numpy`; absent camera dependencies do not disable other telemetry.
+
+## Start on Jetson
+
+Source Jazzy and the actual robot workspace's `install/setup.bash`, preserving
+its ROS_DOMAIN_ID and DDS configuration. Then:
+
+```bash
+cd ~/pbl6-web-bridge
+bash jetson_bridge/start.sh
+```
+
+With no arguments this launcher reads `jetson_bridge/.env`, checks required
+paths and **forces read-only operation**. It creates no motor command owner. It works from another
+working directory too. Keep this process running. The optional
+`ros2 launch jetson_bridge/readonly.launch.py` uses the same launcher.
+
+Set PBL6_BRIDGE_HOST to the Jetson's specific private LAN IP (not 0.0.0.0),
+PBL6_BRIDGE_PORT to 8765, and PBL6_BRIDGE_TOKEN to the same secret as the PC's
+PBL6_JETSON_BRIDGE_TOKEN. Tokens must be at least 32 characters. Never commit .env.
+Do not override ROS_DOMAIN_ID unless it matches the existing robot environment.
+
+The PC points PBL6_JETSON_BRIDGE_URL to http://JETSON_IP:8765.
+Check `ss -ltnp | grep ':8765'` on Jetson, and `/api/health` on the PC website.
+A listening bridge does not prove sensors are publishing: verify `ros2 topic list`
+and the website sensor freshness. Keep both machines' clocks synchronized.
+
+Optional motor control is a separate supervised procedure requiring the Hardware
+`dynamuhsim_control` package, reviewed safety gates and a single command owner.
+The default read-only mode does not enable it. Explicit `bash jetson_bridge/start.sh --manual` requires PBL6_SAFETY_ACCEPTED=true in the Jetson private .env and the Hardware package already sourced; it forces navigation off. Follow `docs/manual-control-auth.md` on the PC for the activation and acceptance procedure.
+
+Full repository docs (on PC): `docs/network-setup.md` and
+`docs/hardware-integration.md`. Physical Jetson acceptance is still required.
+
+## Preview rate
+
+`PBL6_CAMERA_FPS=15` sets the target JPEG encode rate per channel (1–30).
+RGB and Depth share a worker with only latest frames retained. Encoding time is
+part of the frame budget; overloaded hardware drops frames rather than queues
+them. The PC relay targets 15 FPS, shares channel fetches across viewers in each
+backend process, and revalidates camera sessions in a separate task. Actual FPS
+depends on source rate, CPU, network and browser decode time. Preview remains
+480x360 maximum, JPEG quality 70. No control/telemetry safety limits change.

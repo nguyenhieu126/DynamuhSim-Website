@@ -114,7 +114,7 @@ export function AppLayout() {
                     ? snapshot?.status.rosConnected
                       ? "Confirmed"
                       : "Unavailable"
-                    : snapshot?.status.hardwareConnected
+                    : (i === 0 ? snapshot?.bridge?.connected : snapshot?.status.hardwareConnected)
                       ? "Confirmed"
                       : "Unavailable"}
                 </span>
@@ -227,25 +227,6 @@ export function AppLayout() {
           </div>
         </header>
         <main>
-          {!managingUsers && <div className={`environment-bar ${mode}`}>
-            <span>
-              <b>{mode === "demo" ? "DEMO MODE" : snapshot?.status.controlVerified ? "LIVE MODE · OPERATOR GATED" : "LIVE MODE · READ ONLY"}</b>{" "}
-              {mode === "demo"
-                ? "Simulated telemetry and reference imagery. Hardware & ROS 2 unavailable."
-                : snapshot?.status.controlVerified ? "Measured telemetry. Movement requires authenticated operator ownership." : "Only backend-confirmed data is displayed. Movement is disabled."}
-            </span>
-            <label>
-              Data source{" "}
-              <select
-                aria-label="Data source"
-                value={mode}
-                onChange={(e) => setMode(e.target.value as "demo" | "live")}
-              >
-                <option value="demo">Demo</option>
-                <option value="live">Live API</option>
-              </select>
-            </label>
-          </div>}
           {stopMessage && (
             <Notice critical={mode === "live"}>{stopMessage}</Notice>
           )}

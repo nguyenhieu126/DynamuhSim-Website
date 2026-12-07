@@ -63,6 +63,8 @@ class JetsonRosProvider:
             snap.status.controlVerified = bool(self.settings.enable_live_control and snap.control.enabled and snap.control.ready)
             snap.control.enabled = bool(self.settings.enable_live_control and snap.control.enabled)
             snap.control.ready = bool(snap.control.enabled and snap.control.ready)
+            if not self.settings.enable_live_control:
+                snap.control.reason = "Live control disabled in backend configuration"
             snap.bridge.provider = "jetson_ros"
             snap.bridge.connected = True
             if snap.telemetry:

@@ -104,6 +104,7 @@ def session_user(connection: HTTPConnection, session, token: str) -> CurrentUser
     if row is None:
         reject(connection, 401, "Your session has expired or is no longer valid.")
     connection.state.auth_session_id = row[1].id
+    connection.state.auth_session_expires_at = row[1].expires_at
     return public_user(row[0])
 
 

@@ -137,7 +137,7 @@ npx expo start --localhost --port 8081
 npx expo run:android --device --port 8081
 ```
 
-Root `run.sh --mobile-usb` / `--mobile-usb-update` remain usable. If a debug app
+Root `run.sh --mobile-usb` / `--mobile-usb-update` automatically reverse Metro, BACKEND_PORT and FRONTEND_PORT to the selected USB phone. They do not start the backend. If a debug app
 was built before installing SecureStore, rebuild it once. USB forwarding is
 independent of scanning a Metro QR code. The 8080 reverse also lets a USB-connected
 phone reach localhost website reset links; forward different configured ports
@@ -147,7 +147,7 @@ localhost without USB forwarding.
 An Android emulator can use `http://10.0.2.2:8000` in development. For physical
 Wi-Fi testing, use a reachable trusted HTTPS host, or explicitly bind a local
 development backend on the trusted LAN and restrict the firewall to the test
-phone. The current Compose loopback bind is intentionally not changed; do not
+phone. Compose defaults to loopback; configure BACKEND_BIND_HOST / FRONTEND_BIND_HOST explicitly for trusted LAN access (see ../docs/network-setup.md); do not
 expose the database or disable TLS validation. Non-development builds require
 HTTPS. Android debug cleartext policy/device behavior must be checked on device;
 use HTTPS if the development client blocks HTTP.

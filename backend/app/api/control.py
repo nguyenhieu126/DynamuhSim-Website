@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 from app.schemas.robot import Model
-from app.api.auth import CurrentUser, require_user
+from app.api.auth import CurrentUser, require_user, check_origin, digest, session_token
 from app.core.permissions import Permission, permits
 
 router=APIRouter(prefix='/api')
@@ -12,14 +12,26 @@ router=APIRouter(prefix='/api')
 def require_operator(request: Request, user: CurrentUser = Depends(require_user)):
     if not permits(user.role, Permission.OPERATE_ROBOT):
         raise HTTPException(403, "This account cannot operate the robot.")
-    # Operator key/CSRF remain separate from the account cookie. Bind the
+    # CSRF and the short-lived control session remain separate. Bind the
     # short-lived operator session to the authenticated database session.
     cookie = request.cookies.get("pbl6_operator")
     if cookie and request.url.path != "/api/control/session":
         expected = (user.id, request.state.auth_session_id)
         if request.app.state.control.account_sessions.get(cookie) != expected:
             raise HTTPException(401, "Acquire a new operator session for this account.")
+        if request.url.path == "/api/control/claim":
+            request.app.state.control.authority.remember(cookie, user.id, request.state.auth_session_id,
+                digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     return user
+
+
+def require_motion_authority(request: Request):
+    control = request.app.state.control
+    key = control.authorize(request)
+    if not control.authority.valid(key, digest(session_token(request))):
+        control.revoke_sessions({key})
+        raise HTTPException(401, "Control authority expired; acquire control again.")
+    return key
 
 
 
@@ -55,13 +67,11 @@ async def invoke(method,*args):
 
 @router.post('/control/session', dependencies=[Depends(require_operator)])
 def login(request:Request,response:Response, actor:CurrentUser=Depends(require_operator)):
-    origin=request.headers.get('origin')
-    if origin and origin not in request.app.state.settings.cors_origins:
-        raise HTTPException(403,'Untrusted origin')
-    authorization=request.headers.get('authorization','')
-    key=authorization[7:] if authorization.startswith('Bearer ') else ''
-    session,csrf=request.app.state.control.login(key)
+    check_origin(request)
+    session,csrf=request.app.state.control.login()
     request.app.state.control.account_sessions[session] = (actor.id, request.state.auth_session_id)
+    request.app.state.control.authority.remember(session, actor.id, request.state.auth_session_id,
+        digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     response.set_cookie('pbl6_operator',session,httponly=True,samesite='strict',secure=request.app.state.settings.secure_cookies,max_age=300,path='/api/control')
     return {'authenticated':True,'csrf':csrf,'expiresIn':300}
 
@@ -72,13 +82,13 @@ async def claim(body:Claim,request:Request):
     return await invoke(c.claim,c.authorize(request),body.source)
 
 
-@router.post('/control/command', dependencies=[Depends(require_operator)])
+@router.post('/control/command', dependencies=[Depends(require_motion_authority)])
 async def command(body:Command,request:Request):
     c=request.app.state.control
     return await invoke(c.command,c.authorize(request),body)
 
 
-@router.post('/control/heartbeat', dependencies=[Depends(require_operator)])
+@router.post('/control/heartbeat', dependencies=[Depends(require_motion_authority)])
 async def heartbeat(body:Heartbeat,request:Request):
     c=request.app.state.control
     return await invoke(c.command,c.authorize(request),body,True)

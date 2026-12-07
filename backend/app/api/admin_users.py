@@ -234,6 +234,12 @@ def edit_account(user_id, request, actor, *, changes=None, enabled=None):
                     AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(timezone.utc)).cte("revoked_sessions"))
             result = UserRecord.model_validate(session.execute(
                 statement.execution_options(synchronize_session=False)).mappings().one())
+        if revoke:
+            try:
+                request.app.state.control.release_user(user_id)
+            except Exception:
+                # Local leases are already revoked; physical stop remains unconfirmed.
+                pass
         return result
     except (SQLAlchemyError, DatabaseConfigurationError):
         unavailable()
