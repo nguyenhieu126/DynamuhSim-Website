@@ -1,10 +1,15 @@
 """Latest-only camera worker. ROS callbacks never perform frame encoding."""
+import os
 import threading
 import time
 
 
 class CameraFrames:
-    def __init__(self, cache, encoder=None):
+    def __init__(self, cache, encoder=None, fps=None):
+        rate = float(fps if fps is not None else os.getenv("PBL6_CAMERA_FPS", "15"))
+        if not 1 <= rate <= 30:
+            raise ValueError("PBL6_CAMERA_FPS must be between 1 and 30")
+        self.period = 1 / rate
         self.cache = cache
         self.encode = encoder or encode_image
         self.lock = threading.Lock()
@@ -23,7 +28,8 @@ class CameraFrames:
             self.pending[key] = msg  # overwrite, never append
 
     def run(self):
-        while not self.stopped.wait(.2):  # up to 5 encoded frames/s per channel
+        while not self.stopped.is_set():
+            started = time.monotonic()
             with self.lock:
                 pending, self.pending = self.pending, {}
             for key, msg in pending.items():
@@ -38,6 +44,7 @@ class CameraFrames:
                         self.frames[key] = (jpeg, time.monotonic())
                 except Exception as error:
                     self.cache.invalidate(key, f'Preview unavailable: {type(error).__name__}')
+            self.stopped.wait(max(0, self.period - (time.monotonic() - started)))
 
     def read(self, key):
         # Check source freshness too; encoding an old frame does not make it new.

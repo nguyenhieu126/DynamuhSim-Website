@@ -44,8 +44,8 @@ class RosTelemetryNode(Node):
                 static = self.get_publishers_info_by_topic("/tf_static")
                 if infos and all(i.topic_type == kind for i in infos + static):
                     if self.listener is None:
-                        dynamic_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
-                        static_qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT,
+                        dynamic_qos = QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE)
+                        static_qos = QoSProfile(depth=50, reliability=ReliabilityPolicy.RELIABLE,
                                                 durability=DurabilityPolicy.TRANSIENT_LOCAL)
                         self.listener = TransformListener(self.buffer, self, qos=dynamic_qos, static_qos=static_qos)
                 else:

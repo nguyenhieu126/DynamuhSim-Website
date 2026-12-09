@@ -1,19 +1,69 @@
-# Native Jetson bridge
+# Jetson telemetry bridge
 
-Run separately from Website Docker. Default is read-only, no motor publisher.
-See [deployment, API contracts and operator safety gates](../docs/hardware-integration.md).
+FastAPI website/backend runs on the PC. This separate native process runs on
+Jetson, reads existing ROS 2 topics and serves the PC on port 8765. It does not
+start firmware, micro-ROS Agent, drivers, SLAM or Nav2. Keep existing hardware
+bringup running separately. No ROS installation is needed in the PC containers.
 
-The bridge reuses `backend/app/schemas/robot.py`; minimal deployment copies that
-file, `backend/requirements.txt` and this directory with relative paths retained.
-Control optionally imports the installed Hardware `dynamuhsim_control` package;
-it does not duplicate the ROS navigation stack. No secrets are included.
+## Files to copy from Website
 
-Use the shared `venv/` at the Website root (the backend uses the same environment):
+Preserve these paths under a separate `~/pbl6-web-bridge/` on Jetson:
+
+```text
+pbl6-web-bridge/
+├── jetson_bridge/              # Entire directory, INCLUDING private .env
+└── backend/
+    ├── requirements.txt
+    └── app/schemas/robot.py
+```
+
+`jetson_bridge/` alone is insufficient: Python imports the shared schema and
+requirements references the backend dependency list. This small backend subtree
+is not another running website backend. No database/SMTP credentials are needed
+on Jetson. Do not copy PC .venv, node_modules, root .env or frontend builds.
+
+## One-time setup on Jetson
 
 ```bash
-# From PBL6/DynamuhSim-Website, after sourcing ROS Jazzy and the robot workspace:
-python3 -m venv --system-site-packages venv
-venv/bin/python -m pip install -r jetson_bridge/requirements.txt
-# Configure the private bridge token and bind address as documented above, then:
-venv/bin/python -m jetson_bridge.service
+cd ~/pbl6-web-bridge
+source /opt/ros/jazzy/setup.bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r jetson_bridge/requirements.txt
+chmod 600 jetson_bridge/.env
 ```
+
+Use system Python compatible with the installed ROS Python ABI. Do not copy a
+PC virtual environment. Camera preview additionally needs importable `cv2` and
+`numpy`; absent camera dependencies do not disable other telemetry.
+
+## Start on Jetson
+
+Source Jazzy and the actual robot workspace's `install/setup.bash`, preserving
+its ROS_DOMAIN_ID and DDS configuration. Then:
+
+```bash
+cd ~/pbl6-web-bridge
+bash jetson_bridge/start.sh
+```
+
+This launcher reads `jetson_bridge/.env`, checks required paths and **forces
+read-only operation**. It creates no motor command owner. It works from another
+working directory too. Keep this process running. The optional
+`ros2 launch jetson_bridge/readonly.launch.py` uses the same launcher.
+
+Set PBL6_BRIDGE_HOST to the Jetson's specific private LAN IP (not 0.0.0.0),
+PBL6_BRIDGE_PORT to 8765, and PBL6_BRIDGE_TOKEN to the same secret as the PC's
+PBL6_JETSON_BRIDGE_TOKEN. Tokens must be at least 32 characters. Never commit .env.
+Do not override ROS_DOMAIN_ID unless it matches the existing robot environment.
+
+The PC points PBL6_JETSON_BRIDGE_URL to http://JETSON_IP:8765.
+Check `ss -ltnp | grep ':8765'` on Jetson, and `/api/health` on the PC website.
+A listening bridge does not prove sensors are publishing: verify `ros2 topic list`
+and the website sensor freshness. Keep both machines' clocks synchronized.
+
+Optional motor control is a separate supervised procedure requiring the Hardware
+`dynamuhsim_control` package, reviewed safety gates and a single command owner.
+The read-only launcher does not enable it.
+
+Full repository docs (on PC): `docs/network-setup.md` and
+`docs/hardware-integration.md`. Physical Jetson acceptance is still required.
