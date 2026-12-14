@@ -10,6 +10,21 @@ from urllib.parse import urlsplit
 
 from app.schemas.robot import BridgeInfo, RobotEvent, RobotStatus, Snapshot
 
+CONTROL_SENSORS = ("diagnostics", "imu", "encoders")
+SENSOR_TTL_MS = {
+    "diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000,
+    "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000,
+    "slam_pose": 2000, "path": 2000, "feedback": 2000,
+}
+
+
+def age_sensor(key, health, elapsed_ms):
+    if health.ageMs is not None:
+        health.ageMs += elapsed_ms
+    if health.valid and (health.ageMs is None or health.ageMs > SENSOR_TTL_MS.get(key, 1000)):
+        health.valid, health.reason, health.state = False, "Stale data", "STALE"
+
+
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -92,21 +107,31 @@ class JetsonRosProvider:
             self.next_attempt = self.clock()+self.backoff
             self.backoff = min(8., self.backoff*2)
 
-    def snapshot(self):
+    def cached(self):
         with self.lock:
             latest, received, error = self.latest, self.received, self.error
         age = max(0., self.clock()-received)
         if latest is None or age > 2:
-            return self.offline(error or "Jetson bridge response stale")
+            return self.offline(error or "Jetson bridge response stale"), 0.
+        return latest, age * 1000
+
+    def control_snapshot(self):
+        latest, elapsed_ms = self.cached()
+        sensors = {key: latest.sensors[key].model_copy() for key in CONTROL_SENSORS if key in latest.sensors}
+        control = latest.control.model_copy()
+        for key, health in sensors.items():
+            age_sensor(key, health, elapsed_ms)
+            control.ready &= health.valid
+        return Snapshot(source=latest.source, timestamp=latest.timestamp, status=latest.status,
+                        control=control, bridge=latest.bridge, sensors=sensors)
+
+    def snapshot(self):
+        latest, elapsed_ms = self.cached()
         snap = latest.model_copy(deep=True)
         # Account for time in the backend cache without refreshing sensor timestamps.
         for key, health in snap.sensors.items():
-            if health.ageMs is not None:
-                health.ageMs += age*1000
-            ttl = {"diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000, "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000, "slam_pose": 2000, "path": 2000, "feedback": 2000}.get(key, 1000)
-            if health.valid and (health.ageMs is None or health.ageMs > ttl):
-                health.valid, health.reason, health.state = False, "Stale data", "STALE"
-            if not health.valid and key in ("imu", "encoders", "diagnostics"):
+            age_sensor(key, health, elapsed_ms)
+            if not health.valid and key in CONTROL_SENSORS:
                 snap.control.ready = snap.status.controlVerified = False
             if not health.valid and snap.telemetry and key in ("imu", "encoders", "diagnostics", "localization", "tf", "map"):
                 snap.telemetry.navigation.acquireEnabled = False

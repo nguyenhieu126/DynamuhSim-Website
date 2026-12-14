@@ -54,10 +54,10 @@ class OperatorControl:
                 raise HTTPException(401,'Operator authentication required')
         return session
 
-    def gate(self):
+    def gate(self, control_only=False):
         if not self.settings.enable_live_control or self.settings.robot_provider!='jetson_ros':
             raise HTTPException(423,'Live control disabled by backend operator gate')
-        snap=self.bridge.snapshot()
+        snap = self.bridge.control_snapshot() if control_only else self.bridge.snapshot()
         if not snap.status.hardwareConnected or not snap.control.ready:
             blockers = [
                 f"{name}: {sensor.reason}"
@@ -98,7 +98,7 @@ class OperatorControl:
         self.generation+=1
 
     def command(self,session,body,heartbeat=False):
-        self.gate()
+        self.gate(control_only=True)
         now=self.wall()*1000
         with self.lock:
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:

@@ -33,6 +33,8 @@ class Bridge:
     def __init__(self): self.calls=[]
     def snapshot(self):
         return Snapshot(source='live',timestamp='2026-11-22T00:00:00+00:00',status=RobotStatus(state='STOPPED',robot='test',hardwareConnected=True),control=ControlStatus(enabled=True,ready=True))
+    def control_snapshot(self):
+        return self.snapshot()
     def request(self,path,method='GET',body=None):
         self.calls.append((path,body))
         return {'lease':'l'*48} if path=='/control/claim' else {'accepted':True}
@@ -357,3 +359,34 @@ def test_bridge_reports_dead_man_expiry_on_heartbeat():
     with pytest.raises(PermissionError, match='Control dead-man expired'):
         runtime.command(NS(lease=lease, expiresAtMs=time.time() * 1000 + 100, sequence=1), heartbeat=True)
     assert policy.output() == (0., 0., 0.)
+
+
+def test_heartbeat_uses_freshness_gate_without_copying_map(client, monkeypatch):
+    client, bridge = client
+    control = client.app.state.control
+    headers = auth(client)
+    assert client.post('/api/control/claim', headers=headers, json={'source': 'manual'}).status_code == 200
+    mock = JetsonRosProvider(control.settings)
+    mock.latest, mock.received = bridge.snapshot(), mock.clock()
+    for name in ('diagnostics', 'imu', 'encoders'):
+        mock.latest.sensors[name] = SensorHealth(valid=True, ageMs=20.)
+    mock.request, mock.stop = bridge.request, bridge.stop
+
+    def fail_on_full_snapshot():
+        raise AssertionError("Heartbeat copied the full telemetry snapshot")
+
+    monkeypatch.setattr(mock, 'snapshot', fail_on_full_snapshot)
+    control.bridge = mock
+    result = client.post('/api/control/heartbeat', headers=headers, json={
+        'sequence': 1, 'issuedAtMs': time.time() * 1000,
+    })
+    assert result.status_code == 200
+    assert bridge.calls[-1][0] == '/control/heartbeat'
+    mock.received -= .49
+    stale = client.post('/api/control/heartbeat', headers=headers, json={
+        'sequence': 2, 'issuedAtMs': time.time() * 1000,
+    })
+    assert stale.status_code == 423
+    assert stale.json()['detail'] == 'Control not ready: imu: Stale data; encoders: Stale data'
+    assert [path for path, _ in bridge.calls].count('/control/heartbeat') == 1
+    assert mock.latest.sensors['imu'].ageMs == 20.

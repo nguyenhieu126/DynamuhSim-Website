@@ -7,6 +7,7 @@ let csrf = '', active = false, sequence = 0, generation = 0, busy = false;
 let heartbeat: number | undefined;
 let manualMoving = false;
 let pendingRelease: Promise<unknown> = Promise.resolve();
+let pendingControl: Promise<unknown> = Promise.resolve();
 async function post(path: string, body: unknown, keepalive = false) {
   const response = await fetch(`${API_BASE}/api/control/${path}`, {
     method: 'POST', credentials: 'include', keepalive,
@@ -33,7 +34,7 @@ export const operatorControl = {
   async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void) {
     this.release();
     const attempt = ++generation;
-    await pendingRelease;
+    await Promise.all([pendingRelease, pendingControl]);
     if (attempt !== generation) return false;
     await post('claim', {source});
     if (attempt !== generation) { void post('release', {}, true).catch(()=>{}); return false; }
@@ -46,8 +47,9 @@ export const operatorControl = {
       }
       busy = true;
       const sentAt = performance.now();
-      void post('heartbeat', {sequence:++sequence, issuedAtMs:Date.now()})
-        .catch(error => {
+      const request = post('heartbeat', {sequence:++sequence, issuedAtMs:Date.now()});
+      pendingControl = request.catch(() => {});
+      void request.catch(error => {
           if (attempt !== generation) return;
           this.release();
           onLost(error);
@@ -65,9 +67,15 @@ export const operatorControl = {
     manualMoving = true;
     if (!active || busy) return;
     busy = true;
-    try { await post('command', {...value, sequence:++sequence, issuedAtMs:Date.now()}); }
-    catch(error) { this.release(); throw error; }
-    finally { busy = false; }
+    const attempt = generation;
+    const request = post('command', {...value, sequence:++sequence, issuedAtMs:Date.now()});
+    pendingControl = request.catch(() => {});
+    try { await request; }
+    catch(error) {
+      if (attempt !== generation) return;
+      this.release();
+      throw error;
+    } finally { busy = false; }
   },
   release() {
     generation++;

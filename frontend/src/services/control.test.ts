@@ -51,3 +51,60 @@ it('sends idle heartbeats within 75 ms to leave room in the downstream lease', a
   expect(sent).toHaveLength(2);
   expect(sent[1] - sent[0]).toBeLessThanOrEqual(75);
 });
+
+it('waits for an old motion to finish before acquiring again', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const calls: string[] = [];
+  let rejectOldMotion: (reason: Error) => void = () => {};
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    calls.push(path);
+    if (path.endsWith('/command')) {
+      return new Promise<Response>((_, reject) => { rejectOldMotion = reject; });
+    }
+    return new Response(JSON.stringify({csrf: 'test', acquired: true}), {status: 200});
+  }));
+
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', vi.fn());
+  await vi.advanceTimersByTimeAsync(1);
+  const oldMotion = operatorControl.move({vx: 0.01, vy: 0, wz: 0}).catch(error => error);
+  await operatorControl.release();
+  const onLost = vi.fn();
+  const acquire = operatorControl.claim('manual', onLost);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(calls.filter(path => path.endsWith('/claim'))).toHaveLength(1);
+  rejectOldMotion(new Error('old motion expired'));
+  expect(await oldMotion).toBeUndefined();
+  expect(await acquire).toBe(true);
+  await vi.advanceTimersByTimeAsync(110);
+  expect(calls.filter(path => path.endsWith('/release'))).toHaveLength(1);
+  expect(calls.filter(path => path.endsWith('/heartbeat')).length).toBeGreaterThan(1);
+  expect(onLost).not.toHaveBeenCalled();
+});
+
+it('does not replace ownership while the previous heartbeat is in flight', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  let claimCount = 0;
+  let finishHeartbeat: (response: Response) => void = () => {};
+  const respond = () => new Response(JSON.stringify({csrf: 'test', acquired: true}), {status: 200});
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.endsWith('/claim')) claimCount++;
+    if (path.endsWith('/heartbeat') && claimCount === 1) {
+      return new Promise<Response>(resolve => { finishHeartbeat = resolve; });
+    }
+    return respond();
+  }));
+
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', vi.fn());
+  await operatorControl.release();
+  const acquire = operatorControl.claim('manual', vi.fn());
+  await vi.advanceTimersByTimeAsync(1);
+  const countBeforeHeartbeat = claimCount;
+  finishHeartbeat(respond());
+  expect(await acquire).toBe(true);
+  expect(countBeforeHeartbeat).toBe(1);
+  expect(claimCount).toBe(2);
+});
