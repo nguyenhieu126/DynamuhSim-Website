@@ -66,10 +66,10 @@ class ControlRuntime:
             raise PermissionError('Navigation/localization/safety readiness unverified')
         token = policy.claim(source)
         self.stop_id = self.stop_at = None
-        return {'lease':token, 'validForMs':200, 'source':source}
+        return {'lease': token, 'validForMs': 200, 'source': source,
+                'jetsonMonotonicMs': policy.clock() * 1000}
 
     def command(self, body, heartbeat=False):
-        remaining = body.expiresAtMs/1000-time.time()
         policy = self.policy()
         with policy.lock:
             policy.output()
@@ -80,7 +80,15 @@ class ControlRuntime:
                 raise PermissionError('Invalid or expired ownership')
             if not secrets.compare_digest(body.lease, policy.lease):
                 raise PermissionError('Invalid or expired ownership')
-            if not 0 < remaining <= .25:
+            monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
+            now = policy.clock()
+            if monotonic_deadline is None:
+                remaining = body.expiresAtMs / 1000 - time.time()
+                max_remaining = .25  # Legacy payload from an older backend.
+            else:
+                remaining = (monotonic_deadline - now * 1000) / 1000
+                max_remaining = .20
+            if not 0 < remaining <= max_remaining:
                 policy.stop('Stale/future command deadline')
                 raise ValueError('Stale/future command deadline')
             if not heartbeat and policy.source != 'manual':
@@ -90,5 +98,6 @@ class ControlRuntime:
             else:
                 policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
             # Network age can only shorten the downstream lease.
-            policy.deadline = min(policy.deadline, policy.clock()+remaining)
-        return {'accepted':True, 'physicalMotionConfirmed':False}
+            policy.deadline = min(policy.deadline, now + remaining)
+            return {'accepted': True, 'physicalMotionConfirmed': False,
+                    'jetsonMonotonicMs': policy.clock() * 1000}

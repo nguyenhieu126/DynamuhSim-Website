@@ -87,7 +87,7 @@ async def invoke(method, *args, operation=None):
             423: 'Jetson reports control locked or ownership expired',
             429: 'Jetson bridge request limit reached',
         }.get(error.code)
-        if error.code == 423:
+        if error.code in (422, 423):
             try:
                 payload = json.loads(error.read(1024))
                 reason = payload.get('detail') if isinstance(payload, dict) else None
@@ -96,6 +96,7 @@ async def invoke(method, *args, operation=None):
                     'Publisher conflict', 'Control disabled or not ready', 'Manual ownership required',
                     'Invalid or expired ownership', 'Prior navigation goal must finish/cancel first',
                     'Navigation/localization/safety readiness unverified',
+                    'Stale/future command deadline', 'Sequence must increase',
                 ):
                     detail = reason
             except (OSError, ValueError):

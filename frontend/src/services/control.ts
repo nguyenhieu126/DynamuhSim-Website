@@ -8,6 +8,11 @@ let heartbeat: number | undefined;
 let manualMoving = false;
 let pendingRelease: Promise<unknown> = Promise.resolve();
 let pendingControl: Promise<unknown> = Promise.resolve();
+let backendClock: { time: number; receivedAt: number } | undefined;
+
+function issuedAtMs() {
+  return backendClock ? backendClock.time + (performance.now() - backendClock.receivedAt) : Date.now();
+}
 async function post(path: string, body: unknown, keepalive = false) {
   const response = await fetch(`${API_BASE}/api/control/${path}`, {
     method: 'POST', credentials: 'include', keepalive,
@@ -36,8 +41,11 @@ export const operatorControl = {
     const attempt = ++generation;
     await Promise.all([pendingRelease, pendingControl]);
     if (attempt !== generation) return false;
-    await post('claim', {source});
+    const result = await post('claim', {source});
     if (attempt !== generation) { void post('release', {}, true).catch(()=>{}); return false; }
+    backendClock = Number.isFinite(result.backendTimeMs)
+      ? {time: result.backendTimeMs, receivedAt: performance.now()}
+      : undefined;
     active = true; sequence = 0; manualMoving = false;
     const renew = () => {
       if (attempt !== generation || !active || (source === 'manual' && manualMoving)) return;
@@ -47,7 +55,7 @@ export const operatorControl = {
       }
       busy = true;
       const sentAt = performance.now();
-      const request = post('heartbeat', {sequence:++sequence, issuedAtMs:Date.now()});
+      const request = post('heartbeat', {sequence:++sequence, issuedAtMs:issuedAtMs()});
       pendingControl = request.catch(() => {});
       void request.catch(error => {
           if (attempt !== generation) return;
@@ -68,7 +76,7 @@ export const operatorControl = {
     if (!active || busy) return;
     busy = true;
     const attempt = generation;
-    const request = post('command', {...value, sequence:++sequence, issuedAtMs:Date.now()});
+    const request = post('command', {...value, sequence:++sequence, issuedAtMs:issuedAtMs()});
     pendingControl = request.catch(() => {});
     try { await request; }
     catch(error) {

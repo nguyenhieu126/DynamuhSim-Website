@@ -390,3 +390,70 @@ def test_heartbeat_uses_freshness_gate_without_copying_map(client, monkeypatch):
     assert stale.json()['detail'] == 'Control not ready: imu: Stale data; encoders: Stale data'
     assert [path for path, _ in bridge.calls].count('/control/heartbeat') == 1
     assert mock.latest.sensors['imu'].ageMs == 20.
+
+
+def test_control_deadline_uses_jetson_clock_with_transport_age():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+
+    backend_now, jetson_now = 20., 500.
+    backend_wall = 2000.
+    policy = Arbiter(enabled=True, clock=lambda: jetson_now)
+    policy.connectivity(True)
+    runtime = ControlRuntime(TelemetryCache())
+    runtime.node = NS(policy=policy)
+
+    class Link(Bridge):
+        def request(self, path, method='GET', body=None):
+            nonlocal backend_now, jetson_now, backend_wall
+            if path == '/control/claim':
+                result = runtime.claim(body['source'])
+                jetson_now += .030
+                backend_now += .030
+                backend_wall += .030
+                return result
+            jetson_now += .025
+            backend_now += .025
+            backend_wall += .025
+            self.calls.append((path, body))
+            return runtime.command(NS(**body), heartbeat=True)
+
+    bridge = Link()
+    control = OperatorControl(Settings(robot_provider='jetson_ros', enable_live_control=True), bridge,
+                              clock=lambda: backend_now, wall=lambda: backend_wall)
+    ack = control.claim('operator', 'manual')
+    assert ack['backendTimeMs'] == pytest.approx(2_000_030)
+    backend_now += .040
+    jetson_now += .040
+    backend_wall += .040
+    control.command('operator', Heartbeat(sequence=1, issuedAtMs=backend_wall*1000 - 20), heartbeat=True)
+    payload = bridge.calls[-1][1]
+    assert payload['expiresAtMonotonicMs'] == pytest.approx(500_220)
+    assert policy.deadline == pytest.approx(500.220)
+
+    # A packet received after the translated deadline cannot renew a live lease.
+    with pytest.raises(ValueError, match='Stale/future command deadline'):
+        runtime.command(NS(lease=payload['lease'], sequence=2, expiresAtMonotonicMs=jetson_now*1000 - 1),
+                        heartbeat=True)
+    assert policy.output() == (0., 0., 0.)
+
+
+def test_backend_preserves_known_deadline_error(client, monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    client, bridge = client
+    original = bridge.request
+
+    def request(path, method='GET', body=None):
+        if path == '/control/heartbeat':
+            raise HTTPError('http://jetson/control/heartbeat', 422, 'Invalid', {},
+                            BytesIO(b'{"detail":"Stale/future command deadline"}'))
+        return original(path, method, body)
+
+    monkeypatch.setattr(bridge, 'request', request)
+    headers = auth(client)
+    assert client.post('/api/control/claim', headers=headers, json={'source': 'manual'}).status_code == 200
+    result = client.post('/api/control/heartbeat', headers=headers, json={'sequence': 1, 'issuedAtMs': time.time()*1000})
+    assert result.status_code == 422
+    assert result.json()['detail'] == 'Stale/future command deadline'

@@ -10,7 +10,7 @@ from threading import Thread, Lock
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from pydantic import Field
+from pydantic import Field, model_validator
 from backend.app.schemas.robot import Model
 from .telemetry import TelemetryCache
 from .camera import CameraFrames
@@ -24,7 +24,14 @@ class Claim(Model):
 class Heartbeat(Model):
     lease: str = Field(min_length=32,max_length=128)
     sequence: int = Field(strict=True,ge=1)
-    expiresAtMs: float
+    expiresAtMs: float | None = Field(default=None, allow_inf_nan=False)
+    expiresAtMonotonicMs: float | None = Field(default=None, allow_inf_nan=False)
+
+    @model_validator(mode='after')
+    def one_deadline(self):
+        if (self.expiresAtMs is None) == (self.expiresAtMonotonicMs is None):
+            raise ValueError('Exactly one command deadline is required')
+        return self
 
 
 class Command(Heartbeat):

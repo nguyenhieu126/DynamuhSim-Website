@@ -15,6 +15,7 @@ type Grant = {
   sequence: number;
   busy: boolean;
   acquiredAt: number;
+  backendClock?: { time: number; receivedAt: number };
 };
 
 function post<T>(grant: Grant, path: string, body: unknown, timeout = 800) {
@@ -64,12 +65,14 @@ export function useDriveControl() {
 
   useEffect(() => {
     if (!owner) return;
-    const timer = setInterval(() => {
+    const tick = () => {
       const current = grant.current;
       if (!current || current.busy || AppState.currentState !== "active") return;
       current.busy = true;
       const direction = current.source === "manual" ? held.current : null;
-      const body = { sequence: ++current.sequence, issuedAtMs: Date.now(), ...direction };
+      const clock = current.backendClock;
+      const issuedAtMs = clock ? clock.time + (performance.now() - clock.receivedAt) : Date.now();
+      const body = { sequence: ++current.sequence, issuedAtMs, ...direction };
       void post(current, direction ? "command" : "heartbeat", body)
         .catch(error => {
           if (grant.current === current) {
@@ -78,7 +81,9 @@ export function useDriveControl() {
           }
         })
         .finally(() => { current.busy = false; });
-    }, 80);
+    };
+    tick();
+    const timer = setInterval(tick, 80);
     return () => clearInterval(timer);
   }, [owner, release]);
 
@@ -100,7 +105,10 @@ export function useDriveControl() {
         baseUrl, credential, control: { session: session.controlSession, csrf: session.csrf },
         source: selected, sequence: 0, busy: false, acquiredAt: 0,
       };
-      await post(current, "claim", { source: selected }, 3000);
+      const result = await post<{ backendTimeMs?: number }>(current, "claim", { source: selected }, 3000);
+      if (typeof result.backendTimeMs === "number" && Number.isFinite(result.backendTimeMs)) {
+        current.backendClock = { time: result.backendTimeMs, receivedAt: performance.now() };
+      }
       if (generation.current !== attempt) {
         void post(current, "release", {}).catch(() => {});
         return;

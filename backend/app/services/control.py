@@ -3,6 +3,7 @@
 Only the backend holds the Jetson token and downstream lease. Browser sessions
 are HttpOnly cookies plus an in-memory CSRF token; they are never persisted.
 """
+import math
 import secrets
 import time
 from threading import RLock
@@ -21,6 +22,7 @@ class OperatorControl:
         self.claiming = None
         self.stopping = 0
         self.deadline=0.
+        self.jetson_clock = None
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
@@ -85,8 +87,11 @@ class OperatorControl:
                 if generation != self.generation:
                     raise HTTPException(409, 'Ownership changed during claim')
                 self.owner, self.lease, self.source = session, result['lease'], source
-                self.deadline = self.clock() + .20
-            return {'acquired': True, 'source': source, 'validForMs': 200}
+                received = self.clock()
+                self.deadline = received + .20
+                self.record_jetson_clock(result, received)
+            return {'acquired': True, 'source': source, 'validForMs': 200,
+                    'backendTimeMs': self.wall() * 1000}
         finally:
             with self.lock:
                 self.claiming = None
@@ -95,18 +100,26 @@ class OperatorControl:
         self.owner=self.lease=self.source=None
         self.sequence=-1
         self.deadline=0.
+        self.jetson_clock = None
         self.generation+=1
+
+    def record_jetson_clock(self, result, received):
+        sample = result.get('jetsonMonotonicMs')
+        if type(sample) in (int, float) and math.isfinite(sample) and sample >= 0:
+            self.jetson_clock = sample, received
 
     def command(self,session,body,heartbeat=False):
         self.gate(control_only=True)
-        now=self.wall()*1000
         with self.lock:
+            now = self.wall() * 1000
+            steady = self.clock()
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
             if not heartbeat and self.source != 'manual':
                 raise HTTPException(409, 'Manual ownership required')
             generation = self.generation
-            if not 0 <= now-body.issuedAtMs <= 200:
+            age_ms = now - body.issuedAtMs
+            if not 0 <= age_ms < 200:
                 self.deadline = self.clock()
                 raise HTTPException(422,'Stale/future browser command timestamp')
             if body.sequence<=self.sequence:
@@ -114,12 +127,28 @@ class OperatorControl:
                 raise HTTPException(409,'Reordered command; ownership revoked')
             self.sequence=body.sequence
             lease=self.lease
-            self.deadline=self.clock()+max(0.,(body.issuedAtMs+200-now)/1000)
-        payload={'lease':lease,'sequence':body.sequence,'expiresAtMs':body.issuedAtMs+200}
+            remaining_ms = 200 - age_ms
+            self.deadline = steady + remaining_ms / 1000
+            payload = {'lease': lease, 'sequence': body.sequence}
+            if self.jetson_clock is None:
+                payload['expiresAtMs'] = body.issuedAtMs + 200
+            else:
+                jetson_ms, received = self.jetson_clock
+                # Jetson sampled before this backend received the reply. Advancing
+                # that lower bound subtracts response latency from the usable lease.
+                payload['expiresAtMonotonicMs'] = jetson_ms + (steady - received) * 1000 + remaining_ms
         if not heartbeat:
             payload.update(vx=body.vx,vy=body.vy,wz=body.wz)
         try:
-            return self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',method='POST',body=payload)
+            result = self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',
+                                         method='POST', body=payload)
+            received = self.clock()
+            with self.lock:
+                if generation != self.generation:
+                    raise HTTPException(409, 'Ownership changed during command')
+                if self.sequence == body.sequence:
+                    self.record_jetson_clock(result, received)
+            return {key: value for key, value in result.items() if key != 'jetsonMonotonicMs'}
         except Exception:
             self.stop(generation=generation)
             raise

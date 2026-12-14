@@ -108,3 +108,19 @@ it('does not replace ownership while the previous heartbeat is in flight', async
   expect(countBeforeHeartbeat).toBe(1);
   expect(claimCount).toBe(2);
 });
+
+it('timestamps heartbeats with the backend clock returned by claim', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(2_000_000);
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const sent: number[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/heartbeat')) sent.push(JSON.parse(String(options?.body)).issuedAtMs);
+    return new Response(JSON.stringify({csrf: 'test', acquired: true, backendTimeMs: 3_000_000}), {status: 200});
+  }));
+
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', vi.fn());
+  await vi.advanceTimersByTimeAsync(76);
+  expect(sent).toEqual([3_000_000, 3_000_075]);
+});
