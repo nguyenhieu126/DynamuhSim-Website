@@ -214,3 +214,42 @@ def test_stale_diagnostics_does_not_hide_independently_fresh_encoders(cache):
     assert snap.sensors["diagnostics"].state == "STALE"
     assert snap.sensors["encoders"].state == "LIVE"
     assert len(snap.telemetry.wheels) == 4
+
+
+def test_bridge_negotiates_compact_snapshot(cache):
+    state, _ = cache
+    origin = NS(position=v(), orientation=NS(x=0., y=0., z=0., w=1.))
+    state.receive("map", NS(header=header("map"), info=NS(width=200, height=200, resolution=.05, origin=origin),
+                            data=[-1] * 40000))
+    client = TestClient(bridge_app(cache=state, token="b" * 32))
+    headers = {"Authorization": "Bearer " + "b" * 32}
+    plain = client.get("/snapshot", headers={**headers, "Accept-Encoding": "identity"})
+    packed = client.get("/snapshot", headers={**headers, "Accept-Encoding": "gzip"})
+    assert plain.headers.get("content-encoding") is None
+    assert packed.headers["content-encoding"] == "gzip"
+    assert int(packed.headers["content-length"]) < len(plain.content) / 4
+    assert packed.json() == plain.json()
+
+
+def test_provider_accepts_bounded_gzip_snapshot(monkeypatch):
+    from gzip import compress
+    from io import BytesIO
+    from urllib.request import Request
+
+    provider = JetsonRosProvider(Settings(robot_provider="jetson_ros",
+        jetson_bridge_url="http://127.0.0.1:8765", jetson_bridge_token="b" * 32))
+    payload = b'{"source":"live"}'
+
+    def upstream(raw):
+        def open_snapshot(request: Request, timeout):
+            assert request.get_header("Accept-encoding") == "gzip"
+            response = BytesIO(compress(raw))
+            response.headers = {"Content-Encoding": "gzip"}
+            return response
+        return open_snapshot
+
+    monkeypatch.setattr(provider.opener, "open", upstream(payload))
+    assert provider.request("/snapshot") == {"source": "live"}
+    monkeypatch.setattr(provider.opener, "open", upstream(b" " * 3_000_001))
+    with pytest.raises(ValueError, match="size limit"):
+        provider.request("/snapshot")

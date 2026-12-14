@@ -1,5 +1,7 @@
 """Backend provider boundary. No ROS dependencies or hardware command publishers."""
+import gzip
 import json
+from io import BytesIO
 import time
 from threading import Lock
 from datetime import datetime, timezone
@@ -40,6 +42,8 @@ class JetsonRosProvider:
         if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or len(token) < 32:
             raise ValueError("Invalid bridge URL or missing backend-only token")
         headers={"Authorization": "Bearer "+token}
+        if path == "/snapshot" and method == "GET" and not binary:
+            headers["Accept-Encoding"] = "gzip"
         if body is not None:
             headers["Content-Type"]="application/json"
         req = Request(url+path, data=json.dumps(body, allow_nan=False).encode() if body is not None else None, headers=headers, method=method)
@@ -47,6 +51,11 @@ class JetsonRosProvider:
             raw = response.read(3_000_001)
             if len(raw) > 3_000_000:
                 raise ValueError("Bridge response exceeds size limit")
+            if not binary and response.headers.get("Content-Encoding", "").lower() == "gzip":
+                with gzip.GzipFile(fileobj=BytesIO(raw)) as packed:
+                    raw = packed.read(3_000_001)
+                if len(raw) > 3_000_000:
+                    raise ValueError("Decompressed bridge response exceeds size limit")
             return raw if binary else json.loads(raw)
 
     def poll(self):

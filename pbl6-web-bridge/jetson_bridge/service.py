@@ -1,5 +1,6 @@
 """Native authenticated Jetson service. Read-only unless operator activates gates."""
 import asyncio
+import gzip
 import hmac
 import os
 import time
@@ -179,9 +180,14 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 'control':snap.control,'navigation':snap.telemetry.navigation if snap.telemetry else None}
 
     @app.get('/snapshot',dependencies=[Depends(auth)])
-    def snapshot():
+    def snapshot(accept_encoding: str = Header(default='')):
         control.sync()
-        return state.snapshot().model_dump(mode='json')
+        payload = state.snapshot().model_dump_json().encode('utf-8')
+        headers = {'Vary': 'Accept-Encoding', 'Cache-Control': 'no-store'}
+        if 'gzip' in {value.strip().lower() for value in accept_encoding.split(',')}:
+            payload = gzip.compress(payload, compresslevel=1)
+            headers['Content-Encoding'] = 'gzip'
+        return Response(payload, media_type='application/json', headers=headers)
 
     @app.get('/camera/{channel}',dependencies=[Depends(auth)])
     def camera(channel: Literal['rgb','depth']):
