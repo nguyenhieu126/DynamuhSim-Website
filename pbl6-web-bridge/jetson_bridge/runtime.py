@@ -73,7 +73,12 @@ class ControlRuntime:
         policy = self.policy()
         with policy.lock:
             policy.output()
-            if not policy.lease or not secrets.compare_digest(body.lease, policy.lease):
+            if not policy.lease:
+                reason = policy.reason
+                if reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
+                    raise PermissionError(reason)
+                raise PermissionError('Invalid or expired ownership')
+            if not secrets.compare_digest(body.lease, policy.lease):
                 raise PermissionError('Invalid or expired ownership')
             if not 0 < remaining <= .25:
                 policy.stop('Stale/future command deadline')

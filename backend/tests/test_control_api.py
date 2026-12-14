@@ -312,3 +312,48 @@ def test_auto_acquire_goal_cancel_and_manual_conflict(client, monkeypatch):
     assert client.post('/api/control/cancel-goal', headers=headers).status_code == 200
     assert [path for path, _ in bridge.calls] == ['/control/claim', '/control/heartbeat', '/navigation/goal', '/control/stop']
     assert control.owner is None
+
+
+def test_heartbeat_reports_known_jetson_rejection_without_leaking_other_details(client, monkeypatch, caplog):
+    from io import BytesIO
+    import json
+    from urllib.error import HTTPError
+
+    client, bridge = client
+    original = bridge.request
+    detail = 'Control dead-man expired'
+
+    def request(path, method='GET', body=None):
+        if path == '/control/heartbeat':
+            data = BytesIO(json.dumps({'detail': detail}).encode())
+            raise HTTPError('http://jetson/control/heartbeat', 423, 'Locked', {}, data)
+        return original(path, method, body)
+
+    monkeypatch.setattr(bridge, 'request', request)
+    headers = auth(client)
+    for expected in ('Control dead-man expired', 'Jetson reports control locked or ownership expired'):
+        assert client.post('/api/control/claim', headers=headers, json={'source': 'manual'}).status_code == 200
+        reply = client.post('/api/control/heartbeat', headers=headers, json={
+            'sequence': 1, 'issuedAtMs': time.time() * 1000,
+        })
+        assert reply.status_code == 423
+        assert reply.json()['detail'] == expected
+        detail = 'private upstream response content'
+    assert 'Jetson rejected control heartbeat' in caplog.text
+    assert 'private upstream response content' not in caplog.text
+
+
+def test_bridge_reports_dead_man_expiry_on_heartbeat():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+
+    now = 10.
+    policy = Arbiter(enabled=True, clock=lambda: now)
+    policy.connectivity(True)
+    lease = policy.claim('manual')
+    runtime = ControlRuntime(TelemetryCache())
+    runtime.node = NS(policy=policy)
+    now += .21
+    with pytest.raises(PermissionError, match='Control dead-man expired'):
+        runtime.command(NS(lease=lease, expiresAtMs=time.time() * 1000 + 100, sequence=1), heartbeat=True)
+    assert policy.output() == (0., 0., 0.)

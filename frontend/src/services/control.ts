@@ -1,6 +1,8 @@
 import { API_BASE } from './providers';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
+const HEARTBEAT_INTERVAL_MS = 75;
+
 let csrf = '', active = false, sequence = 0, generation = 0, busy = false;
 let heartbeat: number | undefined;
 let manualMoving = false;
@@ -52,7 +54,7 @@ export const operatorControl = {
         }).finally(() => {
           busy = false;
           if (attempt === generation && active) {
-            heartbeat = window.setTimeout(renew, Math.max(0, 100 - (performance.now() - sentAt)));
+            heartbeat = window.setTimeout(renew, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - sentAt)));
           }
         });
     };

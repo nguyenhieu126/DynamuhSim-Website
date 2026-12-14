@@ -35,3 +35,19 @@ it('renews immediately after a slow heartbeat without waiting for the next inter
   expect(sent).toHaveLength(2);
   expect(onLost).not.toHaveBeenCalled();
 });
+
+it('sends idle heartbeats within 75 ms to leave room in the downstream lease', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const sent: number[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (path.endsWith('/heartbeat')) sent.push(performance.now());
+    return new Response(JSON.stringify({csrf: 'test', acquired: true}), {status: 200});
+  }));
+
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', vi.fn());
+  await vi.advanceTimersByTimeAsync(76);
+  expect(sent).toHaveLength(2);
+  expect(sent[1] - sent[0]).toBeLessThanOrEqual(75);
+});

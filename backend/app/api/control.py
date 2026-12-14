@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from typing import Literal
 from urllib.error import HTTPError
@@ -72,25 +73,41 @@ class Goal(Model):
     yaw:float=Field(ge=-180,le=180)
 
 
-async def invoke(method,*args):
+async def invoke(method, *args, operation=None):
+    operation = operation or method.__name__
     try:
         return await asyncio.to_thread(method,*args)
     except HTTPException as error:
         if error.status_code == 423:
-            logging.getLogger(__name__).warning("Control %s locked: %s", method.__name__, error.detail)
+            logging.getLogger(__name__).warning("Control %s locked: %s", operation, error.detail)
         raise
     except HTTPError as error:
-        logging.getLogger(__name__).warning("Jetson rejected control %s (HTTP %s)", method.__name__, error.code)
         detail = {
             422: 'Jetson rejected the command deadline or sequence',
             423: 'Jetson reports control locked or ownership expired',
             429: 'Jetson bridge request limit reached',
         }.get(error.code)
+        if error.code == 423:
+            try:
+                payload = json.loads(error.read(1024))
+                reason = payload.get('detail') if isinstance(payload, dict) else None
+                if reason in (
+                    'Control dead-man expired', 'Connection changed; acquire new lease',
+                    'Publisher conflict', 'Control disabled or not ready', 'Manual ownership required',
+                    'Invalid or expired ownership', 'Prior navigation goal must finish/cancel first',
+                    'Navigation/localization/safety readiness unverified',
+                ):
+                    detail = reason
+            except (OSError, ValueError):
+                pass
+        logging.getLogger(__name__).warning(
+            "Jetson rejected control %s (HTTP %s): %s", operation, error.code, detail or "upstream unavailable",
+        )
         if detail:
             raise HTTPException(error.code, detail) from error
         raise HTTPException(503, f'Jetson operation unavailable (upstream HTTP {error.code})') from error
     except Exception as error:
-        logging.getLogger(__name__).warning("Jetson control %s failed (%s)", method.__name__, type(error).__name__)
+        logging.getLogger(__name__).warning("Jetson control %s failed (%s)", operation, type(error).__name__)
         raise HTTPException(503,'Jetson operation unavailable; ownership must be reacquired') from error
 
 
@@ -122,7 +139,7 @@ async def command(body:Command,request:Request, session: str = Depends(require_m
 @router.post('/control/heartbeat')
 async def heartbeat(body:Heartbeat,request:Request, session: str = Depends(require_motion_authority)):
     c=request.app.state.control
-    return await invoke(c.command,session,body,True)
+    return await invoke(c.command, session, body, True, operation="heartbeat")
 
 
 @router.post('/control/release')
