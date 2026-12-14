@@ -118,7 +118,7 @@ export default function Settings() {
     setIsError(true);
     if (!canEdit) { setMessage("Only Administrators can change system settings."); return; }
     if (locked) {
-      setMessage("Stop demo motion before saving. Live settings are read-only until a verified adapter exists.");
+      setMessage(mode === "live" ? "Live hardware settings cannot be saved from this page." : "Stop demo motion before saving.");
       return;
     }
     const error = validateSettings(draft);
@@ -169,12 +169,11 @@ export default function Settings() {
           </Button>
         ))}
       </div>
-      {!canEdit && <Notice>Read-only access. Only Administrators can change system settings.</Notice>}
+      {!canEdit && <Notice>Only Administrators can change system settings.</Notice>}
       {message && <Notice critical={isError}>{message}</Notice>}
       {mode === "live" && (
         <Notice>
-          Live hardware settings are read-only. Motor calibration and firmware
-          safety parameters cannot be edited here.
+          Motor calibration and firmware safety parameters are managed on the robot.
         </Notice>
       )}
       <div className="grid settings-grid">

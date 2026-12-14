@@ -46,15 +46,15 @@ export default function ManualControl() {
   const liveReady = snapshot?.status.controlVerified === true;
   const ownedElsewhere = mode === "live" && snapshot?.status.ownership != null && owner !== snapshot.status.ownership;
   const canAcquire = canOperate && manualSelected && !claimInProgress && owner === null &&
-    !ownedElsewhere && (mode === "demo" || liveReady);
+    !ownedElsewhere;
   const canRelease = canOperate && ownsManual;
-  const controlBadge = !canOperate ? "Read only" : claimInProgress ? "Acquiring control" :
+  const controlBadge = !canOperate ? "Operator role required" : claimInProgress ? "Acquiring control" :
     enabled ? "Manual control acquired" : ownsManual ? "Awaiting robot confirmation" :
-    canAcquire ? "Ready to acquire" : "Live output locked";
+    canAcquire && (mode === "demo" || liveReady) ? "Ready to acquire" : "Robot not ready";
   return (
     <div className="page-stack">
       <RobotSummary />
-      {!canOperate && <Notice>Read-only access. An Admin or Operator role is required to control the robot.</Notice>}
+      {!canOperate && <Notice>An Admin or Operator role is required to control the robot.</Notice>}
       <div className="grid manual-grid">
         <div className="page-stack">
           <CameraViewer variant="manual" />
@@ -90,7 +90,7 @@ export default function ManualControl() {
                   enabled ? "Hold a drive button or key to move." :
                   ownsManual ? "Waiting for fresh control status from Jetson." :
                   ownedElsewhere ? "Control is already held." :
-                  canAcquire ? "Manual selected. Acquire control to enable driving." :
+                  canAcquire && (mode === "demo" || liveReady) ? "Manual selected. Acquire control to enable driving." :
                   snapshot?.control?.reason ?? "Live movement disabled"}
               </span>
               <Button

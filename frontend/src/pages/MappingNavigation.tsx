@@ -107,7 +107,7 @@ export default function MappingNavigation() {
           Nav2 {t?.navigation.nav2 ? "confirmed" : "unavailable"}
         </Badge>
       </div>
-      {!canOperate && <Notice>Read-only access. An Admin or Operator role is required to change maps or navigation goals.</Notice>}
+      {!canOperate && <Notice>An Admin or Operator role is required to change maps or navigation goals.</Notice>}
       <div className="grid mapping-grid">
         <div className="page-stack">
           <Card
@@ -227,7 +227,7 @@ export default function MappingNavigation() {
                 </label>
               ))}
             </div>
-            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || !t?.navigation.acquireEnabled} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
+            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || snapshot?.status.ownership === "manual"} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
             <div className="button-row">
               <Button
                 variant="primary"
