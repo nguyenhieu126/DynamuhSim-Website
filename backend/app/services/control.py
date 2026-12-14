@@ -3,6 +3,7 @@
 Only the backend holds the Jetson token and downstream lease. Browser sessions
 are HttpOnly cookies plus an in-memory CSRF token; they are never persisted.
 """
+import logging
 import math
 import secrets
 import time
@@ -103,9 +104,18 @@ class OperatorControl:
         self.jetson_clock = None
         self.generation+=1
 
+    def jetson_time_lower_bound(self, steady):
+        sample, received = self.jetson_clock
+        # Allow for small relative drift between the hosts' monotonic clocks.
+        return sample + (steady - received) * 998
+
     def record_jetson_clock(self, result, received):
         sample = result.get('jetsonMonotonicMs')
-        if type(sample) in (int, float) and math.isfinite(sample) and sample >= 0:
+        if type(sample) not in (int, float) or not math.isfinite(sample) or sample < 0:
+            return
+        # A reply samples Jetson time before arriving here. A slow reply can
+        # give a worse lower bound than extrapolating a previous, faster one.
+        if self.jetson_clock is None or sample >= self.jetson_time_lower_bound(received):
             self.jetson_clock = sample, received
 
     def command(self,session,body,heartbeat=False):
@@ -133,12 +143,10 @@ class OperatorControl:
             if self.jetson_clock is None:
                 payload['expiresAtMs'] = body.issuedAtMs + 200
             else:
-                jetson_ms, received = self.jetson_clock
-                # Jetson sampled before this backend received the reply. Advancing
-                # that lower bound subtracts response latency from the usable lease.
-                payload['expiresAtMonotonicMs'] = jetson_ms + (steady - received) * 1000 + remaining_ms
+                payload['expiresAtMonotonicMs'] = self.jetson_time_lower_bound(steady) + remaining_ms
         if not heartbeat:
             payload.update(vx=body.vx,vy=body.vy,wz=body.wz)
+        sent = self.clock()
         try:
             result = self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',
                                          method='POST', body=payload)
@@ -150,6 +158,10 @@ class OperatorControl:
                     self.record_jetson_clock(result, received)
             return {key: value for key, value in result.items() if key != 'jetsonMonotonicMs'}
         except Exception:
+            logging.getLogger(__name__).warning(
+                "Jetson %s sequence %d failed after %.1f ms; age at backend %.1f ms",
+                'heartbeat' if heartbeat else 'command', body.sequence, (self.clock() - sent) * 1000, age_ms,
+            )
             self.stop(generation=generation)
             raise
 

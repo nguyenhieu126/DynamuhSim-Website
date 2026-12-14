@@ -254,6 +254,8 @@ def test_runtime_exposes_sensor_blocker_and_keeps_operator_stop_reason():
 
 def test_native_claim_preserves_current_web_owner(client):
     client, bridge = client
+    # This test exercises competing clients, not the 200 ms deadline.
+    client.app.state.control.clock = lambda: 10.
     web_headers = auth(client)
     assert client.post('/api/control/claim', headers=web_headers, json={'source': 'manual'}).status_code == 200
     native = {'X-PBL6-Client': 'native', 'Authorization': 'Bearer ' + 'a' * 43}
@@ -428,8 +430,8 @@ def test_control_deadline_uses_jetson_clock_with_transport_age():
     backend_wall += .040
     control.command('operator', Heartbeat(sequence=1, issuedAtMs=backend_wall*1000 - 20), heartbeat=True)
     payload = bridge.calls[-1][1]
-    assert payload['expiresAtMonotonicMs'] == pytest.approx(500_220)
-    assert policy.deadline == pytest.approx(500.220)
+    assert payload['expiresAtMonotonicMs'] == pytest.approx(500_219.92, abs=.001)
+    assert policy.deadline == pytest.approx(500.21992, abs=.000001)
 
     # A packet received after the translated deadline cannot renew a live lease.
     with pytest.raises(ValueError, match='Stale/future command deadline'):
@@ -457,3 +459,112 @@ def test_backend_preserves_known_deadline_error(client, monkeypatch):
     result = client.post('/api/control/heartbeat', headers=headers, json={'sequence': 1, 'issuedAtMs': time.time()*1000})
     assert result.status_code == 422
     assert result.json()['detail'] == 'Stale/future command deadline'
+
+
+def test_manual_hold_release_expiry_through_backend_and_jetson(client, monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+    from jetson_bridge.service import create_app as bridge_app
+
+    fake_time = 20.
+    policy = Arbiter(enabled=True, clock=lambda: fake_time + 400)
+    policy.connectivity(True)
+    runtime = ControlRuntime(TelemetryCache())
+    runtime.node = NS(policy=policy)
+    token = 'in-process-mock-jetson-service-token'
+    monkeypatch.setenv('PBL6_ENABLE_LIVE_CONTROL', 'false')
+    jetson = TestClient(bridge_app(token=token, runtime=runtime),
+                        headers={'Authorization': 'Bearer ' + token})
+
+    class JetsonLink(Bridge):
+        def request(self, path, method='GET', body=None):
+            response = jetson.request(method, path, json=body)
+            if response.status_code >= 400:
+                raise HTTPError(path, response.status_code, 'Rejected', {}, BytesIO(response.content))
+            return response.json()
+
+        def stop(self):
+            return self.request('/control/stop', method='POST')
+
+    web, _ = client
+    control = web.app.state.control
+    control.bridge = JetsonLink()
+    control.clock = lambda: fake_time
+    control.wall = lambda: fake_time + 10_000
+    headers = auth(web)
+
+    def post(path, **body):
+        return web.post('/api/control/' + path, headers=headers, json=body)
+
+    def send(path, seq, **body):
+        return post(path, sequence=seq, issuedAtMs=control.wall()*1000 - 5., **body)
+
+    claim = post('claim', source='manual')
+    assert claim.status_code == 200 and 'lease' not in claim.json()
+    assert policy.output() == (0., 0., 0.)
+    fake_time += .05
+    assert send('heartbeat', 1).status_code == 200
+    assert policy.output() == (0., 0., 0.)
+    motion = {'vx': .08, 'vy': 0., 'wz': 0.}
+    assert send('command', 2, **motion).status_code == 200
+    assert policy.output() == (.08, 0., 0.)
+    fake_time += .075
+    assert send('command', 3, **motion).status_code == 200
+
+    previous_lease = policy.lease
+    assert post('release').status_code == 200
+    assert policy.output() == (0., 0., 0.)
+    late = jetson.post('/control/command', json={
+        'lease': previous_lease, 'sequence': 4,
+        'expiresAtMonotonicMs': policy.clock()*1000 + 100., **motion,
+    })
+    assert late.status_code == 423 and policy.output() == (0., 0., 0.)
+
+    assert post('claim', source='manual').status_code == 200
+    assert policy.output() == (0., 0., 0.)
+    assert send('command', 1, **motion).status_code == 200
+    assert policy.output() == (.08, 0., 0.)
+    fake_time += .201
+    assert policy.output() == (0., 0., 0.)
+    control.expire()
+    assert control.owner is None
+    assert send('command', 2, **motion).status_code == 409
+
+
+def test_slow_heartbeat_response_does_not_shorten_the_next_lease():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+
+    elapsed = 0.
+    policy = Arbiter(enabled=True, clock=lambda: 500. + elapsed)
+    policy.connectivity(True)
+    runtime = ControlRuntime(TelemetryCache())
+    runtime.node = NS(policy=policy)
+    accepted_deadlines = []
+
+    class DelayedLink(Bridge):
+        def request(self, path, method='GET', body=None):
+            nonlocal elapsed
+            if path == '/control/claim':
+                result = runtime.claim(body['source'])
+                elapsed += .01
+                return result
+            seq = body['sequence']
+            elapsed += .030 if seq == 3 else .010
+            result = runtime.command(NS(**body), heartbeat=True)
+            accepted_deadlines.append(policy.deadline)
+            elapsed += .100 if seq == 1 else .005
+            return result
+
+    control = OperatorControl(Settings(robot_provider='jetson_ros', enable_live_control=True), DelayedLink(),
+                              clock=lambda: 20. + elapsed, wall=lambda: 10000. + elapsed)
+    control.claim('operator', 'manual')
+    for seq, send_at in ((1, .030), (2, .140), (3, .215)):
+        assert elapsed <= send_at + .000001
+        elapsed = send_at
+        control.command('operator', Heartbeat(sequence=seq, issuedAtMs=control.wall()*1000 - 5.), heartbeat=True)
+        assert accepted_deadlines[-1] <= 500. + send_at + .195
+    assert policy.lease is not None
+    assert policy.output() == (0., 0., 0.)
