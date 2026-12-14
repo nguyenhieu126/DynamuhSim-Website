@@ -217,7 +217,8 @@ function useRobotStore() {
     halt();
     if (!canOperate) { setOwner(null); return; }
     if (mode === "demo") { setOwner(next); return; }
-    if (!next || !snapshot?.status.controlVerified) return;
+    if (!next || !snapshot?.status.controlVerified ||
+        (next === "autonomous" && !snapshot.telemetry?.navigation.acquireEnabled)) return;
     const generation = claimGeneration.current;
     claimPending.current = true;
     try {

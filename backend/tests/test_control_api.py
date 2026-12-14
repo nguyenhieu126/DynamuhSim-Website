@@ -193,6 +193,9 @@ def test_nav_goal_race_cancels_instead_of_resuming(monkeypatch):
     cache=NS(snapshot=lambda:NS(telemetry=NS(navigation=NS(goalSubmissionEnabled=True))),navigation_result=None)
     client=Client();node=NS(nav_client=client,get_clock=lambda:NS(now=lambda:NS(to_msg=lambda:None)))
     adapter=NavigationAdapter(node,cache,policy,enabled=True)
+    with pytest.raises(PermissionError):
+        adapter.submit("foreign-lease", 1, 2, 90)
+    assert client.sent == []
     adapter.submit(lease,1,2,90)
     assert len(client.sent)==1 and not policy.auto_authorized
     policy.stop('Operator STOP during goal acceptance')
@@ -239,9 +242,73 @@ def test_runtime_exposes_sensor_blocker_and_keeps_operator_stop_reason():
     runtime=ControlRuntime(cache)
     runtime.node=NS(policy=policy)
     cache.invalidate('imu','IMU not initialized')
-    runtime.navigation=NS(cancel=lambda:policy.stop('Navigation cancellation requested'))
+    runtime.navigation=NS(pending=False, handle=None, cancel=lambda:policy.stop('Navigation cancellation requested'))
     runtime.stop()
     assert 'imu: IMU not initialized' in cache.control.reason
     assert policy.status()['reason']=='Operator STOP requested'
     assert not cache.control.ready
     assert not cache.control.physicalStopConfirmed
+
+
+def test_native_claim_preserves_current_web_owner(client):
+    client, bridge = client
+    web_headers = auth(client)
+    assert client.post('/api/control/claim', headers=web_headers, json={'source': 'manual'}).status_code == 200
+    native = {'X-PBL6-Client': 'native', 'Authorization': 'Bearer ' + 'a' * 43}
+    native_client = TestClient(client.app)
+    session = native_client.post('/api/control/session', headers=native).json()
+    native.update({'X-PBL6-Control-Session': session['controlSession'], 'X-CSRF-Token': session['csrf']})
+    assert native_client.post('/api/control/claim', headers=native, json={'source': 'manual'}).status_code == 409
+    assert native_client.post('/api/control/release', headers=native).status_code == 200
+    assert client.post('/api/control/heartbeat', headers=web_headers, json={
+        'sequence': 1, 'issuedAtMs': time.time() * 1000,
+    }).status_code == 200
+    assert [path for path, _ in bridge.calls].count('/control/claim') == 1
+
+
+def test_manual_owner_cannot_send_or_cancel_goal(client):
+    client, bridge = client
+    client.app.state.control.settings.enable_navigation = True
+    headers = auth(client)
+    assert client.post('/api/control/claim', headers=headers, json={'source': 'manual'}).status_code == 200
+    assert client.post('/api/control/goal', headers=headers, json={'x': 1, 'y': 2, 'yaw': 0}).status_code == 409
+    assert client.post('/api/control/cancel-goal', headers=headers).status_code == 409
+    assert [path for path, _ in bridge.calls] == ['/control/claim']
+
+
+def test_auto_acquire_requires_navigation_readiness(client):
+    client, bridge = client
+    client.app.state.control.settings.enable_navigation = True
+    headers = auth(client)
+    assert client.post('/api/control/claim', headers=headers, json={'source': 'autonomous'}).status_code == 423
+    assert bridge.calls == []
+
+
+def test_auto_acquire_goal_cancel_and_manual_conflict(client, monkeypatch):
+    from app.schemas.robot import Navigation
+
+    client, bridge = client
+    control = client.app.state.control
+    control.settings.enable_navigation = True
+    original = bridge.snapshot
+
+    def snapshot():
+        snap = original()
+        snap.telemetry = Telemetry(navigation=Navigation(
+            acquireEnabled=control.source is None,
+            goalSubmissionEnabled=control.source == 'autonomous',
+        ))
+        return snap
+
+    monkeypatch.setattr(bridge, 'snapshot', snapshot)
+    headers = auth(client)
+    assert client.post('/api/control/claim', headers=headers, json={'source': 'autonomous'}).status_code == 200
+    command = {'sequence': 1, 'issuedAtMs': time.time() * 1000, 'vx': .05, 'vy': 0., 'wz': 0.}
+    assert client.post('/api/control/command', headers=headers, json=command).status_code == 409
+    assert client.post('/api/control/heartbeat', headers=headers, json={
+        'sequence': 1, 'issuedAtMs': time.time() * 1000,
+    }).status_code == 200
+    assert client.post('/api/control/goal', headers=headers, json={'x': 1, 'y': 2, 'yaw': 30}).status_code == 200
+    assert client.post('/api/control/cancel-goal', headers=headers).status_code == 200
+    assert [path for path, _ in bridge.calls] == ['/control/claim', '/control/heartbeat', '/navigation/goal', '/control/stop']
+    assert control.owner is None

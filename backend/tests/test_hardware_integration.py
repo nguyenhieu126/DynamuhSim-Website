@@ -198,4 +198,19 @@ def test_deployment_shared_files_match_pc_backend():
     root = Path(__file__).resolve().parents[2]
     for name in ('requirements.txt', 'app/schemas/robot.py'):
         assert (root/'backend'/name).read_bytes() == (root/'pbl6-web-bridge/backend'/name).read_bytes()
-    assert not (root/'jetson_bridge').exists()
+    assert not list((root/'jetson_bridge').glob('*.py'))  # Private local .env and bytecode are allowed.
+
+
+def test_stale_diagnostics_does_not_hide_independently_fresh_encoders(cache):
+    state, clock = cache
+    clock.value += 3.1
+    state.graph_at = clock()
+    frame = header()
+    frame.stamp.nanosec = 0
+    frame.stamp.sec += 3
+    state.wall = lambda: 1700000003.1
+    state.receive("encoders", NS(header=frame, name=JOINTS, velocity=[0.] * 4, position=[1.] * 4))
+    snap = state.snapshot()
+    assert snap.sensors["diagnostics"].state == "STALE"
+    assert snap.sensors["encoders"].state == "LIVE"
+    assert len(snap.telemetry.wheels) == 4

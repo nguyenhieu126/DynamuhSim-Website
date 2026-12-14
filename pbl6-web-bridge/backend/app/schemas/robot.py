@@ -103,6 +103,7 @@ class Navigation(Model):
     poseAvailable: bool = False
     activeGoalId: str | None = None
     cancellation: str = "Not requested"
+    acquireEnabled: bool = False
     goalSubmissionEnabled: bool = False
     plannedPath: list[Pose] = Field(default_factory=list, max_length=2000)
     pathFrame: str | None = None

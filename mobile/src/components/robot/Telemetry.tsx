@@ -11,8 +11,22 @@ export function SensorStatusCard({ name }: { name: string }) {
 }
 
 export function SensorReadings() {
-  const t = useRobot().snapshot?.telemetry;
+  const { snapshot, connection } = useRobot();
+  const t = snapshot?.telemetry;
+  const source = (key: string) => snapshot?.sensors?.[key]?.state ?? "UNAVAILABLE";
   return <>
+    {!!connection && <Label muted>{connection}</Label>}
+    <SectionCard title="Sensor Sources">
+      {([["diagnostics", "ESP32"], ["imu", "IMU"], ["encoders", "Encoders"], ["odom", "Odometry"],
+        ["lidar", "LiDAR"], ["rgb", "RGB"], ["depth", "Depth"], ["map", "Map"],
+        ["localization", "AMCL"], ["slam_pose", "SLAM Pose"]]).map(([key, label]) =>
+        <KeyValue key={key} label={label} value={source(key)} />)}
+      {snapshot?.control?.requestedStopId && <>
+        <KeyValue label="STOP request" value="Received by Jetson" />
+        <KeyValue label="PWM zero observed" value={snapshot.control.outputZeroObserved ? "Yes" : "Unconfirmed"} />
+        <KeyValue label="Physical stop" value={snapshot.control.physicalStopConfirmed ? "Confirmed" : "Unconfirmed"} />
+      </>}
+    </SectionCard>
     <SectionCard title="LiDAR">
       <KeyValue label="Scan rate" value={t?.lidar?.rate == null ? "N/A" : t.lidar.rate.toFixed(1) + " Hz"} />
       <KeyValue label="Nearest obstacle" value={t?.lidar?.nearest == null ? "N/A" : t.lidar.nearest.toFixed(2) + " m"} />

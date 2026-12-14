@@ -1,7 +1,7 @@
 export class ApiError extends Error {
   constructor(message: string, readonly kind: "http" | "network" | "timeout" | "cancelled" | "configuration", readonly status = 0, readonly retryAfter = 0) { super(message); }
 }
-type Options = { body?: unknown; signal?: AbortSignal; authenticated?: boolean; credential?: string; method?: string };
+type Options = { body?: unknown; signal?: AbortSignal; authenticated?: boolean; credential?: string; method?: string; timeout?: number; control?: { session: string; csrf: string } };
 export class ApiClient {
   baseUrl = "";
   private token: string | null = null;
@@ -22,12 +22,12 @@ export class ApiClient {
     const cancel = () => abort.abort();
     if (options.signal?.aborted) abort.abort();
     options.signal?.addEventListener("abort", cancel);
-    const timer = setTimeout(() => { timedOut = true; abort.abort(); }, this.timeout);
+    const timer = setTimeout(() => { timedOut = true; abort.abort(); }, options.timeout ?? this.timeout);
     try {
       const response = await this.transport(this.baseUrl + path, {
         method: options.method ?? (options.body === undefined ? "GET" : "POST"),
         credentials: "omit", redirect: "error", signal: abort.signal,
-        headers: { Accept: "application/json", "X-PBL6-Client": "native", ...(credential ? { Authorization: `Bearer ${credential}` } : {}), ...(options.body === undefined ? {} : { "Content-Type": "application/json" }) },
+        headers: { Accept: "application/json", "X-PBL6-Client": "native", ...(options.control ? { "X-PBL6-Control-Session": options.control.session, "X-CSRF-Token": options.control.csrf } : {}), ...(credential ? { Authorization: `Bearer ${credential}` } : {}), ...(options.body === undefined ? {} : { "Content-Type": "application/json" }) },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
       });
       const data = response.status === 204 ? null : await response.json().catch(() => null);

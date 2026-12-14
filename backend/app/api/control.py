@@ -128,10 +128,7 @@ async def heartbeat(body:Heartbeat,request:Request, session: str = Depends(requi
 @router.post('/control/release')
 async def release(request:Request):
     c=request.app.state.control
-    session=authorize_control(request)
-    if c.owner==session:
-        return await invoke(c.stop)
-    return {'released':True}
+    return await invoke(c.release, authorize_control(request))
 
 
 @router.post('/control/goal', dependencies=[Depends(require_operator)])
@@ -140,11 +137,10 @@ async def goal(body:Goal,request:Request):
     return await invoke(c.goal,authorize_control(request),body)
 
 
-@router.post('/control/cancel-goal')
+@router.post('/control/cancel-goal', dependencies=[Depends(require_operator)])
 async def cancel(request:Request):
     c=request.app.state.control
-    authorize_control(request)
-    return await invoke(c.stop)
+    return await invoke(c.cancel, authorize_control(request))
 
 
 @router.get('/camera/{channel}', dependencies=[Depends(require_user)])

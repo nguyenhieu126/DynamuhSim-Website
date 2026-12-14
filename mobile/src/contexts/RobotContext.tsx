@@ -33,7 +33,7 @@ function useRobotValue() {
         const current = liveSnapshot(payload);
         if (!lifetime.signal.aborted) setReading({
           userId: id, snapshot: current,
-          message: !current ? "Live robot data unavailable." : current.status.hardwareConnected ? "" : "Robot hardware unavailable.",
+          message: !current ? (payload.source === "unavailable" ? payload.bridge?.error : null) ?? "Live robot data unavailable." : current.status.hardwareConnected ? "" : "Robot hardware unavailable.",
         });
       } catch {
         if (!lifetime.signal.aborted) setReading({ userId: id, snapshot: null, message: "Robot backend unavailable." });

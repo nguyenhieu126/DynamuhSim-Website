@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { useManualControl, type Direction } from "../hooks/useManualControl";
+import { LiveNavigationControls } from "../components/robot/LiveNavigationControls";
 import { CameraViewer } from "../components/camera/CameraViewer";
 import { RobotSummary, WheelTable } from "../components/robot/RobotSummary";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
@@ -119,7 +120,7 @@ export default function ManualControl() {
               ))}
               <button
                 className="dpad-center"
-                aria-label="Stop demo motion"
+                aria-label="Request STOP"
                 onClick={() => void requestStop()}
               >
                 <Bot size={35} />
@@ -163,6 +164,7 @@ export default function ManualControl() {
               </div>
             </div>
           </Card>
+          <LiveNavigationControls />
           <Card title="Safety Timeout" icon={ShieldCheck}>
             <p>
               {mode === "demo" ? "Demo watchdog:" : "Backend / Jetson dead-man:"} <b className="mono">{mode === "demo" ? "0.5 s" : "0.2 s"}</b> without fresh commands.

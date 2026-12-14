@@ -164,13 +164,13 @@ export default function SensorsTelemetry() {
         </Card>
         <Card title="Sensor Health" icon={Activity}>
           <dl>
-            {["LiDAR", "Depth Camera", "IMU (ICM-20948)", "Encoders (×4)"].map(
-              (name, i) => (
+            {[["lidar", "LiDAR"], ["rgb", "RGB Camera"], ["depth", "Depth Camera"], ["imu", "IMU"], ["encoders", "Encoders (×4)"]].map(
+              ([key, name]) => (
                 <div key={name}>
                   <dt>{name}</dt>
                   <dd>
                     <Badge tone="neutral">
-                      {mode === "demo" ? "Not connected" : snapshot?.sensors?.[["lidar", "camera", "imu", "encoders"][i]]?.valid ? "Fresh" : "N/A"}
+                      {mode === "demo" ? "Not connected" : snapshot?.sensors?.[key]?.state ?? "UNAVAILABLE"}
                     </Badge>
                   </dd>
                 </div>

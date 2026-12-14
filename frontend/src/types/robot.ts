@@ -67,6 +67,7 @@ export interface NavigationStatus {
   poseAvailable?: boolean;
   activeGoalId?: string | null;
   cancellation?: string;
+  acquireEnabled?: boolean;
   goalSubmissionEnabled?: boolean;
   plannedPath?: RobotPose[];
   pathFrame?: string | null;

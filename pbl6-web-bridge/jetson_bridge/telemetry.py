@@ -20,6 +20,7 @@ TOPICS = {
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
     "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
     "localization": ("/amcl_pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 2.0),
+    "slam_pose": ("/pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 2.0),
     "path": ("/plan", "nav_msgs/msg/Path", 2.0),
     "feedback": ("/navigate_to_pose/_action/feedback", "nav2_msgs/action/NavigateToPose_FeedbackMessage", 2.0),
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
@@ -71,6 +72,7 @@ class TelemetryCache:
         self.control = ControlStatus()
         self.commanded = None
         self.navigation_enabled = False
+        self.navigation_route_ready = False
         self.odom_topic = TOPICS["odom"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
 
@@ -129,7 +131,7 @@ class TelemetryCache:
                     raise ValueError("Invalid or unsupported map frame/grid")
                 data = OccupancyGrid(width=info.width, height=info.height, resolution=info.resolution,
                                      origin=pose(info.origin), frame=msg.header.frame_id, cells=list(msg.data))
-            elif key == "localization":
+            elif key in ("localization", "slam_pose"):
                 covariance = msg.pose.covariance
                 if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
                     raise ValueError("Invalid map localization")
@@ -161,6 +163,11 @@ class TelemetryCache:
         except (ValueError, TypeError, AttributeError, IndexError, OverflowError) as error:
             self.invalidate(key, str(error))
 
+    def active_goal_id(self):
+        with self.lock:
+            sample = self.samples.get("navigation")
+            return sample[0].get("activeGoalId") if sample and self.nav2 else None
+
     def snapshot(self, robot="PBL6-01"):
         with self.lock:
             ros_ok = self.ros_ok and self.clock()-self.graph_at <= 3
@@ -180,7 +187,7 @@ class TelemetryCache:
             diag = data.get("diagnostics", {})
             connected = diag.get("agent_connected") == "true"
             # A fresh diagnostic sample is not a fresh IMU/encoder sample.
-            if diag.get("encoder_available", "").split(" ")[0] != "ready":
+            if diag and diag.get("encoder_available", "").split(" ")[0] != "ready":
                 data.pop("encoders", None)
                 health["encoders"].valid = False
                 health["encoders"].state = "UNAVAILABLE"
@@ -199,7 +206,11 @@ class TelemetryCache:
             nav["result"] = self.navigation_result
             nav["plannedPath"] = data.get("path", [])
             nav["pathFrame"] = "map" if "path" in data else None
-            nav["goalSubmissionEnabled"] = self.navigation_enabled and self.control.ready and self.control.state == "AUTONOMOUS" and bool(data.get("localization")) and "tf" in data and "map" in data and self.nav2
+            nav_ready = (self.navigation_enabled and self.control.ready and connected
+                         and self.navigation_route_ready and bool(data.get("localization"))
+                         and "tf" in data and "map" in data and self.nav2)
+            nav["acquireEnabled"] = nav_ready and self.control.state == "STOPPED" and not self.active_goal_id()
+            nav["goalSubmissionEnabled"] = nav_ready and self.control.state == "AUTONOMOUS"
             camera = Camera(rgb="rgb" in data, depth="depth" in data,
                 rgbUrl=f"/api/camera/rgb?v={health['rgb'].updatedAt}" if "rgb" in data else None,
                 depthUrl=f"/api/camera/depth?v={health['depth'].updatedAt}" if "depth" in data else None)
@@ -209,7 +220,7 @@ class TelemetryCache:
                 status.state = self.control.state
             telemetry = Telemetry(commanded=self.commanded if self.control.enabled else None, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
                 camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
-                navigation=Navigation(mapping=False, localized=bool(data.get("localization")), poseAvailable="tf" in data,
+                navigation=Navigation(mapping="slam_toolbox" in self.nodes and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
                     nav2=ros_ok and self.nav2, **nav))
             errors = [RobotEvent(id=key, time=iso(self.wall()), level="warning", title=f"{key}: unavailable",
                        detail=h.reason) for key, h in health.items() if not h.valid]

@@ -10,12 +10,12 @@ export const directions = {
 } as const;
 export type Direction = keyof typeof directions;
 export function useManualControl(speed: number) {
-  const { mode, owner, move, halt, authenticated, snapshot, canOperate } = useRobot();
+  const { mode, owner, move, halt, authenticated, snapshot, canOperate, selectedDriveMode } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
   moveRef.current = move;
-  const enabled = canOperate && owner === "manual" && (mode === "demo" ||
+  const enabled = canOperate && selectedDriveMode === "manual" && owner === "manual" && (mode === "demo" ||
     (authenticated && snapshot?.status.controlVerified === true && snapshot.status.ownership === "manual"));
   const release = useCallback(() => {
     if (held.current === null) return;
@@ -79,16 +79,15 @@ export function useManualControl(speed: number) {
     };
   }, [release]);
   useEffect(() => {
-    held.current = null;
-    setActive(null);
-  }, [mode, owner, canOperate]);
+    if (!enabled) release();
+  }, [enabled, release]);
   const liveVx = Math.min(snapshot?.control?.limits?.[0] ?? 0, 0.20);
   const liveVy = Math.min(snapshot?.control?.limits?.[1] ?? 0, 0.15);
   const liveWz = Math.min(snapshot?.control?.limits?.[2] ?? 0, 0.80);
   useEffect(() => {
     const tick = () => {
       const key = held.current;
-      if (key) {
+      if (key && enabled) {
         const [x, y, z] = directions[key];
         moveRef.current({
           vx: (x * (mode === "demo" ? 0.8 : liveVx) * speed) / 100,
@@ -99,7 +98,7 @@ export function useManualControl(speed: number) {
     };
     const timer = window.setInterval(tick, 100);
     return () => window.clearInterval(timer);
-  }, [speed, mode, liveVx, liveVy, liveWz]);
+  }, [speed, mode, liveVx, liveVy, liveWz, enabled]);
   return {
     active,
     press,

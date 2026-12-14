@@ -68,7 +68,9 @@ class JetsonRosProvider:
             snap.bridge.provider = "jetson_ros"
             snap.bridge.connected = True
             if snap.telemetry:
-                snap.telemetry.navigation.goalSubmissionEnabled = bool(self.settings.enable_navigation and snap.status.controlVerified and snap.telemetry.navigation.goalSubmissionEnabled)
+                nav = snap.telemetry.navigation
+                nav.acquireEnabled = bool(self.settings.enable_navigation and snap.status.controlVerified and nav.acquireEnabled)
+                nav.goalSubmissionEnabled = bool(self.settings.enable_navigation and snap.status.controlVerified and nav.goalSubmissionEnabled)
             with self.lock:
                 self.latest, self.received, self.error = snap, self.clock(), None
             self.backoff = .5
@@ -92,12 +94,14 @@ class JetsonRosProvider:
         for key, health in snap.sensors.items():
             if health.ageMs is not None:
                 health.ageMs += age*1000
-            ttl = {"diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000, "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000, "path": 2000, "feedback": 2000}.get(key, 1000)
+            ttl = {"diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000, "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000, "slam_pose": 2000, "path": 2000, "feedback": 2000}.get(key, 1000)
             if health.valid and (health.ageMs is None or health.ageMs > ttl):
                 health.valid, health.reason, health.state = False, "Stale data", "STALE"
             if not health.valid and key in ("imu", "encoders", "diagnostics"):
                 snap.control.ready = snap.status.controlVerified = False
-                if snap.telemetry: snap.telemetry.navigation.goalSubmissionEnabled = False
+            if not health.valid and snap.telemetry and key in ("imu", "encoders", "diagnostics", "localization", "tf", "map"):
+                snap.telemetry.navigation.acquireEnabled = False
+                snap.telemetry.navigation.goalSubmissionEnabled = False
             if health.valid or snap.telemetry is None:
                 continue
             t = snap.telemetry
@@ -137,8 +141,9 @@ class JetsonRosProvider:
 
     def stop(self):
         try:
-            self.request("/control/stop", method="POST")
+            receipt = self.request("/control/stop", method="POST")
             return {"requested": True, "delivered": True, "acknowledged": False, "simulated": False,
+                    "stopId": receipt.get("stopId"),
                     "message": "STOP requested at Jetson. Physical STOP unconfirmed; use physical emergency stop."}
         except Exception:
             return {"requested": True, "delivered": False, "acknowledged": False, "simulated": False,

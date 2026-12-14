@@ -50,6 +50,9 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
     enabled = flag('PBL6_ENABLE_LIVE_CONTROL')
     if enabled and not flag('PBL6_SAFETY_ACCEPTED'):
         raise ValueError('Operator must complete safety acceptance before enabling output')
+    navigation_enabled = enabled and flag('PBL6_ENABLE_NAVIGATION')
+    if enabled and flag('PBL6_AUTO_AUTHORIZE_NAV'):
+        raise ValueError('Backend navigation requires explicit downstream authorization')
     state = cache or TelemetryCache()
     control = runtime or ControlRuntime(state)
     frames = cameras or CameraFrames(state)
@@ -61,22 +64,39 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             yield
             return
         import rclpy
-        from rclpy.executors import MultiThreadedExecutor
+        from rclpy.executors import SingleThreadedExecutor
         from .ros_node import RosTelemetryNode
         from .navigation import NavigationAdapter
         rclpy.init()
         node = RosTelemetryNode(state, frames)
-        executor = MultiThreadedExecutor(num_threads=2)
-        executor.add_node(node)
+        telemetry_executor = SingleThreadedExecutor()
+        telemetry_executor.add_node(node)
+        control_executor = None
+        control_thread = None
         if enabled:
+            from rclpy.parameter import Parameter
             from dynamuhsim_control.ros_node import CommandOwner
             limits = (
-                float(os.getenv('PBL6_MAX_VX', '0.20')),
+                float(os.getenv('PBL6_MAX_VX', '0.22')),
                 float(os.getenv('PBL6_MAX_VY', '0.15')),
-                float(os.getenv('PBL6_MAX_WZ', '0.80')),
+                float(os.getenv('PBL6_MAX_WZ', '1.20')),
             )
-            control.node = CommandOwner(enable_output=True, limits=limits)
-            control.node.in_topic = os.getenv('PBL6_CMD_VEL_IN_TOPIC', control.node.in_topic)
+            use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
+            strict_trav = os.getenv('PBL6_TRAVERSABILITY_STRICT', 'true').lower() == 'true'
+            odom_topic = os.getenv('PBL6_TRAVERSABILITY_ODOM_TOPIC', '/odom')
+            overrides = [
+                Parameter('in_topic', Parameter.Type.STRING, os.getenv('PBL6_CMD_VEL_IN_TOPIC', '/cmd_vel_mux')),
+                Parameter('auto_authorize_nav', Parameter.Type.BOOL, flag('PBL6_AUTO_AUTHORIZE_NAV')),
+                Parameter('command_timeout_s', Parameter.Type.DOUBLE, float(os.getenv('PBL6_COMMAND_TIMEOUT_S', '0.50'))),
+                Parameter('enable_traversability_supervisor', Parameter.Type.BOOL, use_supervisor),
+                Parameter('traversability.strict', Parameter.Type.BOOL, strict_trav),
+                Parameter('traversability.odom_topic', Parameter.Type.STRING, odom_topic),
+            ]
+            if not use_supervisor:
+                raise ValueError('Live web/app control requires the Hardware traversability supervisor')
+            if navigation_enabled and overrides[0].value != '/cmd_vel_mux':
+                raise ValueError('Navigation requires the Hardware /cmd_vel_mux input')
+            control.node = CommandOwner(enable_output=True, limits=limits, parameter_overrides=overrides)
             control.node.min_vx_active = float(os.getenv('PBL6_MIN_VX_ACTIVE', '0.08'))
             control.node.min_vy_active = float(os.getenv('PBL6_MIN_VY_ACTIVE', '0.10'))
             control.node.min_wz_active = float(os.getenv('PBL6_MIN_WZ_ACTIVE', '0.45'))
@@ -86,14 +106,22 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             control.node.preserve_curvature = True
             def sensors_ready():
                 snap = state.snapshot()
-                return snap.status.hardwareConnected and all(snap.sensors[k].valid for k in ('imu','encoders'))
+                if not (snap.status.hardwareConnected and all(snap.sensors[k].valid for k in ('imu','encoders'))
+                        and node.collision_route_ready()):
+                    return False
+                safety_state, _ = control.node.supervisor.evaluate((0., 0., 0.))
+                return safety_state not in ('ODOMETRY_LOST', 'SENSOR_LOST')
             control.node.readiness_check = sensors_ready
-            executor.add_node(control.node)
-            control.navigation = NavigationAdapter(node,state,control.node.policy,flag('PBL6_ENABLE_NAVIGATION'))
-            state.navigation_enabled = flag('PBL6_ENABLE_NAVIGATION')
+            # Isolate CommandOwner + TraversabilitySupervisor from RGB-D telemetry callbacks.
+            control_executor = SingleThreadedExecutor()
+            control_executor.add_node(control.node)
+            control.navigation = NavigationAdapter(node,state,control.node.policy, navigation_enabled)
+            state.navigation_enabled = navigation_enabled
             node.create_timer(.1, control.sync)
+            control_thread = Thread(target=control_executor.spin, daemon=True)
+            control_thread.start()
         frames.start()
-        thread = Thread(target=executor.spin,daemon=True)
+        thread = Thread(target=telemetry_executor.spin,daemon=True)
         thread.start()
         try:
             yield
@@ -103,7 +131,11 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 control.node.close()
             frames.close()
             state.ros_ok = False
-            executor.shutdown(timeout_sec=3)
+            if control_executor:
+                control_executor.shutdown(timeout_sec=3)
+            if control_thread:
+                control_thread.join(timeout=3)
+            telemetry_executor.shutdown(timeout_sec=3)
             thread.join(timeout=3)
             if control.node:
                 control.node.destroy_node()

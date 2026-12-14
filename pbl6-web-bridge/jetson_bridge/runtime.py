@@ -1,4 +1,5 @@
 """HTTP-facing safety facade. Motor ownership remains in the Hardware ROS package."""
+import secrets
 import time
 import uuid
 from backend.app.schemas.robot import ControlStatus, Velocity
@@ -20,10 +21,16 @@ class ControlRuntime:
         policy = self.node.policy
         snapshot = self.cache.snapshot()
         nav = snapshot.telemetry.navigation
-        if policy.source == "autonomous" and (not nav.localized or not nav.poseAvailable or not nav.nav2):
-            policy.stop("Navigation readiness lost")
-            if self.navigation: self.navigation.cancel()
         state = policy.status()
+        if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
+            handle = self.navigation.handle
+            active_goal = self.cache.active_goal_id()
+            foreign_goal = bool(handle and active_goal and active_goal != bytes(handle.goal_id.uuid).hex())
+            if state['source'] != 'autonomous' or foreign_goal or not (
+                    nav.localized and nav.poseAvailable and nav.nav2
+                    and self.cache.navigation_route_ready and snapshot.telemetry.map):
+                self.navigation.cancel()
+                state = policy.status()
         reason = state['reason']
         if policy.enabled and not state['ready']:
             blocked = [f"{key}: {snapshot.sensors[key].reason}"
@@ -54,17 +61,25 @@ class ControlRuntime:
     def claim(self, source):
         if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
             raise PermissionError('Prior navigation goal must finish/cancel first')
-        token = self.policy().claim(source)
+        policy = self.policy()
+        if source == 'autonomous' and not self.cache.snapshot().telemetry.navigation.acquireEnabled:
+            raise PermissionError('Navigation/localization/safety readiness unverified')
+        token = policy.claim(source)
         self.stop_id = self.stop_at = None
         return {'lease':token, 'validForMs':200, 'source':source}
 
     def command(self, body, heartbeat=False):
         remaining = body.expiresAtMs/1000-time.time()
-        if not 0 < remaining <= .25:
-            self.stop()
-            raise ValueError('Stale/future command deadline')
         policy = self.policy()
         with policy.lock:
+            policy.output()
+            if not policy.lease or not secrets.compare_digest(body.lease, policy.lease):
+                raise PermissionError('Invalid or expired ownership')
+            if not 0 < remaining <= .25:
+                policy.stop('Stale/future command deadline')
+                raise ValueError('Stale/future command deadline')
+            if not heartbeat and policy.source != 'manual':
+                raise PermissionError('Manual ownership required')
             if heartbeat:
                 policy.heartbeat(body.lease, body.sequence)
             else:

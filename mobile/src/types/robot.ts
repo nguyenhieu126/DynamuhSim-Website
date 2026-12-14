@@ -59,6 +59,9 @@ export interface NavigationStatus {
   nav2: boolean;
   status: string;
   goal: RobotPose | null;
+  acquireEnabled?: boolean;
+  goalSubmissionEnabled?: boolean;
+  result?: string | null;
 }
 export interface RobotEvent {
   id: string;
@@ -99,6 +102,9 @@ export interface Snapshot {
   telemetry: Telemetry | null;
   events: RobotEvent[];
   bridge?: { connected: boolean; error: string | null };
+  sensors?: Record<string, { state: "LIVE" | "STALE" | "UNAVAILABLE"; reason: string; topic: string }>;
+  control?: { ready: boolean; reason: string; limits: [number, number, number];
+    requestedStopId: string | null; outputZeroObserved: boolean; physicalStopConfirmed: boolean };
 }
 export interface StopResult {
   acknowledged: boolean;

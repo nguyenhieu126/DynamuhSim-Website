@@ -17,7 +17,9 @@ class OperatorControl:
         self.sessions={}
         self.account_sessions={}
         self.authority=ControlAuthority()
-        self.owner=self.lease=None
+        self.owner=self.lease=self.source=None
+        self.claiming = None
+        self.stopping = 0
         self.deadline=0.
         self.sequence=-1
         self.generation=0
@@ -64,22 +66,33 @@ class OperatorControl:
             ]
             reason = '; '.join(blockers) or snap.bridge.error or snap.control.reason
             raise HTTPException(423, f"Control not ready: {reason}")
+        return snap
 
     def claim(self,session,source):
-        self.gate()
+        snap = self.gate()
         with self.lock:
+            if self.claiming or self.stopping or (self.owner and (self.owner != session or self.source != source)):
+                raise HTTPException(409, 'Control is already held or changing')
+            if source == 'autonomous' and not (self.settings.enable_navigation and snap.telemetry
+                                                and snap.telemetry.navigation.acquireEnabled):
+                raise HTTPException(423, 'Navigation is not ready')
             self.revoke_local()
-            generation=self.generation
-        result=self.bridge.request('/control/claim',method='POST',body={'source':source})
-        with self.lock:
-            if generation!=self.generation:
-                raise HTTPException(409,'Ownership changed during claim')
-            self.owner,self.lease,self.sequence=session,result['lease'],-1
-            self.deadline=self.clock()+.20
-        return {'acquired':True,'source':source,'validForMs':200}
+            generation = self.generation
+            self.claiming = session
+        try:
+            result = self.bridge.request('/control/claim', method='POST', body={'source': source})
+            with self.lock:
+                if generation != self.generation:
+                    raise HTTPException(409, 'Ownership changed during claim')
+                self.owner, self.lease, self.source = session, result['lease'], source
+                self.deadline = self.clock() + .20
+            return {'acquired': True, 'source': source, 'validForMs': 200}
+        finally:
+            with self.lock:
+                self.claiming = None
 
     def revoke_local(self):
-        self.owner=self.lease=None
+        self.owner=self.lease=self.source=None
         self.sequence=-1
         self.deadline=0.
         self.generation+=1
@@ -87,12 +100,15 @@ class OperatorControl:
     def command(self,session,body,heartbeat=False):
         self.gate()
         now=self.wall()*1000
-        if not 0 <= now-body.issuedAtMs <= 200:
-            self.stop()
-            raise HTTPException(422,'Stale/future browser command timestamp')
         with self.lock:
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
+            if not heartbeat and self.source != 'manual':
+                raise HTTPException(409, 'Manual ownership required')
+            generation = self.generation
+            if not 0 <= now-body.issuedAtMs <= 200:
+                self.deadline = self.clock()
+                raise HTTPException(422,'Stale/future browser command timestamp')
             if body.sequence<=self.sequence:
                 self.revoke_local()
                 raise HTTPException(409,'Reordered command; ownership revoked')
@@ -105,27 +121,51 @@ class OperatorControl:
         try:
             return self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',method='POST',body=payload)
         except Exception:
-            self.stop()
+            self.stop(generation=generation)
             raise
 
     def expire(self):
         with self.lock:
-            expired=bool(self.lease and self.clock()>=self.deadline)
-        if expired:
-            self.stop()
+            generation = self.generation if self.lease and self.clock() >= self.deadline else None
+        if generation is not None:
+            self.stop(generation=generation)
 
-    def stop(self):
+    def stop(self, *, generation=None):
         with self.lock:
+            if generation is not None and generation != self.generation:
+                return {'released': True}
             self.revoke_local()
-        return self.bridge.stop()
+            self.stopping += 1
+        try:
+            return self.bridge.stop()
+        finally:
+            with self.lock:
+                self.stopping -= 1
+
+    def release(self, session):
+        with self.lock:
+            generation = self.generation if self.owner == session else None
+        return self.stop(generation=generation) if generation is not None else {'released': True}
+
+    def cancel(self, session):
+        snap = self.gate()
+        with self.lock:
+            if self.owner != session or self.source != 'autonomous' or self.clock() >= self.deadline:
+                raise HTTPException(409, 'Fresh autonomous ownership required')
+            if not (snap.telemetry and snap.telemetry.navigation.goalSubmissionEnabled):
+                raise HTTPException(423, 'Navigation or localization unavailable')
+            generation = self.generation
+        return self.stop(generation=generation)
 
     def goal(self,session,body):
-        self.gate()
+        snap = self.gate()
         if not self.settings.enable_navigation:
             raise HTTPException(423,'Navigation disabled by backend gate')
         with self.lock:
-            if self.owner!=session or not self.lease or self.clock()>=self.deadline:
+            if self.owner!=session or self.source != 'autonomous' or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Fresh autonomous ownership required')
+            if not (snap.telemetry and snap.telemetry.navigation.goalSubmissionEnabled):
+                raise HTTPException(423, 'Navigation or localization unavailable')
             payload=body.model_dump()
             payload['lease']=self.lease
         return self.bridge.request('/navigation/goal',method='POST',body=payload)
@@ -133,15 +173,20 @@ class OperatorControl:
 
     def revoke_sessions(self, keys):
         with self.lock:
-            owned = self.owner in keys
+            owned = self.owner in keys or self.claiming in keys
             self.authority.remove(keys=keys)
             for key in keys:
                 self.sessions.pop(key, None)
                 self.account_sessions.pop(key, None)
             if owned:
                 self.revoke_local()
+                self.stopping += 1
         if owned:
-            self.bridge.stop()
+            try:
+                self.bridge.stop()
+            finally:
+                with self.lock:
+                    self.stopping -= 1
 
     def release_auth_session(self, auth_session_id):
         with self.lock:

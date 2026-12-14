@@ -16,8 +16,9 @@ case "${1:---readonly}" in
   --readonly)
     export PBL6_ENABLE_LIVE_CONTROL=false
     export PBL6_SAFETY_ACCEPTED=false
+    export PBL6_ENABLE_NAVIGATION=false
     ;;
-  --manual)
+  --manual|--control)
     [[ "${PBL6_SAFETY_ACCEPTED:-false}" == true ]] || {
       echo 'Manual blocked: complete supervised safety acceptance and set PBL6_SAFETY_ACCEPTED=true in jetson_bridge/.env.' >&2; exit 1;
     }
@@ -25,9 +26,11 @@ case "${1:---readonly}" in
       echo 'Source the verified robot control workspace first.' >&2; exit 1;
     }
     export PBL6_ENABLE_LIVE_CONTROL=true
-    echo 'Manual output requested. Keep a physical stop available; readiness gates still apply.'
+    if [[ "$1" == --manual ]]; then
+      export PBL6_ENABLE_NAVIGATION=false
+    fi
+    echo 'Live control requested. Keep a physical stop available; readiness gates still apply.'
     ;;
-  *) echo 'Usage: bash jetson_bridge/start.sh [--readonly|--manual]' >&2; exit 1;;
+  *) echo 'Usage: bash jetson_bridge/start.sh [--readonly|--manual|--control]' >&2; exit 1;;
 esac
-export PBL6_ENABLE_NAVIGATION=false
 exec "$DEPLOY_ROOT/.venv/bin/python" -m jetson_bridge.service

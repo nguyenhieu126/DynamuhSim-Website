@@ -52,6 +52,7 @@ export default function MappingNavigation() {
   };
   const cancel = () => {
     if (!canOperate) return;
+    if (mode === "live" && !canEditGoal) return;
     if (mode === "live") { void operatorControl.cancelGoal().then(r=>setFeedback(r.message)).catch(e=>setFeedback(String(e))); setStaged(null); void claim(null); return; }
     setStaged(null);
     claim(null);
@@ -226,7 +227,7 @@ export default function MappingNavigation() {
                 </label>
               ))}
             </div>
-            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || snapshot?.status.ownership === "manual" || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
+            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || !t?.navigation.acquireEnabled} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
             <div className="button-row">
               <Button
                 variant="primary"
@@ -236,7 +237,7 @@ export default function MappingNavigation() {
                 <Play size={16} />
                 {mode === "demo" ? "Preview Goal" : "Send verified goal"}
               </Button>
-              <Button disabled={!canOperate || (mode === "demo" ? !staged : owner !== "autonomous")} onClick={cancel}>
+              <Button disabled={!canOperate || (mode === "demo" ? !staged : !canEditGoal)} onClick={cancel}>
                 <X size={16} />
                 Cancel Goal
               </Button>
