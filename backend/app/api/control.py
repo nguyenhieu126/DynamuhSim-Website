@@ -54,11 +54,13 @@ def require_motion_authority(request: Request):
 
 class Claim(Model):
     source: Literal['manual','autonomous']
+    parallelFrames: bool = False
 
 
 class Heartbeat(Model):
     sequence:int=Field(strict=True,ge=1)
     issuedAtMs:float=Field(strict=True)
+    controlId: str | None = Field(default=None, min_length=32, max_length=64)
 
 
 class Command(Heartbeat):
@@ -120,15 +122,15 @@ def login(request:Request,response:Response, actor:CurrentUser=Depends(require_o
     request.app.state.control.authority.remember(session, actor.id, request.state.auth_session_id,
         digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     if native_client(request):
-        return {'authenticated':True,'csrf':csrf,'expiresIn':300,'controlSession':session}
+        return {'authenticated':True,'csrf':csrf,'expiresIn':300,'controlSession':session,'parallelFrames':True}
     response.set_cookie('pbl6_operator',session,httponly=True,samesite='strict',secure=request.app.state.settings.secure_cookies,max_age=300,path='/api/control')
-    return {'authenticated':True,'csrf':csrf,'expiresIn':300}
+    return {'authenticated':True,'csrf':csrf,'expiresIn':300,'parallelFrames':True}
 
 
 @router.post('/control/claim', dependencies=[Depends(require_operator)])
 async def claim(body:Claim,request:Request):
     c=request.app.state.control
-    return await invoke(c.claim,authorize_control(request),body.source)
+    return await invoke(c.claim,authorize_control(request),body.source,body.parallelFrames)
 
 
 @router.post('/control/command')

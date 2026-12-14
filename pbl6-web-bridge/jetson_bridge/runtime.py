@@ -67,7 +67,7 @@ class ControlRuntime:
         token = policy.claim(source)
         self.stop_id = self.stop_at = None
         return {'lease': token, 'validForMs': 200, 'source': source,
-                'jetsonMonotonicMs': policy.clock() * 1000}
+                'jetsonMonotonicMs': policy.clock() * 1000, 'orderedFrames': True}
 
     def command(self, body, heartbeat=False):
         policy = self.policy()
@@ -80,6 +80,8 @@ class ControlRuntime:
                 raise PermissionError('Invalid or expired ownership')
             if not secrets.compare_digest(body.lease, policy.lease):
                 raise PermissionError('Invalid or expired ownership')
+            if getattr(body, 'dropSuperseded', False) and body.sequence <= policy.sequence:
+                return {'accepted': False, 'superseded': True}
             monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
             now = policy.clock()
             if monotonic_deadline is None:

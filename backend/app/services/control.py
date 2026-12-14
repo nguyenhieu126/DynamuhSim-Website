@@ -24,6 +24,7 @@ class OperatorControl:
         self.stopping = 0
         self.deadline=0.
         self.jetson_clock = None
+        self.control_id = None
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
@@ -71,7 +72,7 @@ class OperatorControl:
             raise HTTPException(423, f"Control not ready: {reason}")
         return snap
 
-    def claim(self,session,source):
+    def claim(self,session,source,parallel_frames=False):
         snap = self.gate()
         with self.lock:
             if self.claiming or self.stopping or (self.owner and (self.owner != session or self.source != source)):
@@ -91,8 +92,12 @@ class OperatorControl:
                 received = self.clock()
                 self.deadline = received + .20
                 self.record_jetson_clock(result, received)
-            return {'acquired': True, 'source': source, 'validForMs': 200,
-                    'backendTimeMs': self.wall() * 1000}
+                reply = {'acquired': True, 'source': source, 'validForMs': 200,
+                         'backendTimeMs': self.wall() * 1000}
+                if parallel_frames and result.get('orderedFrames') is True and self.jetson_clock is not None:
+                    self.control_id = secrets.token_urlsafe(24)
+                    reply['controlId'] = self.control_id
+            return reply
         finally:
             with self.lock:
                 self.claiming = None
@@ -102,6 +107,7 @@ class OperatorControl:
         self.sequence=-1
         self.deadline=0.
         self.jetson_clock = None
+        self.control_id = None
         self.generation+=1
 
     def jetson_time_lower_bound(self, steady):
@@ -125,8 +131,12 @@ class OperatorControl:
             steady = self.clock()
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
+            if getattr(body, 'controlId', None) != self.control_id:
+                raise HTTPException(409, 'Control lease changed; acquire fresh ownership')
             if not heartbeat and self.source != 'manual':
                 raise HTTPException(409, 'Manual ownership required')
+            if self.control_id and body.sequence <= self.sequence:
+                return {'accepted': False, 'superseded': True}
             generation = self.generation
             age_ms = now - body.issuedAtMs
             if not 0 <= age_ms < 200:
@@ -140,6 +150,8 @@ class OperatorControl:
             remaining_ms = 200 - age_ms
             self.deadline = steady + remaining_ms / 1000
             payload = {'lease': lease, 'sequence': body.sequence}
+            if self.control_id:
+                payload['dropSuperseded'] = True
             if self.jetson_clock is None:
                 payload['expiresAtMs'] = body.issuedAtMs + 200
             else:
@@ -154,8 +166,7 @@ class OperatorControl:
             with self.lock:
                 if generation != self.generation:
                     raise HTTPException(409, 'Ownership changed during command')
-                if self.sequence == body.sequence:
-                    self.record_jetson_clock(result, received)
+                self.record_jetson_clock(result, received)
             return {key: value for key, value in result.items() if key != 'jetsonMonotonicMs'}
         except Exception:
             logging.getLogger(__name__).warning(

@@ -26,6 +26,7 @@ class Heartbeat(Model):
     sequence: int = Field(strict=True,ge=1)
     expiresAtMs: float | None = Field(default=None, allow_inf_nan=False)
     expiresAtMonotonicMs: float | None = Field(default=None, allow_inf_nan=False)
+    dropSuperseded: bool = False
 
     @model_validator(mode='after')
     def one_deadline(self):

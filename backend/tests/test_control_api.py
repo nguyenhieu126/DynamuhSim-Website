@@ -499,10 +499,11 @@ def test_manual_hold_release_expiry_through_backend_and_jetson(client, monkeypat
         return web.post('/api/control/' + path, headers=headers, json=body)
 
     def send(path, seq, **body):
-        return post(path, sequence=seq, issuedAtMs=control.wall()*1000 - 5., **body)
+        return post(path, sequence=seq, issuedAtMs=control.wall()*1000 - 5., controlId=control_id, **body)
 
-    claim = post('claim', source='manual')
+    claim = post('claim', source='manual', parallelFrames=True)
     assert claim.status_code == 200 and 'lease' not in claim.json()
+    control_id = claim.json()['controlId']
     assert policy.output() == (0., 0., 0.)
     fake_time += .05
     assert send('heartbeat', 1).status_code == 200
@@ -510,6 +511,7 @@ def test_manual_hold_release_expiry_through_backend_and_jetson(client, monkeypat
     motion = {'vx': .08, 'vy': 0., 'wz': 0.}
     assert send('command', 2, **motion).status_code == 200
     assert policy.output() == (.08, 0., 0.)
+    assert send('heartbeat', 1).json() == {'accepted': False, 'superseded': True}
     fake_time += .075
     assert send('command', 3, **motion).status_code == 200
 
@@ -522,8 +524,11 @@ def test_manual_hold_release_expiry_through_backend_and_jetson(client, monkeypat
     })
     assert late.status_code == 423 and policy.output() == (0., 0., 0.)
 
-    assert post('claim', source='manual').status_code == 200
+    next_claim = post('claim', source='manual', parallelFrames=True)
+    assert next_claim.status_code == 200
     assert policy.output() == (0., 0., 0.)
+    assert send('command', 4, **motion).status_code == 409
+    control_id = next_claim.json()['controlId']
     assert send('command', 1, **motion).status_code == 200
     assert policy.output() == (.08, 0., 0.)
     fake_time += .201
@@ -568,3 +573,47 @@ def test_slow_heartbeat_response_does_not_shorten_the_next_lease():
         assert accepted_deadlines[-1] <= 500. + send_at + .195
     assert policy.lease is not None
     assert policy.output() == (0., 0., 0.)
+
+
+def test_negotiated_heartbeat_discards_old_frames_without_revoking_owner(client, monkeypatch):
+    client, bridge = client
+    original = bridge.request
+    def request(path, method='GET', body=None):
+        result = original(path, method=method, body=body)
+        if path == '/control/claim':
+            result.update(orderedFrames=True, jetsonMonotonicMs=10_000.)
+        return result
+    monkeypatch.setattr(bridge, 'request', request)
+    headers = auth(client)
+    claim = client.post('/api/control/claim', headers=headers, json={'source': 'manual', 'parallelFrames': True})
+    assert claim.status_code == 200
+    control_id = claim.json()['controlId']
+    def send(sequence, identifier):
+        return client.post('/api/control/heartbeat', headers=headers, json={
+            'sequence': sequence, 'issuedAtMs': time.time()*1000, 'controlId': identifier,
+        })
+    assert send(2, control_id).status_code == 200
+    assert send(1, control_id).json() == {'accepted': False, 'superseded': True}
+    assert send(3, 'x' * 32).status_code == 409
+    assert send(3, control_id).status_code == 200
+    assert [body['sequence'] for path, body in bridge.calls if path == '/control/heartbeat'] == [2, 3]
+    assert all(body['dropSuperseded'] for path, body in bridge.calls if path == '/control/heartbeat')
+
+
+def test_bridge_ignores_superseded_frame_on_the_same_live_lease():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+
+    policy = Arbiter(enabled=True)
+    policy.connectivity(True)
+    runtime = ControlRuntime(TelemetryCache())
+    runtime.node = NS(policy=policy)
+    lease = runtime.claim('manual')['lease']
+    deadline = policy.clock()*1000 + 150
+    assert runtime.command(NS(lease=lease, sequence=2, expiresAtMonotonicMs=deadline,
+                              dropSuperseded=True), heartbeat=True)['accepted']
+    previous_deadline = policy.deadline
+    result = runtime.command(NS(lease=lease, sequence=1, expiresAtMonotonicMs=1,
+                                dropSuperseded=True), heartbeat=True)
+    assert result == {'accepted': False, 'superseded': True}
+    assert policy.lease == lease and policy.deadline == previous_deadline

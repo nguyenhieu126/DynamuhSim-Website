@@ -2,12 +2,15 @@ import { API_BASE } from './providers';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
 const HEARTBEAT_INTERVAL_MS = 75;
+const MAX_PARALLEL_FRAMES = 3;
 
-let csrf = '', active = false, sequence = 0, generation = 0, busy = false;
+let csrf = '', active = false, sequence = 0, generation = 0;
+let supportsParallelFrames = false;
+let controlId: string | undefined;
 let heartbeat: number | undefined;
 let manualMoving = false;
 let pendingRelease: Promise<unknown> = Promise.resolve();
-let pendingControl: Promise<unknown> = Promise.resolve();
+const pendingControl = new Set<Promise<unknown>>();
 let backendClock: { time: number; receivedAt: number } | undefined;
 
 function issuedAtMs() {
@@ -26,6 +29,16 @@ async function post(path: string, body: unknown, keepalive = false) {
   }
   return response.json();
 }
+function sendFrame(path: 'heartbeat' | 'command', velocity?: RobotVelocity) {
+  const request = post(path, {
+    ...velocity, controlId, sequence: ++sequence, issuedAtMs: issuedAtMs(),
+  });
+  const pending = request.catch(() => {});
+  pendingControl.add(pending);
+  void pending.then(() => pendingControl.delete(pending));
+  return request;
+}
+
 export const operatorControl = {
   async authenticate() {
     await pendingRelease;
@@ -35,55 +48,52 @@ export const operatorControl = {
     if (!response.ok) throw new Error('Operator authentication failed');
     const result = await response.json();
     csrf = result.csrf;
+    supportsParallelFrames = result.parallelFrames === true;
   },
   async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void) {
     this.release();
     const attempt = ++generation;
-    await Promise.all([pendingRelease, pendingControl]);
+    await Promise.all([pendingRelease, ...pendingControl]);
     if (attempt !== generation) return false;
-    const result = await post('claim', {source});
+    const result = await post('claim', supportsParallelFrames ? {source, parallelFrames: true} : {source});
     if (attempt !== generation) { void post('release', {}, true).catch(()=>{}); return false; }
     backendClock = Number.isFinite(result.backendTimeMs)
       ? {time: result.backendTimeMs, receivedAt: performance.now()}
       : undefined;
+    controlId = typeof result.controlId === 'string' ? result.controlId : undefined;
+    const parallel = !!controlId;
     active = true; sequence = 0; manualMoving = false;
     const renew = () => {
       if (attempt !== generation || !active || (source === 'manual' && manualMoving)) return;
-      if (busy) {
-        heartbeat = window.setTimeout(renew, 25);
+      if (parallel) heartbeat = window.setTimeout(renew, HEARTBEAT_INTERVAL_MS);
+      if (pendingControl.size >= (parallel ? MAX_PARALLEL_FRAMES : 1)) {
+        if (!parallel) heartbeat = window.setTimeout(renew, 25);
         return;
       }
-      busy = true;
       const sentAt = performance.now();
-      const request = post('heartbeat', {sequence:++sequence, issuedAtMs:issuedAtMs()});
-      pendingControl = request.catch(() => {});
-      void request.catch(error => {
-          if (attempt !== generation) return;
-          this.release();
-          onLost(error);
-        }).finally(() => {
-          busy = false;
-          if (attempt === generation && active) {
-            heartbeat = window.setTimeout(renew, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - sentAt)));
-          }
-        });
+      void sendFrame('heartbeat').catch(error => {
+        if (attempt !== generation) return;
+        this.release();
+        onLost(error);
+      }).finally(() => {
+        if (!parallel && attempt === generation && active) {
+          heartbeat = window.setTimeout(renew, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - sentAt)));
+        }
+      });
     };
     renew();
     return true;
   },
   async move(value: RobotVelocity) {
     manualMoving = true;
-    if (!active || busy) return;
-    busy = true;
+    if (!active || pendingControl.size >= (controlId ? MAX_PARALLEL_FRAMES : 1)) return;
     const attempt = generation;
-    const request = post('command', {...value, sequence:++sequence, issuedAtMs:issuedAtMs()});
-    pendingControl = request.catch(() => {});
-    try { await request; }
+    try { await sendFrame('command', value); }
     catch(error) {
       if (attempt !== generation) return;
       this.release();
       throw error;
-    } finally { busy = false; }
+    }
   },
   release() {
     generation++;

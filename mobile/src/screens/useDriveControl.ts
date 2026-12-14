@@ -13,7 +13,8 @@ type Grant = {
   control: { session: string; csrf: string };
   source: Source;
   sequence: number;
-  busy: boolean;
+  inFlight: number;
+  controlId?: string;
   acquiredAt: number;
   backendClock?: { time: number; receivedAt: number };
 };
@@ -67,12 +68,13 @@ export function useDriveControl() {
     if (!owner) return;
     const tick = () => {
       const current = grant.current;
-      if (!current || current.busy || AppState.currentState !== "active") return;
-      current.busy = true;
+      if (!current || AppState.currentState !== "active") return;
+      if (current.inFlight >= (current.controlId ? 3 : 1)) return;
+      current.inFlight++;
       const direction = current.source === "manual" ? held.current : null;
       const clock = current.backendClock;
       const issuedAtMs = clock ? clock.time + (performance.now() - clock.receivedAt) : Date.now();
-      const body = { sequence: ++current.sequence, issuedAtMs, ...direction };
+      const body = { sequence: ++current.sequence, issuedAtMs, controlId: current.controlId, ...direction };
       void post(current, direction ? "command" : "heartbeat", body)
         .catch(error => {
           if (grant.current === current) {
@@ -80,7 +82,7 @@ export function useDriveControl() {
             setMessage(String(error));
           }
         })
-        .finally(() => { current.busy = false; });
+        .finally(() => { current.inFlight--; });
     };
     tick();
     const timer = setInterval(tick, 80);
@@ -98,14 +100,17 @@ export function useDriveControl() {
     setAcquiring(true);
     setMessage("");
     try {
-      const session = await api.request<{ controlSession: string; csrf: string }>("/api/control/session",
+      const session = await api.request<{ controlSession: string; csrf: string; parallelFrames?: boolean }>("/api/control/session",
         { authenticated: true, body: {}, timeout: 3000 });
       if (generation.current !== attempt) return;
       const current: Grant = {
         baseUrl, credential, control: { session: session.controlSession, csrf: session.csrf },
-        source: selected, sequence: 0, busy: false, acquiredAt: 0,
+        source: selected, sequence: 0, inFlight: 0, acquiredAt: 0,
       };
-      const result = await post<{ backendTimeMs?: number }>(current, "claim", { source: selected }, 3000);
+      const result = await post<{ backendTimeMs?: number; controlId?: string }>(
+        current, "claim", session.parallelFrames ? { source: selected, parallelFrames: true } : { source: selected }, 3000,
+      );
+      current.controlId = result.controlId;
       if (typeof result.backendTimeMs === "number" && Number.isFinite(result.backendTimeMs)) {
         current.backendClock = { time: result.backendTimeMs, receivedAt: performance.now() };
       }

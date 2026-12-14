@@ -124,3 +124,27 @@ it('timestamps heartbeats with the backend clock returned by claim', async () =>
   await vi.advanceTimersByTimeAsync(76);
   expect(sent).toEqual([3_000_000, 3_000_075]);
 });
+
+it('sends a new heartbeat before a slow reply on a negotiated lease', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const sent: Array<{ at: number; controlId: string }> = [];
+  const respond = (data: object) => new Response(JSON.stringify(data), { status: 200 });
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith('/heartbeat')) {
+      sent.push({ at: performance.now(), controlId: JSON.parse(String(options?.body)).controlId });
+      await new Promise(resolve => setTimeout(resolve, 156));
+    }
+    return respond({ csrf: 'test', acquired: true, parallelFrames: true, controlId: 'negotiated-test-lease' });
+  }));
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', vi.fn());
+  await vi.advanceTimersByTimeAsync(76);
+  expect(sent).toEqual([
+    { at: 0, controlId: 'negotiated-test-lease' },
+    { at: 75, controlId: 'negotiated-test-lease' },
+  ]);
+  await operatorControl.release();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(sent).toHaveLength(2);
+});
