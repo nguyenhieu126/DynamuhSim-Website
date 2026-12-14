@@ -52,3 +52,22 @@ def test_encoder_uses_remaining_15fps_budget(monkeypatch):
 def test_invalid_encode_rate_rejected(fps):
     with pytest.raises(ValueError):
         camera.CameraFrames(None,fps=fps)
+
+
+def test_camera_freshness_does_not_build_full_snapshot(monkeypatch):
+    from jetson_bridge.telemetry import TelemetryCache
+
+    now = 1.
+    cache = TelemetryCache(clock=lambda: now, wall=lambda: 1000.)
+    cache.ros_ok = True
+    cache.store('rgb', True, require_stamp=False)
+    fetch = camera.CameraFrames(cache)
+    fetch.frames['rgb'] = (b'\xff\xd8jpeg', camera.time.monotonic())
+
+    def unexpected_snapshot():
+        raise AssertionError("A JPEG request rebuilt map and navigation telemetry")
+
+    monkeypatch.setattr(cache, 'snapshot', unexpected_snapshot)
+    assert fetch.read('rgb') == b'\xff\xd8jpeg'
+    now += 1.01
+    assert fetch.read('rgb') is None

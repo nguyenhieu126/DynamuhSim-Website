@@ -35,11 +35,22 @@ export default function ManualControl() {
     owner,
     selectedDriveMode,
     claim,
+    claimInProgress,
     command,
     telemetry: t,
     snapshot,
     requestStop,
   } = useRobot();
+  const ownsManual = owner === "manual";
+  const manualSelected = selectedDriveMode === "manual";
+  const liveReady = snapshot?.status.controlVerified === true;
+  const ownedElsewhere = mode === "live" && snapshot?.status.ownership != null && owner !== snapshot.status.ownership;
+  const canAcquire = canOperate && manualSelected && !claimInProgress && owner === null &&
+    !ownedElsewhere && (mode === "demo" || liveReady);
+  const canRelease = canOperate && ownsManual;
+  const controlBadge = !canOperate ? "Read only" : claimInProgress ? "Acquiring control" :
+    enabled ? "Manual control acquired" : ownsManual ? "Awaiting robot confirmation" :
+    canAcquire ? "Ready to acquire" : "Live output locked";
   return (
     <div className="page-stack">
       <RobotSummary />
@@ -70,24 +81,25 @@ export default function ManualControl() {
           <Card
             title="Drive Control"
             icon={Gamepad2}
-            action={<Badge tone="purple">{!canOperate ? "Read only" : mode === "demo" ? "Preview only" : snapshot?.control?.ready ? "Operator gate ready" : "Live output locked"}</Badge>}
+            action={<Badge tone={enabled ? "green" : "purple"}>{controlBadge}</Badge>}
           >
             <div className="control-authorization">
-              <span>
-                {selectedDriveMode !== "manual"
-                  ? "Select Manual to request drive control."
-                  : mode === "live"
-                  ? snapshot?.control?.reason ?? "Live movement disabled"
-                  : owner === "manual"
-                    ? "Manual demo ownership acquired"
-                    : "Acquire manual demo ownership"}
+              <span role="status">
+                {!manualSelected ? "Select Manual to request drive control." :
+                  claimInProgress ? "Waiting for the robot to accept your request." :
+                  enabled ? "Hold a drive button or key to move." :
+                  ownsManual ? "Waiting for fresh control status from Jetson." :
+                  ownedElsewhere ? "Control is already held." :
+                  canAcquire ? "Manual selected. Acquire control to enable driving." :
+                  snapshot?.control?.reason ?? "Live movement disabled"}
               </span>
               <Button
                 variant="primary"
-                disabled={!canOperate || selectedDriveMode !== "manual" || owner === "autonomous" || snapshot?.status.ownership === "autonomous" || mode === "live" && !snapshot?.status.controlVerified}
-                onClick={() => claim(owner === "manual" ? null : "manual")}
+                disabled={!canAcquire && !canRelease}
+                onClick={() => void claim(ownsManual ? null : "manual")}
               >
-                {owner === "manual" ? "Release control" : mode === "demo" ? "Enable demo control" : "Acquire live manual control"}
+                {ownsManual ? "Release control" : claimInProgress ? "Acquiring…" :
+                  mode === "demo" ? "Enable demo control" : "Acquire live manual control"}
               </Button>
             </div>
             <div className="dpad" aria-label="Mecanum drive controls">

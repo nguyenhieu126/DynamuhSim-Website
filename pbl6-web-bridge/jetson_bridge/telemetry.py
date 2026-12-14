@@ -168,14 +168,25 @@ class TelemetryCache:
             sample = self.samples.get("navigation")
             return sample[0].get("activeGoalId") if sample and self.nav2 else None
 
+    def _sample_health(self, key, now, ros_ok):
+        sample = self.samples.get(key)
+        age = max(0., now - sample[1] + sample[2]) if sample else None
+        valid = ros_ok and age is not None and age <= TOPICS[key][2] and not self.discovery.get(key)
+        return sample, age, valid
+
+    def is_fresh(self, key):
+        with self.lock:
+            now = self.clock()
+            ros_ok = self.ros_ok and now - self.graph_at <= 3
+            return self._sample_health(key, now, ros_ok)[2]
+
     def snapshot(self, robot="PBL6-01"):
         with self.lock:
-            ros_ok = self.ros_ok and self.clock()-self.graph_at <= 3
+            now = self.clock()
+            ros_ok = self.ros_ok and now - self.graph_at <= 3
             health, data = {}, {}
-            for key, (topic, kind, ttl) in TOPICS.items():
-                sample = self.samples.get(key)
-                age = max(0., self.clock()-sample[1]+sample[2]) if sample else None
-                valid = ros_ok and sample is not None and age <= ttl and not self.discovery.get(key)
+            for key, (topic, kind, _) in TOPICS.items():
+                sample, age, valid = self._sample_health(key, now, ros_ok)
                 resolved_topic = self.odom_topic if key == "odom" else topic
                 health[key] = SensorHealth(available=sample is not None or self.discovery.get(key) == "",
                     valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",

@@ -48,8 +48,7 @@ class CameraFrames:
 
     def read(self, key):
         # Check source freshness too; encoding an old frame does not make it new.
-        snapshot = self.cache.snapshot()
-        if key not in snapshot.sensors or not snapshot.sensors[key].valid:
+        if not self.cache.is_fresh(key):
             return None
         with self.lock:
             entry = self.frames.get(key)

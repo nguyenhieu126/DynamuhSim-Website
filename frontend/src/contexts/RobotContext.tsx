@@ -36,6 +36,7 @@ function useRobotStore() {
   const claimAt = useRef(0);
   const claimGeneration = useRef(0);
   const claimPending = useRef(false);
+  const [claimInProgress, setClaimInProgress] = useState(false);
   const ownerRef = useRef(owner);
   ownerRef.current = owner;
   const [command, setCommand] = useState(zero);
@@ -209,6 +210,7 @@ function useRobotStore() {
   const selectDriveMode = (next: Exclude<Ownership, null>) => {
     if (!canOperate || next === selectedDriveMode) return;
     halt();
+    setControlError("");
     setSelectedDriveMode(next);
   };
   const claim = async (next: Ownership) => {
@@ -221,6 +223,7 @@ function useRobotStore() {
         (next === "autonomous" && !snapshot.telemetry?.navigation.acquireEnabled)) return;
     const generation = claimGeneration.current;
     claimPending.current = true;
+    setClaimInProgress(true);
     try {
       if (!authenticated) await operatorControl.authenticate();
       if (generation !== claimGeneration.current) return;
@@ -236,7 +239,10 @@ function useRobotStore() {
       }
     } catch (e) {
       setAuthenticated(false); setControlError(String(e));
-    } finally { claimPending.current = false; }
+    } finally {
+      claimPending.current = false;
+      setClaimInProgress(false);
+    }
   };
   const requestStop = async () => {
     halt();
@@ -269,6 +275,7 @@ function useRobotStore() {
     selectedDriveMode,
     selectDriveMode,
     claim,
+    claimInProgress,
     command,
     move,
     halt,
