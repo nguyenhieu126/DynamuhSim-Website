@@ -1,81 +1,61 @@
-import React, {
-  createContext,
-  useContext,
-  useReducer,
-  useState,
-  useEffect,
-  useRef,
-  useCallback,
-  type PropsWithChildren,
-} from "react";
-import { AppState } from "react-native";
-import { useAuth } from "./AuthContext";
+import React, { createContext, useContext, useState, useEffect, type PropsWithChildren } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import {
-  controlReducer,
-  allowControlAction,
-  initialControl,
-  validateSettings,
-  type ControlAction,
-} from "../services/demoControl";
-import { defaultSettings, type LocalSettings } from "../data/demo";
-import type { RobotVelocity } from "../types/robot";
+import { useAuth } from "./AuthContext";
+import { defaultSettings, type LocalSettings } from "../data/settings";
+import { validateSettings } from "../services/settings";
+import { api } from "../services/apiClient";
+import { liveSnapshot } from "../services/providers";
+import type { Snapshot, StopResult } from "../types/robot";
+
 function useRobotValue() {
-  const [control, rawDispatch] = useReducer(controlReducer, initialControl);
   const auth = useAuth();
-  const { subscribeRevocation } = auth;
-  const canOperate = auth.can("operate_robot"), canEdit = auth.can("edit_settings");
+  const userId = auth.user?.id;
+  const canEdit = auth.can("edit_settings");
   const [settings, setSettings] = useState(defaultSettings);
   const [notice, setNotice] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clear = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = null;
-  }, []);
-  const dispatch = useCallback((action: ControlAction) => {
-    if (!allowControlAction(canOperate, action)) {
-      clear(); rawDispatch({ type: "blur" });
-      setNotice("This account has read-only robot access.");
-      return;
-    }
-    rawDispatch(action);
-  }, [canOperate, clear]);
-  const release = useCallback(() => {
-    clear();
-    dispatch({ type: "release" });
-  }, [clear, dispatch]);
-  const revoke = useCallback(() => {
-    clear();
-    dispatch({ type: "blur" });
-  }, [clear, dispatch]);
-  useEffect(() => subscribeRevocation(revoke), [subscribeRevocation, revoke]);
-  const move = useCallback(
-    (velocity: RobotVelocity) => {
-      dispatch({ type: "move", velocity });
-      clear();
-      timer.current = setTimeout(() => dispatch({ type: "timeout" }), 500);
-    },
-    [clear, dispatch],
-  );
-  const stop = () => {
-    clear();
-    dispatch({ type: "stop" });
-    setNotice(
-      "Local preview stopped. No physical STOP was sent. Hardware acknowledgment is unavailable.",
-    );
-  };
+  const [reading, setReading] = useState<{ userId: string; snapshot: Snapshot | null; message: string } | null>(null);
+  const snapshot = userId && reading?.userId === userId ? reading.snapshot : null;
+  const connection = userId && reading?.userId === userId ? reading.message : "Connecting to robot backend…";
+  const canStop = auth.can("emergency_stop") && !!snapshot?.bridge?.connected;
+
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (s) => {
-      if (s !== "active") {
-        clear();
-        dispatch({ type: "background" });
+    setReading(null);
+    if (!userId) return;
+    const lifetime = new AbortController();
+    let next: ReturnType<typeof setTimeout> | undefined;
+    async function poll(id: string) {
+      const request = new AbortController();
+      const cancel = () => request.abort();
+      lifetime.signal.addEventListener("abort", cancel);
+      const timeout = setTimeout(cancel, 4000);
+      try {
+        const payload = await api.request<Snapshot>("/api/robot/telemetry", { authenticated: true, signal: request.signal });
+        const current = liveSnapshot(payload);
+        if (!lifetime.signal.aborted) setReading({
+          userId: id, snapshot: current,
+          message: !current ? "Live robot data unavailable." : current.status.hardwareConnected ? "" : "Robot hardware unavailable.",
+        });
+      } catch {
+        if (!lifetime.signal.aborted) setReading({ userId: id, snapshot: null, message: "Robot backend unavailable." });
+      } finally {
+        clearTimeout(timeout);
+        lifetime.signal.removeEventListener("abort", cancel);
+        if (!lifetime.signal.aborted) next = setTimeout(() => void poll(id), 1500);
       }
-    });
-    return () => {
-      sub.remove();
-      clear();
-    };
-  }, [clear, dispatch]);
+    }
+    void poll(userId);
+    return () => { lifetime.abort(); clearTimeout(next); };
+  }, [userId, auth.baseUrl]);
+
+  const stop = async () => {
+    if (!canStop) return;
+    try {
+      const result = await api.request<StopResult>("/api/control/stop", { authenticated: true, method: "POST" });
+      setNotice(result.simulated ? "Physical STOP unconfirmed." : result.message);
+    } catch {
+      setNotice("Physical STOP unconfirmed. Use the physical emergency stop.");
+    }
+  };
   useEffect(() => {
     let active = true;
     AsyncStorage.getItem("pbl6-mobile-settings")
@@ -111,18 +91,7 @@ function useRobotValue() {
       return false;
     }
   };
-  return {
-    control,
-    dispatch,
-    move,
-    release,
-    revoke,
-    stop,
-    settings,
-    saveSettings,
-    notice,
-    setNotice,
-  };
+  return { snapshot, connection, stop, canStop, settings, saveSettings, notice, setNotice };
 }
 type RobotValue = ReturnType<typeof useRobotValue>;
 const Context = createContext<RobotValue | null>(null);

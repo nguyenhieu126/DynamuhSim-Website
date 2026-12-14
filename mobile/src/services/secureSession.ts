@@ -1,3 +1,5 @@
+import { serviceOrigin } from "./serviceConfig";
+import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { SessionCredential } from "../types/auth";
@@ -31,11 +33,10 @@ export const secureSession = {
   },
 };
 export async function loadBackendUrl(): Promise<string> {
-  if (process.env.EXPO_PUBLIC_API_BASE_URL) return process.env.EXPO_PUBLIC_API_BASE_URL;
-  try { return JSON.parse(await AsyncStorage.getItem("pbl6-mobile-settings") || "{}").backendUrl || ""; } catch { return ""; }
-}
-export async function saveBackendUrl(baseUrl: string) {
-  let settings = {};
-  try { settings = JSON.parse(await AsyncStorage.getItem("pbl6-mobile-settings") || "{}"); } catch { /* Replace invalid preferences, never credentials. */ }
-  await AsyncStorage.setItem("pbl6-mobile-settings", JSON.stringify({ ...settings, backendUrl: baseUrl }));
+  return serviceOrigin(
+    process.env.EXPO_PUBLIC_API_BASE_URL,
+    __DEV__,
+    Constants.expoConfig?.hostUri,
+    process.env.EXPO_PUBLIC_LAN_WEB_PORT,
+  );
 }

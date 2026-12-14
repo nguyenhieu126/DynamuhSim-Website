@@ -1,12 +1,13 @@
 import React, { useRef, useState, type PropsWithChildren } from "react";
-import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router, type Href } from "expo-router";
 import { useTheme } from "../../contexts/ThemeContext";
-import { Action, Field, Label, Row, SectionCard } from "../common/UI";
+import { Field, Icon, Label, Row, SectionCard } from "../common/UI";
+import { AuthBackground } from "./AuthBackground";
 export function AuthFrame({ title, description, children }: PropsWithChildren<{ title: string; description?: string }>) {
   const { colors } = useTheme();
-  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+  return <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}><AuthBackground /><KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
     <ScrollView keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ flexGrow: 1, justifyContent: "center", padding: 20 }}>
       <View style={{ width: "100%", maxWidth: 520, alignSelf: "center", gap: 18 }}>
         <Row style={{ justifyContent: "center" }}><Image source={require("../../../assets/pbl6-logo.png")} style={{ width: 56, height: 56 }} resizeMode="contain" accessibilityLabel="PBL6 logo" /><View><Label size={24} bold>PBL6</Label><Label muted size={12}>Robot Control & Monitoring</Label></View></Row>
@@ -19,11 +20,45 @@ export function Feedback({ children, error = false }: PropsWithChildren<{ error?
   const { colors } = useTheme();
   return children ? <Label accessibilityRole={error ? "alert" : undefined} accessibilityLiveRegion="polite" color={error ? colors.red : colors.cyan}>{children}</Label> : null;
 }
-export function AuthLink({ to, children }: PropsWithChildren<{ to: Href }>) { return <Action onPress={() => router.push(to)}>{children}</Action>; }
+export function AuthTextAction({ children, onPress, link = false, disabled = false }: PropsWithChildren<{
+  onPress: () => void;
+  link?: boolean;
+  disabled?: boolean;
+}>) {
+  const { colors } = useTheme();
+  return <Pressable
+    accessibilityRole={link ? "link" : "button"}
+    disabled={disabled}
+    onPress={onPress}
+    style={({ pressed }) => ({ minHeight: 44, justifyContent: "center", alignSelf: "center", paddingHorizontal: 6, opacity: disabled || pressed ? 0.6 : 1 })}
+  >
+    <Label bold size={13} color={colors.cyan} style={{ textAlign: "center" }}>{children}</Label>
+  </Pressable>;
+}
+
+export function AuthLink({ to, children, disabled }: PropsWithChildren<{ to: Href; disabled?: boolean }>) {
+  return <AuthTextAction link disabled={disabled} onPress={() => router.push(to)}>{children}</AuthTextAction>;
+}
+
 export function PasswordField({ label, value, onChangeText, disabled }: { label: string; value: string; onChangeText(value: string): void; disabled?: boolean }) {
   const [visible, setVisible] = useState(false);
-  return <View><Field label={label} value={value} onChangeText={onChangeText} secureTextEntry={!visible} editable={!disabled} maxLength={128} autoCapitalize="none" autoCorrect={false} autoComplete={label === "Password" ? "current-password" : "new-password"} style={{ minHeight: 50 }} />
-    <Action disabled={disabled} onPress={() => setVisible(!visible)} icon={visible ? "eye-off-outline" : "eye-outline"} accessibilityLabel={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`}>{visible ? "Hide password" : "Show password"}</Action></View>;
+  const { colors } = useTheme();
+  return <Field
+    label={label} value={value} onChangeText={onChangeText} secureTextEntry={!visible}
+    editable={!disabled} maxLength={128} autoCapitalize="none" autoCorrect={false}
+    autoComplete={label === "Password" ? "current-password" : "new-password"} style={{ minHeight: 50 }}
+    accessory={<Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${visible ? "Hide" : "Show"} ${label.toLowerCase()}`}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={() => setVisible(previous => !previous)}
+      style={({ pressed }) => ({
+        position: "absolute", top: 0, right: 0, bottom: 0, width: 48,
+        alignItems: "center", justifyContent: "center", opacity: disabled || pressed ? 0.55 : 1,
+      })}
+    ><Icon name={visible ? "eye-off-outline" : "eye-outline"} color={colors.muted} /></Pressable>}
+  />;
 }
 export function Busy({ label = "Please wait…" }: { label?: string }) { const { colors } = useTheme(); return <Row><ActivityIndicator color={colors.cyan} /><Label>{label}</Label></Row>; }
 export function useSubmission() {

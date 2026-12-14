@@ -1,3 +1,6 @@
+> Login asks only for account credentials. API origin is developer configuration
+> (EXPO_PUBLIC_API_BASE_URL); USB debug defaults to 127.0.0.1:8000.
+
 # Mobile authentication and user management
 
 Implemented on 2026-11-28. Native React Native screens share the existing FastAPI
@@ -83,7 +86,7 @@ signed-in user, and is also outside the normal shell.
 | Capability | ADMIN | OPERATOR | VIEWER |
 | --- | --- | --- | --- |
 | View dashboard/camera/map/AI/sensors/account | Yes | Yes | Yes |
-| Local DEMO operation/navigation previews | Yes | Yes | Read-only |
+| Live robot telemetry | Yes | Yes | Yes |
 | Save local system-settings preferences | Yes | No | No |
 | Personal light/dark/system appearance | Yes | Yes | Yes |
 | Manage Users entry, screen and API | Yes | No | No |
@@ -108,7 +111,7 @@ Use Node 22.13+ and an SDK 58-compatible Expo client. `expo-secure-store` is the
 only new native module. Expo/Router were aligned to SDK compatibility checks.
 Copy `.env.example` to `.env.local` and configure only public origins. Restart
 Metro after changing EXPO_PUBLIC variables. A nonempty `EXPO_PUBLIC_API_BASE_URL`
-takes precedence over the saved Login URL on the next startup.
+is the deployment origin. Legacy saved Login URL preferences are no longer used.
 
 **Safest USB development path with the current loopback-only Docker ports:**
 
@@ -167,8 +170,8 @@ Expo Go users can use the paste/browser fallback.
 
 There is no authenticated Change Password endpoint or user-status field on `/me`;
 Profile explains the verified session and routes password changes through email
-recovery. Robot telemetry/settings remain the preexisting local DEMO, not live
-APIs. Browser preview is not proof of native session/storage behavior. The current native bearer/SecureStore transport targets Android/iOS; Expo web preview can inspect auth forms but does not add a CORS bypass or a browser token-storage fallback. Use the existing website for browser authentication.
+recovery. Robot telemetry is read from the authenticated backend. Settings are on-device preferences.
+Browser preview is not proof of native session/storage behavior. The current native bearer/SecureStore transport targets Android/iOS; Expo web preview can inspect auth forms but does not add a CORS bypass or a browser token-storage fallback. Use the existing website for browser authentication.
 
 ## Focused automated checks and device acceptance
 
@@ -205,7 +208,7 @@ Android manual checklist (not claimed as executed):
 - [ ] Email reset browser/paste/custom-scheme flow; expired and reused tokens fail.
 - [ ] Keyboard, large text, safe area and Android Back work on auth/modals.
 - [ ] Logout and Back never reopen protected screens; offline logout reports its limitation.
-- [ ] DEMO hold/release/watchdog, route blur and background all clear motion; no auto-resume.
+- [ ] With the bridge disconnected, robot data displays as unavailable.
 - [ ] Light/dark mode and the original five-item bottom bar remain consistent.
 
 References: [Expo Router protected routes](https://docs.expo.dev/router/advanced/authentication/),

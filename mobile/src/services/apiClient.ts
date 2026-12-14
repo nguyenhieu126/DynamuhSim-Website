@@ -12,7 +12,7 @@ export class ApiClient {
   setToken(token: string | null) { this.token = token; this.epoch++; }
   getToken() { return this.token; }
   async request<T>(path: string, options: Options = {}): Promise<T> {
-    if (!this.baseUrl) throw new ApiError("Configure the backend URL before continuing.", "configuration");
+    if (!this.baseUrl) throw new ApiError("The service is temporarily unavailable. Please try again later.", "configuration");
     if (!path.startsWith("/api/") || path.includes("#") || path.includes("://")) throw new ApiError("Invalid API path.", "configuration");
     const credential = options.credential ?? (options.authenticated ? this.token : null);
     if (options.authenticated && !credential) throw new ApiError("Sign in is required.", "http", 401);
@@ -41,7 +41,7 @@ export class ApiClient {
       if (error instanceof ApiError) throw error;
       if (timedOut) throw new ApiError("The backend took too long to respond. Please retry.", "timeout");
       if (abort.signal.aborted) throw new ApiError("Request cancelled.", "cancelled");
-      throw new ApiError("Cannot reach the backend. Check the URL and your network connection.", "network");
+      throw new ApiError("Unable to reach the PBL6 server. Check your Wi-Fi connection and try again.", "network");
     } finally { clearTimeout(timer); options.signal?.removeEventListener("abort", cancel); }
   }
 }

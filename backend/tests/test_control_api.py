@@ -6,9 +6,10 @@ from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.main import create_app
-from app.schemas.robot import Snapshot, RobotStatus, ControlStatus, Telemetry
+from app.schemas.robot import Snapshot, RobotStatus, ControlStatus, SensorHealth, Telemetry
 from app.api.control import Command, Heartbeat
 from app.services.control import OperatorControl
+from app.services.providers import JetsonRosProvider
 from jetson_bridge.telemetry import TelemetryCache
 from jetson_bridge.camera import CameraFrames
 
@@ -83,6 +84,23 @@ def test_commands_deadlines_sequence_and_stop_priority(client):
     assert client.post('/api/control/command',headers=headers,json={**body,'sequence':2}).status_code==409
 
 
+def test_native_control_session_uses_bearer_without_browser_cookies(client):
+    client, bridge = client
+    account = {"X-PBL6-Client": "native", "Authorization": "Bearer " + "a" * 43}
+    login = client.post("/api/control/session", headers=account)
+    assert login.status_code == 200
+    assert "set-cookie" not in login.headers
+    headers = {**account, "X-PBL6-Control-Session": login.json()["controlSession"],
+               "X-CSRF-Token": login.json()["csrf"]}
+    assert client.post("/api/control/claim", headers=headers, json={"source": "manual"}).status_code == 200
+    body = {"sequence": 1, "issuedAtMs": time.time() * 1000}
+    assert client.post("/api/control/heartbeat", headers=headers, json=body).status_code == 200
+    wrong = {**headers, "Authorization": "Bearer " + "b" * 43}
+    assert client.post("/api/control/release", headers=wrong).status_code == 401
+    assert client.post("/api/control/release", headers=headers).status_code == 200
+    assert bridge.calls[-1][0] == "/control/stop"
+
+
 def test_stale_malformed_and_default_gate(client,tmp_path):
     client,_=client;headers=auth(client)
     assert client.post('/api/control/command',headers=headers,json={'sequence':1,'issuedAtMs':time.time()*1000,'vx':'nan','vy':0,'wz':0}).status_code==422
@@ -92,6 +110,29 @@ def test_stale_malformed_and_default_gate(client,tmp_path):
     assert client.post('/api/control/command',headers=headers,json=body).status_code==422
     default=TestClient(account_app(Settings(secure_cookies=False,settings_file=tmp_path/'default.json')))
     assert default.post('/api/control/claim',headers=auth(default),json={'source':'manual'}).status_code==423
+
+
+def test_manual_heartbeat_rejects_aged_imu_snapshot(client, monkeypatch):
+    client, bridge = client
+    control = client.app.state.control
+    elapsed = 0.0
+    provider = JetsonRosProvider(control.settings, clock=lambda: elapsed)
+    provider.latest = bridge.snapshot()
+    provider.latest.sensors["imu"] = SensorHealth(valid=True, ageMs=400)
+    monkeypatch.setattr(bridge, "snapshot", provider.snapshot)
+    headers = auth(client)
+    assert client.post("/api/control/claim", headers=headers, json={"source": "manual"}).status_code == 200
+    assert client.post("/api/control/heartbeat", headers=headers, json={
+        "sequence": 1, "issuedAtMs": time.time() * 1000,
+    }).status_code == 200
+
+    elapsed = 0.12
+    denied = client.post("/api/control/heartbeat", headers=headers, json={
+        "sequence": 2, "issuedAtMs": time.time() * 1000,
+    })
+    assert denied.status_code == 423
+    assert denied.json()["detail"] == "Control not ready: imu: Stale data"
+    assert [path for path, _ in bridge.calls].count("/control/heartbeat") == 1
 
 
 def test_backend_independent_watchdog_and_session_expiry():
@@ -186,4 +227,21 @@ def test_stop_zero_evidence_must_be_generated_after_request():
     runtime.sync();assert not cache.control.outputZeroObserved
     cache.samples['diagnostics']=(pwm,runtime.stop_at+.01,0.,runtime.stop_wall+.01,'ros')
     runtime.sync();assert cache.control.outputZeroObserved
+    assert not cache.control.physicalStopConfirmed
+
+
+def test_runtime_exposes_sensor_blocker_and_keeps_operator_stop_reason():
+    from dynamuhsim_control.arbiter import Arbiter
+    from jetson_bridge.runtime import ControlRuntime
+    cache=TelemetryCache()
+    cache.ros_ok=True
+    policy=Arbiter(enabled=True)
+    runtime=ControlRuntime(cache)
+    runtime.node=NS(policy=policy)
+    cache.invalidate('imu','IMU not initialized')
+    runtime.navigation=NS(cancel=lambda:policy.stop('Navigation cancellation requested'))
+    runtime.stop()
+    assert 'imu: IMU not initialized' in cache.control.reason
+    assert policy.status()['reason']=='Operator STOP requested'
+    assert not cache.control.ready
     assert not cache.control.physicalStopConfirmed

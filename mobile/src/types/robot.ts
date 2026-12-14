@@ -1,6 +1,4 @@
-export type DataMode = "demo" | "live";
 export type RobotState =
-  | "DEMO"
   | "OFFLINE"
   | "CONNECTING"
   | "STOPPED"
@@ -26,14 +24,14 @@ export interface WheelTelemetry {
 export interface IMUTelemetry {
   acceleration: [number, number, number];
   angular: [number, number, number];
-  orientation: [number, number, number];
+  orientation: [number, number, number] | null;
 }
 export interface LidarScan {
-  ranges: number[];
-  rate: number;
+  ranges: (number | null)[];
+  rate: number | null;
   min: number;
   max: number;
-  nearest: number;
+  nearest: number | null;
 }
 export interface CameraStatus {
   rgb: boolean;
@@ -82,14 +80,16 @@ export interface RobotStatus {
   controlVerified: boolean;
 }
 export interface Telemetry {
-  velocity: RobotVelocity;
-  commanded: RobotVelocity;
-  pose: RobotPose;
+  velocity: RobotVelocity | null;
+  commanded: RobotVelocity | null;
+  pose: RobotPose | null;
   wheels: WheelTelemetry[];
-  imu: IMUTelemetry;
-  lidar: LidarScan;
+  imu: IMUTelemetry | null;
+  lidar: LidarScan | null;
   camera: CameraStatus;
   tracks: TrackedObject[];
+  aiAvailable: boolean;
+  map: { width: number; height: number; cells: number[] } | null;
   navigation: NavigationStatus;
 }
 export interface Snapshot {
@@ -98,6 +98,7 @@ export interface Snapshot {
   status: RobotStatus;
   telemetry: Telemetry | null;
   events: RobotEvent[];
+  bridge?: { connected: boolean; error: string | null };
 }
 export interface StopResult {
   acknowledged: boolean;

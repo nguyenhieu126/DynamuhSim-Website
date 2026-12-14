@@ -208,12 +208,29 @@ DIAGNOSTICS
   done
 }
 # Metro runs independently. Account login requires a reachable backend.
-mobile_ready() {
-  need node || return; need npm || return; need npx || return; need python3 || return
-  if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)'; then
-    error "Mobile requires Node.js 22.13+; found $(node --version). Run: nvm install 22 && nvm use 22"
-    return 1
+mobile_node_compatible() {
+  command -v node >/dev/null 2>&1 && node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)'
+}
+mobile_select_node() {
+  if mobile_node_compatible; then return 0; fi
+  local nvm_script="${NVM_DIR:-${HOME:-}/.nvm}/nvm.sh" selected_node
+  if [[ -r "$nvm_script" ]]; then
+    # Resolve in a subshell: keep nvm/profile changes out of the project launcher.
+    selected_node="$(set +u; source "$nvm_script" --no-use; nvm which 22 2>/dev/null)" || selected_node=""
+    if [[ -x "$selected_node" ]]; then
+      export PATH="$(dirname -- "$selected_node"):$PATH"
+      if mobile_node_compatible; then
+        printf 'Mobile: using Node %s from nvm (this process only).\n' "$(node --version)"
+        return 0
+      fi
+    fi
   fi
+  error 'Mobile requires Node.js 22.13+. Install once: nvm install 22. Then retry this action.'
+  return 1
+}
+mobile_ready() {
+  mobile_select_node || return
+  need node || return; need npm || return; need npx || return; need python3 || return
   [[ -f "$ROOT/mobile/package.json" && -f "$ROOT/mobile/package-lock.json" ]] || { error 'Missing mobile application or package-lock.json.'; return 1; }
   if [[ ! -x "$ROOT/mobile/node_modules/.bin/expo" ]]; then
     printf 'Installing mobile dependencies from package-lock.json...\n'
@@ -267,61 +284,164 @@ mobile_device() {
   done
   return 1
 }
+mobile_reverse_port() {
+  local adb="$1" serial="$2" socket="tcp:$3" mappings transport remote target
+  mappings="$("$adb" -s "$serial" reverse --list)" || return
+  while read -r transport remote target; do
+    [[ "$remote" == "$socket" && "$target" == "$socket" ]] && return 0
+  done <<< "$mappings"
+  if ! "$adb" -s "$serial" reverse --no-rebind "$socket" "$socket" >/dev/null; then
+    error "ADB could not forward Android port $3 on $serial."
+    return 1
+  fi
+}
+mobile_usb_port() {
+  local adb="$1" serial="$2" mode="$3" app_id="$4" api_port="$5" web_port="$6"
+  local preferred installed_port candidate
+  preferred="$(mobile_port)" || return
+  if [[ -z "${MOBILE_PORT:-}" ]]; then
+    installed_port="$("$adb" -s "$serial" shell cmd overlay lookup --user current "$app_id" "$app_id:integer/react_native_dev_server_port" 2>/dev/null)" || installed_port=""
+    if [[ "$installed_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( installed_port <= 65535 )); then
+      preferred="$installed_port"
+    fi
+  fi
+  if [[ "$preferred" == "$api_port" || "$preferred" == "$web_port" ]]; then
+    error "Metro port $preferred conflicts with the backend or frontend port."
+  elif mobile_port_free "$preferred" && mobile_reverse_port "$adb" "$serial" "$preferred"; then
+    printf '%s\n' "$preferred"
+    return 0
+  fi
+  if [[ "$mode" == usb-update || -n "${MOBILE_PORT:-}" ]]; then
+    error 'Free the configured Metro port, or use option 2 to install a build on a different port.'
+    return 1
+  fi
+  for candidate in {8081..8090}; do
+    [[ "$candidate" == "$preferred" || "$candidate" == "$api_port" || "$candidate" == "$web_port" ]] && continue
+    if mobile_port_free "$candidate" 2>/dev/null && mobile_reverse_port "$adb" "$serial" "$candidate" 2>/dev/null; then
+      printf 'Mobile: switching Metro from %s to %s.\n' "$preferred" "$candidate" >&2
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  error 'No free USB Metro port from 8081 to 8090. Stop a Metro process or specify MOBILE_PORT.'
+  return 1
+}
 mobile_usb_forward() {
-  local adb="$1" serial="$2" metro_port="$3" api_port web_port forward_port host_key host
-  api_port="$(port_value BACKEND_PORT 8000)" || return
-  web_port="$(port_value FRONTEND_PORT 8080)" || return
-  [[ "$metro_port" != "$api_port" && "$metro_port" != "$web_port" && "$api_port" != "$web_port" ]] || {
-    error 'Metro, backend and frontend ports must differ.'; return 1;
-  }
+  local adb="$1" serial="$2" api_port="$3" web_port="$4" host_key host
   for host_key in BACKEND_BIND_HOST FRONTEND_BIND_HOST; do
     host="$(bind_host "$host_key")" || return
     [[ "$host" == 127.0.0.1 || "$host" == 0.0.0.0 ]] || {
       error "USB localhost forwarding requires $host_key=127.0.0.1 or 0.0.0.0; see docs/network-setup.md."; return 1;
     }
   done
-  for forward_port in "$metro_port" "$api_port" "$web_port"; do
-    "$adb" -s "$serial" reverse "tcp:$forward_port" "tcp:$forward_port" || return
-  done
-  printf 'USB API URL: http://127.0.0.1:%s (set on app Login or mobile/.env.local).\n' "$api_port"
+  mobile_reverse_port "$adb" "$serial" "$api_port" || return
+  mobile_reverse_port "$adb" "$serial" "$web_port" || return
+  printf 'USB API forwarded: http://127.0.0.1:%s (deployment config; no URL entry on Login).\n' "$api_port"
   printf 'Backend must already be running on this computer. Web/email origin must match PBL6_PUBLIC_WEB_URL.\n'
 }
+mobile_watch_mode() {
+  local mode="${MOBILE_NO_WATCH:-auto}" limit
+  case "$mode" in
+    auto)
+      if [[ -r /proc/sys/fs/inotify/max_user_watches ]]; then
+        read -r limit < /proc/sys/fs/inotify/max_user_watches
+        if [[ "$limit" =~ ^[0-9]+$ ]] && (( limit < 262144 )); then mode=1; else mode=0; fi
+      else mode=0; fi
+      ;;
+    0|1) ;;
+    *) error 'MOBILE_NO_WATCH must be auto, 0 or 1.'; return 1;;
+  esac
+  if [[ "$mode" == 1 ]]; then
+    export CI=1
+    printf 'Mobile: file watching disabled to avoid Linux inotify exhaustion. Restart Metro after code edits.\n'
+    printf 'For Fast Refresh, raise inotify limits; see mobile/README.md. MOBILE_NO_WATCH=0 forces watch mode.\n'
+  fi
+}
+mobile_lan_host() {
+  node -e '
+    try {
+      const url = new URL(process.argv[1]);
+      const [a, b] = url.hostname.split(".").map(Number);
+      if (!/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname) ||
+          !(a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168)) process.exit(1);
+      console.log(url.hostname);
+    } catch { process.exit(1); }
+  ' "$1"
+}
 mobile_run() (
-  local mode="$1" port adb serial app_id installed
+  local mode="$1" port adb serial app_id installed api_port web_port
+  local public_web_url lan_host metro_location=--localhost
   mobile_ready || return
-  port="$(mobile_port)" || return
-  mobile_port_free "$port" || return
+  mobile_watch_mode || return
   cd -- "$ROOT/mobile" || return
+  public_web_url="$(config_value PBL6_PUBLIC_WEB_URL '')" || return
+  lan_host="$(mobile_lan_host "$public_web_url")" || lan_host=""
+  if [[ "$mode" == lan ]]; then
+    port="$(mobile_port)" || return
+    mobile_port_free "$port" || return
+    [[ -n "$lan_host" ]] || { error 'Set PBL6_PUBLIC_WEB_URL to the LAN URL of this computer in the root .env.'; return 1; }
+    export EXPO_PUBLIC_API_BASE_URL="${EXPO_PUBLIC_API_BASE_URL:-$public_web_url}"
+    export EXPO_PUBLIC_WEB_URL="${EXPO_PUBLIC_WEB_URL:-$public_web_url}"
+    export REACT_NATIVE_PACKAGER_HOSTNAME="$lan_host"
+    printf '\nWi-Fi server: %s\nAndroid Dev Settings → Debug server host & port for device: %s:%s\n' "$EXPO_PUBLIC_API_BASE_URL" "$lan_host" "$port"
+    printf 'Open the installed PBL6 debug app, set the host above and reload. Keep Metro running.\n'
+    npx --no-install expo start --lan --port "$port"
+    return
+  fi
   if [[ "$mode" == qr ]]; then
+    port="$(mobile_port)" || return
+    mobile_port_free "$port" || return
+    export EXPO_PUBLIC_LAN_WEB_PORT
+    EXPO_PUBLIC_LAN_WEB_PORT="$(port_value FRONTEND_PORT 8080)" || return
+    if [[ -z "${EXPO_PUBLIC_WEB_URL:-}" ]]; then
+      [[ -z "$public_web_url" ]] || export EXPO_PUBLIC_WEB_URL="$public_web_url"
+    fi
     printf '\nQR / Expo Go: install an SDK-compatible Expo Go client on Android.\n'
     printf 'Connect the phone and computer to the same Wi-Fi, then scan the QR code.\n'
     printf 'This opens the mobile UI inside Expo Go; it does not install a standalone APK.\n'
-    printf 'Login requires a LAN-reachable backend URL, not the phone localhost. See docs/network-setup.md.\n'
-    printf 'Save code to refresh; press r to reload. Ctrl+C stops Metro.\n\n'
+    printf 'The app uses the Expo host and web port %s for its API unless EXPO_PUBLIC_API_BASE_URL is set.\n' "$EXPO_PUBLIC_LAN_WEB_PORT"
+    if [[ "${CI:-}" == 1 ]]; then
+      printf 'No-watch mode: restart Metro after code edits. Ctrl+C stops Metro.\n\n'
+    else printf 'Save code to refresh; press r to reload. Ctrl+C stops Metro.\n\n'; fi
     npx --no-install expo start --go --lan --port "$port"
     return
   fi
   adb="$(mobile_adb)" || return
   serial="$(mobile_device "$adb")" || return
+  app_id="$(node -p 'JSON.parse(require("node:fs").readFileSync("app.json", "utf8")).expo.android.package')" || return
+  [[ "$app_id" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || { error 'Invalid Android package in mobile/app.json.'; return 1; }
+  if [[ "$mode" == usb-update ]]; then
+    installed="$("$adb" -s "$serial" shell pm path "$app_id")" || return
+    [[ "$installed" == *package:* ]] || { error 'PBL6 app is not installed. Use --mobile-usb to build and install it first.'; return 1; }
+  fi
+  api_port="$(port_value BACKEND_PORT 8000)" || return
+  web_port="$(port_value FRONTEND_PORT 8080)" || return
+  [[ "$api_port" != "$web_port" ]] || { error 'Backend and frontend ports must differ.'; return 1; }
+  port="$(mobile_usb_port "$adb" "$serial" "$mode" "$app_id" "$api_port" "$web_port")" || return
+  mobile_usb_forward "$adb" "$serial" "$api_port" "$web_port" || return
+  printf 'USB Metro port: %s\n' "$port"
+  export REACT_NATIVE_PACKAGER_HOSTNAME=127.0.0.1
+  if [[ -n "$lan_host" ]]; then
+    export EXPO_PUBLIC_API_BASE_URL="${EXPO_PUBLIC_API_BASE_URL:-$public_web_url}"
+    export EXPO_PUBLIC_WEB_URL="${EXPO_PUBLIC_WEB_URL:-$public_web_url}"
+    export REACT_NATIVE_PACKAGER_HOSTNAME="$lan_host"
+    metro_location=--lan
+    printf 'The debug app uses Wi-Fi API %s. Metro Wi-Fi address: %s:%s\n' "$EXPO_PUBLIC_API_BASE_URL" "$lan_host" "$port"
+  fi
   if [[ "$mode" == usb-install ]]; then
     need java || { error 'Install a JDK and configure Android SDK in Android Studio before building.'; return 1; }
     printf '\nBuild and install/update the Android debug app on %s.\n' "$serial"
     printf 'Android SDK and a JDK are required. Metro stays running after installation.\n'
     printf 'Use this again after native dependency or app configuration changes.\n\n'
-    mobile_usb_forward "$adb" "$serial" "$port" || return
     ANDROID_SERIAL="$serial" npx --no-install expo run:android --device "$serial" --port "$port"
   elif [[ "$mode" == usb-update ]]; then
-    app_id="$(node -p 'JSON.parse(require("node:fs").readFileSync("app.json", "utf8")).expo.android.package')" || return
-    [[ "$app_id" =~ ^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$ ]] || { error 'Invalid Android package in mobile/app.json.'; return 1; }
-    installed="$("$adb" -s "$serial" shell pm path "$app_id")" || return
-    [[ "$installed" == *package:* ]] || { error 'PBL6 app is not installed. Use --mobile-usb to build and install it first.'; return 1; }
-    mobile_usb_forward "$adb" "$serial" "$port" || return
     printf '\nUSB JavaScript update on %s (no APK rebuild).\n' "$serial"
-    printf 'When Metro is ready, open the installed PBL6 app on your phone; press r to reload.\n'
+    printf 'When Metro is ready, open the installed PBL6 app on your phone.\n'
+    if [[ "${CI:-}" == 1 ]]; then printf 'No-watch mode: restart Metro after code edits.\n';
+    else printf 'Press r to reload.\n'; fi
     printf 'This requires the debug app installed with --mobile-usb. Native changes require another build.\n'
-    printf 'Use the same MOBILE_PORT as the original USB build; rebuild if the app points to a different port.\n'
     printf 'Ctrl+C stops Metro.\n\n'
-    ANDROID_SERIAL="$serial" npx --no-install expo start --localhost --port "$port"
+    ANDROID_SERIAL="$serial" npx --no-install expo start "$metro_location" --port "$port"
   else
     error 'Unknown mobile action.'; return 1
   fi
@@ -335,6 +455,7 @@ PBL6 MOBILE - Metro runs independently; login requires a backend
 [1] QR: open / update UI in Expo Go (same Wi-Fi)
 [2] USB: build and install / update Android debug app
 [3] USB: update JavaScript in installed debug app (no rebuild)
+[4] Wi-Fi: run the installed Android debug app without USB
 [0] Back / exit
 MOBILE
     read -r -p 'Mobile action [1]: ' choice || return 0
@@ -342,6 +463,7 @@ MOBILE
       1|'') mobile_run qr; return $?;;
       2) mobile_run usb-install; return $?;;
       3) mobile_run usb-update; return $?;;
+      4) mobile_run lan; return $?;;
       0) return 0;;
       *) error 'Invalid mobile action.';;
     esac
@@ -370,9 +492,13 @@ Direct commands:
   --mobile-qr       Open/update UI via Expo Go QR on the same Wi-Fi
   --mobile-usb      Build and install/update Android debug app via USB
   --mobile-usb-update  Serve JavaScript to an installed debug app via USB
+  --mobile-lan      Serve JavaScript to an installed debug app via Wi-Fi
   --help            Show this help
-Mobile requires Node.js 22.13+. USB requires ADB; building also needs Android SDK/JDK.
-MOBILE_PORT defaults to 8081 (example: MOBILE_PORT=8082 ./run.sh --mobile-qr).
+Mobile requires Node.js 22.13+ (automatically uses installed nvm Node 22 if needed). USB requires ADB; building also needs Android SDK/JDK.
+MOBILE_PORT overrides the Metro port. QR defaults to 8081. USB prefers the installed
+app port when available. USB install can select a free fallback from 8081 to 8090.
+MOBILE_NO_WATCH=auto (default) uses a no-watch fallback on low-inotify Linux systems;
+set 1 to disable watching, or 0 to force Fast Refresh after fixing system limits.
 LAN / Jetson / mobile IP setup: docs/network-setup.md.
 Without an option, display the interactive management menu.
 HELP
@@ -395,6 +521,7 @@ dispatch() {
     --mobile-qr) mobile_run qr;;
     --mobile-usb) mobile_run usb-install;;
     --mobile-usb-update) mobile_run usb-update;;
+    --mobile-lan) mobile_run lan;;
     --help|-h) help_text;; *) error 'Unknown option. Use --help.'; return 1;;
   esac
 }

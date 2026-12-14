@@ -1,20 +1,20 @@
 import React, { useState } from "react";
 import { View } from "react-native";
-import { events } from "../../data/demo";
+import { useRobot } from "../../contexts/RobotContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { Badge, Label, Row, SectionCard, Segments } from "../common/UI";
+import { Label, Row, SectionCard, Segments } from "../common/UI";
 export function EventTimeline({
   filterable = false,
 }: {
   filterable?: boolean;
 }) {
+  const events = useRobot().snapshot?.events ?? [];
   const { colors } = useTheme();
   const [filter, setFilter] = useState("All");
   return (
     <SectionCard
       title={filterable ? "AI Events Timeline" : "Recent Alerts & Events"}
       icon="notifications-outline"
-      aside={<Badge>DEMO events</Badge>}
     >
       {filterable && (
         <Segments
@@ -23,6 +23,7 @@ export function EventTimeline({
           onChange={setFilter}
         />
       )}
+      {!events.length && <Label muted>No recent events.</Label>}
       {events
         .filter(
           (e) =>

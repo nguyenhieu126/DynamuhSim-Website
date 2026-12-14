@@ -247,7 +247,8 @@ export const liveProvider: RobotDataProvider = {
       if (!response.ok) throw new Error("Unavailable");
       const result = await response.json();
       return { acknowledged: false, simulated: false,
-        message: `STOP NOT ACKNOWLEDGED: ${typeof result.message === "string" ? result.message : "Physical STOP unconfirmed."}` };
+        delivered: result.delivered === true,
+        message: typeof result.message === "string" ? result.message : "Physical STOP unconfirmed." };
     } catch {
       throw new Error("STOP NOT ACKNOWLEDGED: backend unavailable; use physical emergency stop.");
     }

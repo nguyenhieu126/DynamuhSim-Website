@@ -39,8 +39,9 @@ class OperatorControl:
             self.sessions[session]=(csrf,now+300)
             return session,csrf
 
-    def authorize(self,request):
-        session=request.cookies.get('pbl6_operator','')
+    def authorize(self,request,session=None):
+        if session is None:
+            session=request.cookies.get('pbl6_operator','')
         csrf=request.headers.get('x-csrf-token','')
         origin=request.headers.get('origin')
         with self.lock:
@@ -56,7 +57,13 @@ class OperatorControl:
             raise HTTPException(423,'Live control disabled by backend operator gate')
         snap=self.bridge.snapshot()
         if not snap.status.hardwareConnected or not snap.control.ready:
-            raise HTTPException(423,'Bridge/device/control readiness unavailable')
+            blockers = [
+                f"{name}: {sensor.reason}"
+                for name in ('diagnostics', 'imu', 'encoders')
+                if (sensor := snap.sensors.get(name)) is not None and not sensor.valid
+            ]
+            reason = '; '.join(blockers) or snap.bridge.error or snap.control.reason
+            raise HTTPException(423, f"Control not ready: {reason}")
 
     def claim(self,session,source):
         self.gate()

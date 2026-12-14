@@ -15,32 +15,36 @@ export function useManualControl(speed: number) {
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
   moveRef.current = move;
+  const enabled = canOperate && owner === "manual" && (mode === "demo" ||
+    (authenticated && snapshot?.status.controlVerified === true && snapshot.status.ownership === "manual"));
   const release = useCallback(() => {
+    if (held.current === null) return;
     held.current = null;
     setActive(null);
     halt();
   }, [halt]);
   const press = useCallback(
     (key: Direction) => {
-      if (!canOperate || owner !== "manual" || (mode === "live" && (!authenticated || !snapshot?.status.controlVerified))) return;
+      if (!enabled) return;
       held.current = key;
       setActive(key);
     },
-    [mode, owner, authenticated, snapshot?.status.controlVerified, canOperate],
+    [enabled],
   );
   const pressRef = useRef(press);
   pressRef.current = press;
   useEffect(() => {
     const editable = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
-      (["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(target.tagName) ||
+      (["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) ||
         target.isContentEditable);
     const down = (event: KeyboardEvent) => {
       if (
         editable(event.target) ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey
+        event.altKey ||
+        event.repeat
       )
         return;
       const key = event.key.toLowerCase();
@@ -55,46 +59,51 @@ export function useManualControl(speed: number) {
     const hidden = () => {
       if (document.hidden) release();
     };
+    const pointerReleased = () => {
+      if (held.current !== null) release();
+    };
     document.addEventListener("keydown", down);
     document.addEventListener("keyup", up);
     window.addEventListener("blur", release);
     document.addEventListener("visibilitychange", hidden);
-    window.addEventListener("pointerup", release);
-    window.addEventListener("pointercancel", release);
+    window.addEventListener("pointerup", pointerReleased);
+    window.addEventListener("pointercancel", pointerReleased);
     return () => {
       document.removeEventListener("keydown", down);
       document.removeEventListener("keyup", up);
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);
-      window.removeEventListener("pointerup", release);
-      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("pointerup", pointerReleased);
+      window.removeEventListener("pointercancel", pointerReleased);
       release();
     };
   }, [release]);
   useEffect(() => {
     held.current = null;
     setActive(null);
-    if (!canOperate || owner !== "manual") release();
-  }, [mode, owner, canOperate, release]);
+  }, [mode, owner, canOperate]);
+  const liveVx = Math.min(snapshot?.control?.limits?.[0] ?? 0, 0.20);
+  const liveVy = Math.min(snapshot?.control?.limits?.[1] ?? 0, 0.15);
+  const liveWz = Math.min(snapshot?.control?.limits?.[2] ?? 0, 0.80);
   useEffect(() => {
     const tick = () => {
       const key = held.current;
       if (key) {
         const [x, y, z] = directions[key];
         moveRef.current({
-          vx: (x * (mode === "demo" ? 0.8 : 0.20) * speed) / 100,
-          vy: (y * (mode === "demo" ? 0.8 : 0.15) * speed) / 100,
-          wz: (z * (mode === "demo" ? 1 : 0.80) * speed) / 100,
+          vx: (x * (mode === "demo" ? 0.8 : liveVx) * speed) / 100,
+          vy: (y * (mode === "demo" ? 0.8 : liveVy) * speed) / 100,
+          wz: (z * (mode === "demo" ? 1 : liveWz) * speed) / 100,
         });
       }
     };
     const timer = window.setInterval(tick, 100);
     return () => window.clearInterval(timer);
-  }, [speed, mode]);
+  }, [speed, mode, liveVx, liveVy, liveWz]);
   return {
     active,
     press,
     release,
-    enabled: canOperate && owner === "manual" && (mode === "demo" || (authenticated && !!snapshot?.status.controlVerified)),
+    enabled,
   };
 }

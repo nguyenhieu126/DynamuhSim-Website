@@ -13,7 +13,6 @@ export const dark = {
   green: "#32d4a0",
   amber: "#fbbf24",
   white: "#ffffff",
-  demo: "#20123e",
 };
 export type Palette = typeof dark;
 export const light: Palette = {
@@ -30,7 +29,6 @@ export const light: Palette = {
   red: "#c62836",
   green: "#087e5c",
   amber: "#956000",
-  demo: "#eee5ff",
 };
 export const fonts = {
   regular: "Inter_400Regular",

@@ -3,6 +3,7 @@ import { test, expect } from '@playwright/test';
 // Fake ROS/HTTP integration only. Account authorization is tested separately
 // against isolated PostgreSQL; never connect these fixtures to a robot.
 test.beforeEach(async ({ page }) => {
+  await page.route('**/api/control/**', route => route.fulfill({status:501,json:{detail:'Unhandled test control request'}}));
   await page.route('**/api/auth/me', route => route.fulfill({json:{id:'test-admin',email:'admin@example.com',full_name:'Hardware Test Admin',role:'ADMIN',permissions:['view_data','operate_robot','edit_settings','manage_users','emergency_stop']}}));
   await page.route('**/api/settings', route => route.fulfill({json:{robotName:'PBL6-01',language:'English',maxSpeed:.8,maxAcceleration:.5,wheelRadius:.048,robotLength:.32,robotWidth:.3,commandTimeout:.5,watchdogTimeout:.8,safetySpeed:.3,imuRate:50,lidarRate:10,cameraFps:30,aiModel:'YOLOv8 (Human Detection)',confidence:.5,tracking:true,prediction:true,autoStop:true}}));
 });
@@ -33,7 +34,8 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   await page.goto('/');
   await expect(page.locator('.metric').nth(1)).toContainText('N/A');
   await expect(page.locator('canvas')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Auto',exact:true})).toBeEnabled();
   for(const [name,url] of [['Manual Control','/manual-control'],['Mapping & Navigation','/mapping-navigation'],['AI Monitoring','/ai-monitoring'],['Sensors & Telemetry','/sensors-telemetry'],['Settings','/settings']]) {
     await page.getByRole('link',{name,exact:true}).click();await expect(page).toHaveURL(new RegExp(url+'$'));
     if(name==='Manual Control') await expect(page.getByRole('button',{name:'Acquire live manual control'})).toBeDisabled();
@@ -44,9 +46,9 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   current={...current,source:'unavailable',telemetry:null,status:{...current.status,state:'OFFLINE',hardwareConnected:false,rosConnected:false},bridge:{...current.bridge,connected:false,error:'Jetson disconnected'}};
   await expect(page.getByRole('alert')).toContainText('Jetson disconnected');
   current=frame();
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'STOP',exact:true}).click();
-  await expect(page.getByRole('alert').filter({hasText:'STOP NOT ACKNOWLEDGED'})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText:/Physical STOP unconfirmed|STOP NOT ACKNOWLEDGED/i})).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -56,6 +58,7 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   current.status.controlVerified=true;
   const commands=[], releases=[];
   let disconnect=()=>{}, connections=0;
+  let rejectHeartbeat=false;
   await page.route('**/api/robot/telemetry',r=>r.fulfill({json:{...current,timestamp:new Date().toISOString()}}));
   await page.routeWebSocket('**/ws/telemetry',ws=>{
     connections++;
@@ -65,9 +68,17 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   });
   await page.route('**/api/control/session',r=>r.fulfill({json:{authenticated:true,csrf:'test-csrf',expiresIn:300}}));
   await page.route('**/api/control/claim',r=>{
-    current.status.ownership='manual';current.control.state='MANUAL';return r.fulfill({json:{acquired:true,source:'manual'}});
+    const {source}=r.request().postDataJSON();
+    return new Promise(resolve => setTimeout(resolve, 900)).then(() => {
+      current.status.ownership=source;
+      current.control.state=source==='manual' ? 'MANUAL' : 'AUTONOMOUS';
+      current.telemetry.navigation.goalSubmissionEnabled=source==='autonomous';
+      return r.fulfill({json:{acquired:true,source}});
+    });
   });
-  await page.route('**/api/control/heartbeat',r=>r.fulfill({json:{accepted:true}}));
+  await page.route('**/api/control/heartbeat',r=>rejectHeartbeat
+    ? r.fulfill({status:423,json:{detail:'Control not ready: imu: Stale data'}})
+    : r.fulfill({json:{accepted:true}}));
   await page.route('**/api/control/command',r=>{commands.push(r.request().postDataJSON());return r.fulfill({json:{accepted:true}});});
   await page.route('**/api/control/release',r=>{
     releases.push(1);current.status.ownership=null;current.control.state='STOPPED';return r.fulfill({json:{requested:true,acknowledged:false}});
@@ -76,8 +87,14 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   const acquire=page.getByRole('button',{name:'Acquire live manual control',exact:true});
   await expect(page.getByLabel('Operator key',{exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Authenticate operator',exact:true})).toHaveCount(0);
-  await expect(acquire).toBeEnabled();await acquire.click();
+  await expect(acquire).toBeDisabled();
+  await page.getByRole('button',{name:'Manual',exact:true}).click();
+  await expect(page).toHaveURL(/\/manual-control$/);
+  await expect(page.getByRole('button',{name:'Manual',exact:true})).toHaveAttribute('aria-pressed','true');
   const forward=page.getByRole('button',{name:'Forward (W)',exact:true});
+  await expect(forward).toBeDisabled();
+  await expect(acquire).toBeEnabled();
+  await acquire.click();
   await expect(forward).toBeEnabled();
   const position=await forward.boundingBox();
   await page.mouse.move(position.x+position.width/2,position.y+position.height/2);
@@ -86,7 +103,7 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await page.mouse.up();
   await expect.poll(()=>releases.length).toBeGreaterThan(0);
   await expect(forward).toBeDisabled();
-  expect(commands.every(c=>Math.abs(c.vx)<=.20&&Math.abs(c.vy)<=.15&&Math.abs(c.wz)<=.80)).toBe(true);
+  expect(commands.every(c=>Math.abs(c.vx)<=.10&&Math.abs(c.vy)<=.10&&Math.abs(c.wz)<=.30)).toBe(true);
   expect(commands.every(c=>Number.isInteger(c.sequence)&&Number.isFinite(c.issuedAtMs))).toBe(true);
   await acquire.click();await expect(forward).toBeEnabled();
   disconnect();
@@ -94,6 +111,37 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await expect.poll(()=>connections).toBeGreaterThan(1);
   await expect(forward).toBeDisabled();
   await expect(acquire).toBeEnabled();
+  await acquire.click();
+  await expect(forward).toBeEnabled();
+  await forward.focus();
+  const previousCommands=commands.length;
+  await page.keyboard.down('w');
+  await expect.poll(()=>commands.length).toBeGreaterThan(previousCommands);
+  await page.keyboard.up('w');
+  await expect(forward).toBeDisabled();
+  await acquire.click();
+  await expect(forward).toBeEnabled();
+  rejectHeartbeat=true;
+  const alert=page.getByRole('alert').filter({hasText:'imu: Stale data'});
+  await expect(alert).toBeVisible();
+  await expect(forward).toBeDisabled();
+  await expect.poll(()=>releases.length).toBeGreaterThan(3);
+  await expect(alert).toBeVisible();
+  rejectHeartbeat=false;
+  await page.getByRole('button',{name:'Auto',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Auto',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page).toHaveURL(/\/manual-control$/);
+  await expect(forward).toBeDisabled();
+  await expect(acquire).toBeDisabled();
+  await page.getByRole('link',{name:'Mapping & Navigation',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeDisabled();
+  await page.getByRole('button',{name:'Acquire autonomous control'}).click();
+  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeEnabled();
+  await page.getByRole('button',{name:'Manual',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Manual',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page).toHaveURL(/\/mapping-navigation$/);
+  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeDisabled();
+  await expect(page.getByLabel('X (m)',{exact:true})).toBeDisabled();
 });
 
 test('live camera streams frames without HTTP image requests or reconnecting on telemetry', async ({page}) => {

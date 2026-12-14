@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useSyncExternalS
 import { AppState } from "react-native";
 import { api } from "../services/apiClient";
 import { AuthSession } from "../services/authSession";
-import { loadBackendUrl, saveBackendUrl, secureSession } from "../services/secureSession";
+import { loadBackendUrl, secureSession } from "../services/secureSession";
 import { normalizeBaseUrl } from "../services/authValidation";
 import { can, mayManageUsers, type Permission } from "../types/auth";
 const session = new AuthSession(api, secureSession);
@@ -29,10 +29,7 @@ function useAuthValue() {
   return { ...state, baseUrl, can: (permission: Permission) => can(state.user, permission), isAdmin: mayManageUsers(state.user),
     login: (email: string, password: string) => session.login(email, password), logout: () => session.logout(), retry: () => session.restore(),
     subscribeRevocation: session.subscribeRevocation,
-    configure: async (value: string) => {
-      const base = normalizeBaseUrl(value, __DEV__);
-      if (base !== baseUrl) { await session.logout(); await saveBackendUrl(base); api.configure(base); setBaseUrl(base); }
-    },
+
   };
 }
 const Context = createContext<ReturnType<typeof useAuthValue> | null>(null);

@@ -17,7 +17,7 @@ import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
 import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
-  const { mode, telemetry: t, owner, claim, snapshot, canOperate } = useRobot();
+  const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
   const [view, setView] = useState("map");
   const [goal, setGoal] = useState<RobotPose>({ x: 7.5, y: 4.2, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
@@ -25,16 +25,12 @@ export default function MappingNavigation() {
   useEffect(() => {
     if (!canOperate || mode !== "demo" || owner !== "autonomous") setStaged(null);
   }, [mode, owner, canOperate]);
-  useEffect(
-    () => () => {
-      claim(null);
-    },
-    [],
-  );
+  const canEditGoal = canOperate && selectedDriveMode === "autonomous" && owner === "autonomous" &&
+    (mode === "demo" || (snapshot?.status.ownership === "autonomous" && t?.navigation.goalSubmissionEnabled === true));
   const start = () => {
     if (!canOperate) return;
     if (mode === "live") {
-      if (owner !== "autonomous" || !t?.navigation.goalSubmissionEnabled) return;
+      if (!canEditGoal) return;
       void operatorControl.goal(goal).then(result=>setFeedback(result.message)).catch(e=>setFeedback(String(e)));
       return;
     }
@@ -225,16 +221,16 @@ export default function MappingNavigation() {
                     onChange={(e) =>
                       setGoal({ ...goal, [k]: e.target.valueAsNumber })
                     }
-                    disabled={!canOperate || (mode !== "demo" && !t?.navigation.goalSubmissionEnabled)}
+                    disabled={!canEditGoal}
                   />
                 </label>
               ))}
             </div>
-            {mode === "live" && <Button disabled={!canOperate || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
+            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || snapshot?.status.ownership === "manual" || !snapshot?.status.controlVerified} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
             <div className="button-row">
               <Button
                 variant="primary"
-                disabled={!canOperate || (mode === "demo" ? owner === "manual" : owner !== "autonomous" || !t?.navigation.goalSubmissionEnabled)}
+                disabled={!canEditGoal}
                 onClick={start}
               >
                 <Play size={16} />

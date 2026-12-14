@@ -35,9 +35,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
         async def poll():
+            loop = asyncio.get_running_loop()
             while True:
+                started = loop.time()
                 await asyncio.to_thread(robot.poll)
-                await asyncio.sleep(config.bridge_poll_interval)
+                await asyncio.sleep(max(0, config.bridge_poll_interval - (loop.time() - started)))
         async def watchdog():
             while True:
                 await asyncio.to_thread(control.expire)

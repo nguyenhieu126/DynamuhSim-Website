@@ -1,12 +1,28 @@
 import asyncio
+import logging
 from typing import Literal
+from urllib.error import HTTPError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 from app.schemas.robot import Model
-from app.api.auth import CurrentUser, require_user, check_origin, digest, session_token
+from app.api.auth import CurrentUser, require_user, check_origin, digest, native_client, session_token
 from app.core.permissions import Permission, permits
 
 router=APIRouter(prefix='/api')
+
+
+def operator_key(request: Request) -> str:
+    if native_client(request):
+        return request.headers.get("x-pbl6-control-session", "")
+    return request.cookies.get("pbl6_operator", "")
+
+
+def authorize_control(request: Request):
+    control = request.app.state.control
+    key = control.authorize(request, operator_key(request))
+    if native_client(request) and not control.authority.valid(key, digest(session_token(request))):
+        raise HTTPException(401, "Control authority expired; acquire control again.")
+    return key
 
 
 def require_operator(request: Request, user: CurrentUser = Depends(require_user)):
@@ -14,20 +30,20 @@ def require_operator(request: Request, user: CurrentUser = Depends(require_user)
         raise HTTPException(403, "This account cannot operate the robot.")
     # CSRF and the short-lived control session remain separate. Bind the
     # short-lived operator session to the authenticated database session.
-    cookie = request.cookies.get("pbl6_operator")
-    if cookie and request.url.path != "/api/control/session":
+    key = operator_key(request)
+    if key and request.url.path != "/api/control/session":
         expected = (user.id, request.state.auth_session_id)
-        if request.app.state.control.account_sessions.get(cookie) != expected:
+        if request.app.state.control.account_sessions.get(key) != expected:
             raise HTTPException(401, "Acquire a new operator session for this account.")
         if request.url.path == "/api/control/claim":
-            request.app.state.control.authority.remember(cookie, user.id, request.state.auth_session_id,
+            request.app.state.control.authority.remember(key, user.id, request.state.auth_session_id,
                 digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     return user
 
 
 def require_motion_authority(request: Request):
     control = request.app.state.control
-    key = control.authorize(request)
+    key = authorize_control(request)
     if not control.authority.valid(key, digest(session_token(request))):
         control.revoke_sessions({key})
         raise HTTPException(401, "Control authority expired; acquire control again.")
@@ -59,9 +75,22 @@ class Goal(Model):
 async def invoke(method,*args):
     try:
         return await asyncio.to_thread(method,*args)
-    except HTTPException:
+    except HTTPException as error:
+        if error.status_code == 423:
+            logging.getLogger(__name__).warning("Control %s locked: %s", method.__name__, error.detail)
         raise
+    except HTTPError as error:
+        logging.getLogger(__name__).warning("Jetson rejected control %s (HTTP %s)", method.__name__, error.code)
+        detail = {
+            422: 'Jetson rejected the command deadline or sequence',
+            423: 'Jetson reports control locked or ownership expired',
+            429: 'Jetson bridge request limit reached',
+        }.get(error.code)
+        if detail:
+            raise HTTPException(error.code, detail) from error
+        raise HTTPException(503, f'Jetson operation unavailable (upstream HTTP {error.code})') from error
     except Exception as error:
+        logging.getLogger(__name__).warning("Jetson control %s failed (%s)", method.__name__, type(error).__name__)
         raise HTTPException(503,'Jetson operation unavailable; ownership must be reacquired') from error
 
 
@@ -72,6 +101,8 @@ def login(request:Request,response:Response, actor:CurrentUser=Depends(require_o
     request.app.state.control.account_sessions[session] = (actor.id, request.state.auth_session_id)
     request.app.state.control.authority.remember(session, actor.id, request.state.auth_session_id,
         digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
+    if native_client(request):
+        return {'authenticated':True,'csrf':csrf,'expiresIn':300,'controlSession':session}
     response.set_cookie('pbl6_operator',session,httponly=True,samesite='strict',secure=request.app.state.settings.secure_cookies,max_age=300,path='/api/control')
     return {'authenticated':True,'csrf':csrf,'expiresIn':300}
 
@@ -79,25 +110,25 @@ def login(request:Request,response:Response, actor:CurrentUser=Depends(require_o
 @router.post('/control/claim', dependencies=[Depends(require_operator)])
 async def claim(body:Claim,request:Request):
     c=request.app.state.control
-    return await invoke(c.claim,c.authorize(request),body.source)
+    return await invoke(c.claim,authorize_control(request),body.source)
 
 
-@router.post('/control/command', dependencies=[Depends(require_motion_authority)])
-async def command(body:Command,request:Request):
+@router.post('/control/command')
+async def command(body:Command,request:Request, session: str = Depends(require_motion_authority)):
     c=request.app.state.control
-    return await invoke(c.command,c.authorize(request),body)
+    return await invoke(c.command,session,body)
 
 
-@router.post('/control/heartbeat', dependencies=[Depends(require_motion_authority)])
-async def heartbeat(body:Heartbeat,request:Request):
+@router.post('/control/heartbeat')
+async def heartbeat(body:Heartbeat,request:Request, session: str = Depends(require_motion_authority)):
     c=request.app.state.control
-    return await invoke(c.command,c.authorize(request),body,True)
+    return await invoke(c.command,session,body,True)
 
 
 @router.post('/control/release')
 async def release(request:Request):
     c=request.app.state.control
-    session=c.authorize(request)
+    session=authorize_control(request)
     if c.owner==session:
         return await invoke(c.stop)
     return {'released':True}
@@ -106,13 +137,13 @@ async def release(request:Request):
 @router.post('/control/goal', dependencies=[Depends(require_operator)])
 async def goal(body:Goal,request:Request):
     c=request.app.state.control
-    return await invoke(c.goal,c.authorize(request),body)
+    return await invoke(c.goal,authorize_control(request),body)
 
 
 @router.post('/control/cancel-goal')
 async def cancel(request:Request):
     c=request.app.state.control
-    c.authorize(request)
+    authorize_control(request)
     return await invoke(c.stop)
 
 

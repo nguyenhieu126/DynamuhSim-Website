@@ -1,14 +1,6 @@
-# PBL6 Mobile — authentication and robot DEMO
+# PBL6 Mobile
 
-A React Native + Expo Router application with real FastAPI authentication and
-ADMIN user management, plus the existing local robot DEMO. Native components,
-StyleSheet, SVG, local assets and five-item navigation are preserved. The approved
-backend native-session addition shares website users/sessions without migrations;
-frontend source, Docker configuration and robot integrations are unchanged.
-
-Connection setup, exact APIs, storage/security, roles and Android acceptance:
-[AUTHENTICATION.md](AUTHENTICATION.md). Accounts require the reachable backend;
-robot telemetry and movement remain local previews with no physical commands.
+React Native and Expo Router app with FastAPI authentication, Admin user management and live robot monitoring. Configure the backend following [AUTHENTICATION.md](AUTHENTICATION.md).
 
 ## Run on Android
 
@@ -36,36 +28,14 @@ configure EAS and verify the application on physical Android hardware first.
 
 Home → Dashboard; Control → Manual Control; Map → Mapping & Navigation;
 AI → AI Monitoring; More → Profile / Sensors & Telemetry / Settings, plus Manage Users for ADMIN.
-There is one shared bottom bar on every route. Android stacks provide Back
-navigation; tabs use history. More also includes a local state simulator for all
-seven backend robot states. No selection grants physical control authority.
+There is one shared bottom bar on authenticated routes.
 
-## DEMO interactions and safety
+## Live robot data
 
-- Default source is DEMO; every camera, chart, map and fixture is labeled.
-- Enable demo control before using the joystick/directional buttons. Motion is
-  normalized and scaled by the speed slider. Rotate and strafe are supported.
-- Release/cancel, route change, backgrounding, authority/source change, and a fixed
-  500 ms local command watchdog clear motion. Leaving Control revokes authority;
-  returning never automatically resumes. Holding a direction refreshes only local
-  state. A stationary drag times out safely until another gesture update.
-- STOP clears **local** motion and authority. The message states that no physical
-  STOP was sent. There is no physical acknowledgment or automatic resume.
-- Live is a disconnected preview state. Its physical controls are disabled.
-- Map preview/save/load, tracks, camera modes and chart filters act locally.
-- Camera depth and SVG maps are illustrative, not inferred from the RGB pictures.
-- Local settings/theme persist using AsyncStorage; authentication credentials use
-  SecureStore. Login configures the public API origin; Settings shows that origin
-  and Test Connection probes only API health. Calibration remains unavailable.
-- Authenticated routes require verified server sessions. Settings writes are ADMIN-only;
-  OPERATOR/VIEWER can read them and choose their own appearance. Logout, invalid
-  session and permission changes also revoke local DEMO movement authority.
-- Safety/motion/AI values in Settings are preview preferences. Saving does not
-  configure hardware or change the fixed local watchdog. Languages other than
-  English are preferences for a future translation task, not translated UI.
-
-Physical E-stop, motor watchdog, command arbitration and acknowledgment protocols
-must be independently implemented and verified before allowing physical movement.
+- The app reads authenticated snapshots from `/api/robot/telemetry`. If the backend is unreachable or provides no live snapshot, robot readings display as unavailable.
+- Camera previews use authenticated JPEG frames. The map renders the occupancy grid received from the backend.
+- Manual driving and navigation commands are unavailable in the mobile app. STOP requires the account permission and a connected bridge. The app displays the backend response and does not infer physical acknowledgment.
+- Settings are saved as on-device preferences. Saving them does not configure the robot.
 
 ## Checks
 
@@ -97,40 +67,45 @@ the inconsistent Sensors/Settings bars in individual screenshots. Touch targets
 are at least 48 dp for primary controls and can make the page taller than tiny
 Stitch buttons. Cards scroll instead of shrinking text to fit a screenshot.
 
-Only local project logo and camera reference images are copied. The manual camera
-reference supplied by the website is a screenshot of a whole website, so it is
-not used as a native screen or camera panel. The existing corridor scene is used
-as a labeled DEMO preview instead. AI likewise reuses the existing local camera
-scene, which differs from the remote laboratory photograph in Stitch. No external
-photos were downloaded and no artwork was generated. Maps/charts/depth are native
-SVG visualizations based on the reference, not camera measurements.
-
 ## Files
 
-- `app/`: Expo Router entry, five tab routes plus Sensors and Settings stack routes.
-- `src/screens/`: six screens and the More navigation page.
-- `src/components/`: reusable shell, cards, status, camera, map, chart, sensor,
-  joystick, events and safety controls.
-- `src/theme/`: shared palette, fonts, spacing, radii and typography.
-- `src/contexts/`: persisted theme/settings and safe local control state.
-- `src/services/`: pure control reducer, validation and future provider contract.
-- `src/data/`: typed fixtures; `src/types/`: DTOs mirrored from existing schemas.
-- `tests/`: command authority, release, STOP, reconnect, lifecycle, settings and
-  fixture semantics checks.
+- `app/`: Expo Router routes.
+- `src/screens/` and `src/components/`: app UI.
+- `src/contexts/` and `src/services/`: session, live telemetry and local settings.
+- `tests/`: authentication, permissions and live-data filtering.
 
-## Remaining FastAPI work (separate task)
+The root launcher automatically selects an already installed nvm Node 22 when
+the current Node is too old. Install it once with `nvm install 22`. Selection is
+limited to the mobile subprocess; the shell default and website Node stay unchanged.
 
-Implement a provider for `/api/health`, `/api/robot/status`,
-`/api/robot/telemetry`, `/ws/telemetry`, and `/api/settings`. DTOs retain backend
-field names (`vx/vy/wz`, `yaw` in radians, `FL/FR/RL/RR`, nullable camera URLs, etc.).
-Authentication and ADMIN user management now use the real API (see AUTHENTICATION.md).
-The robot provider still needs reconnect freshness handling, explicit ownership and stale
-state handling. Keep unavailable values N/A and hardware controls disabled until
-physical motion and STOP acknowledgment APIs are verified. Never assume an HTTP
-response means a physical robot has stopped.
+If Metro reports `ENOSPC: System limit for number of file watchers reached`, this
+means Linux's file-watch budget, not necessarily full storage. `metro.config.js`
+excludes generated Android/iOS/build/export trees while retaining Expo defaults.
+After changing Metro config, stop Metro and restart the USB/QR action. A previously
+built APK can be installed with ADB without rebuilding native code.
 
-Detailed results and the acceptance checklist: [VERIFICATION.md](VERIFICATION.md).
 
-Versioned framework references used during implementation:
-[Expo SDK 58](https://docs.expo.dev/versions/v58.0.0/) and
-[Expo Router](https://docs.expo.dev/versions/v58.0.0/sdk/router/).
+The launcher detects low Linux inotify limits and uses Expo CI/no-watch mode so
+the phone can run without administrator access. `MOBILE_NO_WATCH=1` selects this
+explicitly; code edits require restarting Metro. It does not disable authentication
+or change app behavior. After increasing system limits, Fast Refresh is available
+again (`MOBILE_NO_WATCH=0` forces watch mode).
+
+To enable normal file watching on Linux (run yourself with sudo):
+
+```sh
+sudo sysctl -w fs.inotify.max_user_watches=524288 fs.inotify.max_user_instances=1024
+```
+
+Then restart the launcher. These sysctl changes last until reboot; put the same
+settings in a dedicated `/etc/sysctl.d/` file if you want them persistent.
+
+## Sign-in experience
+
+Login only asks for email and password, matching website accounts. Registration
+asks for name, email, password and confirmation, followed by email verification.
+Users do not configure server addresses. API origin is deployment configuration
+EXPO_PUBLIC_API_BASE_URL; a USB debug build defaults to 127.0.0.1:8000 with adb
+reverse. Saved legacy Login URL preferences are ignored. Production builds must
+configure an HTTPS API origin. After changing public environment variables or
+source in no-watch mode, restart Metro and reopen the app.

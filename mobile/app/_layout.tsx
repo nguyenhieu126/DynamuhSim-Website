@@ -16,7 +16,6 @@ import { RobotProvider } from "../src/contexts/RobotContext";
 import {
   AppHeader,
   BottomNavigation,
-  DemoBanner,
   Notice,
 } from "../src/components/common/AppShell";
 export const unstable_settings = { anchor: "(auth)" };
@@ -33,7 +32,7 @@ function Shell() {
       style={{ flex: 1, backgroundColor: colors.background, paddingTop: showApp ? 8 : 0 }}
     >
       <StatusBar style={isDark ? "light" : "dark"} />
-      {showApp && <><AppHeader /><DemoBanner /><Notice /></>}
+      {showApp && <><AppHeader /><Notice /></>}
       <View style={{ flex: 1 }}>
         <Stack
           screenOptions={{

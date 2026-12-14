@@ -24,6 +24,13 @@ class ControlRuntime:
             policy.stop("Navigation readiness lost")
             if self.navigation: self.navigation.cancel()
         state = policy.status()
+        reason = state['reason']
+        if policy.enabled and not state['ready']:
+            blocked = [f"{key}: {snapshot.sensors[key].reason}"
+                       for key in ('diagnostics', 'imu', 'encoders')
+                       if key in snapshot.sensors and not snapshot.sensors[key].valid]
+            if blocked:
+                reason = "Control blocked: " + "; ".join(blocked)
         zero_observed = False
         with self.cache.lock:
             self.cache.commanded = Velocity(vx=state["velocity"][0], vy=state["velocity"][1], wz=state["velocity"][2])
@@ -32,14 +39,14 @@ class ControlRuntime:
                 diag = sample[0]
                 zero_observed = all(diag.get('applied_pwm_'+w) == '0' for w in ('FL','FR','RL','RR'))
             self.cache.control = ControlStatus(enabled=policy.enabled, ready=state['ready'], state=state['state'],
-                reason=state['reason'], limits=policy.limits, requestedStopId=self.stop_id, outputZeroObserved=zero_observed)
+                reason=reason, limits=policy.limits, requestedStopId=self.stop_id, outputZeroObserved=zero_observed)
 
     def stop(self):
         self.stop_id, self.stop_at, self.stop_wall = uuid.uuid4().hex, self.cache.clock(), self.cache.wall()
-        if self.node:
-            self.node.policy.stop('Operator STOP requested')
         if self.navigation:
             self.navigation.cancel()
+        if self.node:
+            self.node.policy.stop('Operator STOP requested')
         self.sync()
         return {'requested':True,'acknowledged':False,'simulated':False,'stopId':self.stop_id,
                 'message':'STOP requested; physical STOP unconfirmed. Use physical emergency stop when needed.'}

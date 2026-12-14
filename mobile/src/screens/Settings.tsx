@@ -16,10 +16,9 @@ import {
 } from "../components/common/UI";
 import { SensorStatusCard } from "../components/robot/Telemetry";
 import { useTheme, type ThemeChoice } from "../contexts/ThemeContext";
-import { api } from "../services/apiClient";
 import { useAuth } from "../contexts/AuthContext";
 import { useRobot } from "../contexts/RobotContext";
-import { defaultSettings, type LocalSettings } from "../data/demo";
+import { defaultSettings, type LocalSettings } from "../data/settings";
 const numericKeys = [
   "maxSpeed",
   "maxAcceleration",
@@ -42,7 +41,7 @@ export default function Settings() {
 function SettingsForm() {
   const { theme, setTheme, colors } = useTheme();
   const auth = useAuth(), canEdit = auth.can("edit_settings");
-  const { settings, saveSettings, setNotice, control, dispatch } = useRobot();
+  const { settings, saveSettings, setNotice, snapshot } = useRobot();
   const [draft, setDraft] = useState(settings),
     [values, setValues] = useState(strings(settings)),
     [section, setSection] = useState("All");
@@ -134,42 +133,10 @@ function SettingsForm() {
       )}
       {show("Connections") && (
         <SettingsSection
-          title="Backend Connection (FastAPI)"
+          title="System Status"
           icon="link-outline"
         >
-          <Field
-            label="Backend Base URL"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            placeholder="Enter your robot bridge URL"
-            value={auth.baseUrl}
-            editable={false}
-          />
-          <Label muted size={11}>
-            Authentication uses this backend. Sign out to change it on Login.
-            Telemetry and physical control remain DEMO / unavailable.
-          </Label>
-          <KeyValue label="API status" value="Authenticated · Robot telemetry unavailable" />
-          <KeyValue label="WebSocket" value="Not started" />
-          <Label size={12}>Data source</Label>
-          <Segments
-            options={["Demo", "Live ROS 2"]}
-            value={control.source === "demo" ? "Demo" : "Live ROS 2"}
-            onChange={(v) =>
-              dispatch({
-                type: "source",
-                source: v === "Demo" ? "demo" : "live",
-              })
-            }
-          />
           <Row style={{ marginTop: 10 }}>
-            <Action
-              onPress={() => void api.request<{ status: string }>("/api/health").then(result => setNotice(result.status === "ok" ? "Backend reachable. Robot hardware and physical control remain unavailable." : "Backend health is unavailable.")).catch(error => setNotice(error.message))}
-              style={{ flex: 1 }}
-            >
-              Test Connection
-            </Action>
             <Action onPress={save} tone="primary" style={{ flex: 1 }}>
               Save Config
             </Action>
@@ -268,7 +235,7 @@ function SettingsForm() {
           />
           {toggle("tracking", "Person Tracking")}
           {toggle("prediction", "Motion Prediction (Kalman)")}
-          <Badge>Configuration preview · inference offline</Badge>
+          <Badge>{snapshot?.telemetry?.aiAvailable ? "Inference available" : "Inference unavailable"}</Badge>
         </SettingsSection>
       )}
       {show("Safety") && (
@@ -290,11 +257,9 @@ function SettingsForm() {
               accessibilityLabel="Auto Stop on Signal Loss, always enabled"
             />
           </Row>
-          <KeyValue label="UI watchdog" value="0.5 s · demo" />
           <KeyValue label="Hardware watchdog" value="Unverified" />
           <Label muted size={11}>
-            Numeric safety fields are stored as preview preferences. The UI
-            keeps its fixed 0.5 s local watchdog.
+            Numeric safety fields are saved on this device.
           </Label>
         </SettingsSection>
       )}
@@ -303,8 +268,8 @@ function SettingsForm() {
           title="Advanced & System Diagnostics"
           icon="code-slash-outline"
         >
-          <KeyValue label="App version" value="1.0.0 · UI preview" />
-          <KeyValue label="FastAPI bridge" value="Auth connected · No physical control" />
+          <KeyValue label="App version" value="1.0.0" />
+          <KeyValue label="FastAPI bridge" value={snapshot?.bridge?.connected ? "Connected" : "Unavailable"} />
           <KeyValue label="Storage" value="On-device preferences" />
           <Row style={{ flexWrap: "wrap" }}>
             <Action
@@ -316,7 +281,7 @@ function SettingsForm() {
                 );
               }}
             >
-              Clear Demo Cache
+              Load Defaults
             </Action>
             <Action
               onPress={() =>
@@ -325,10 +290,10 @@ function SettingsForm() {
                     {
                       app: "PBL6 Mobile",
                       version: "1.0.0",
-                      source: control.source,
-                      state: control.state,
-                      hardwareConnected: false,
-                      controlVerified: false,
+                      source: snapshot?.source ?? "unavailable",
+                      state: snapshot?.status.state ?? "OFFLINE",
+                      hardwareConnected: snapshot?.status.hardwareConnected ?? false,
+                      controlVerified: snapshot?.status.controlVerified ?? false,
                     },
                     null,
                     2,

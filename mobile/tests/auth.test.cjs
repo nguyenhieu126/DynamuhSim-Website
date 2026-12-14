@@ -65,13 +65,12 @@ test("offline restore fails closed but keeps a credential for an explicit retry"
   const h = setup(() => { throw new TypeError("offline"); }, credential()); await h.session.restore();
   assert.equal(h.session.state.phase, "unavailable"); assert.equal(h.session.state.user, null); assert.equal(h.api.getToken(), null); assert.ok(h.store.value);
 });
-test("logout revokes local DEMO authority before awaiting the backend and clears credentials", async () => {
+test("logout notifies revocation before awaiting the backend and clears credentials", async () => {
   const waiting = gate(), h = setup(url => url.endsWith("/logout") ? waiting.promise : response(loginResponse())); await h.session.restore(); await h.session.login("admin@example.com", "password");
-  const { controlReducer, initialControl } = h.load("services/demoControl");
-  let control = controlReducer(controlReducer(initialControl, { type: "enable" }), { type: "move", velocity: { vx: 1, vy: 0, wz: 0 } });
-  h.session.subscribeRevocation(() => { control = controlReducer(control, { type: "blur" }); });
+  let revoked = false;
+  h.session.subscribeRevocation(() => { revoked = true; });
   const logout = h.session.logout();
-  assert.equal(h.session.state.user, null); assert.equal(control.enabled, false); assert.deepEqual(control.velocity, { vx: 0, vy: 0, wz: 0 });
+  assert.equal(h.session.state.user, null); assert.equal(revoked, true);
   assert.equal(h.api.getToken(), null); assert.equal(h.store.value, null);
   waiting.release(response(null, 204)); await logout;
   assert.equal(h.requests.at(-1).headers.Authorization, "Bearer " + token);
@@ -135,14 +134,12 @@ test("user search/pagination and updates use authenticated existing admin endpoi
   assert.equal(requests[1].url, base + "/api/admin/users/user-id"); assert.deepEqual(JSON.parse(requests[1].body), { full_name: "Updated", role: "VIEWER" });
   assert.deepEqual(JSON.parse(requests[2].body), { enabled: false });
 });
-test("role affordances require server permissions; Viewer cannot enable motion or edit settings", () => {
-  const load = loader(), { can, mayManageUsers } = load("types/auth"), { allowControlAction } = load("services/demoControl");
+test("role affordances require server permissions; Viewer cannot edit settings", () => {
+  const load = loader(), { can, mayManageUsers } = load("types/auth");
   assert.equal(mayManageUsers(null), false); assert.equal(mayManageUsers(user), true);
   for (const role of ["OPERATOR", "VIEWER"]) assert.equal(mayManageUsers({ ...user, role }), false);
   assert.equal(mayManageUsers({ ...user, permissions: [] }), false);
   assert.equal(can({ ...user, role: "VIEWER", permissions: ["view_data", "emergency_stop"] }, "edit_settings"), false);
-  for (const type of ["enable", "move", "speed", "state"]) assert.equal(allowControlAction(false, { type }), false);
-  for (const type of ["stop", "blur", "background", "release", "timeout"]) assert.equal(allowControlAction(false, { type }), true);
 });
 test("password rules and reset deep links preserve fragments only in ephemeral memory", () => {
   const load = loader(), rules = load("services/authValidation"), links = load("services/authLinks");
@@ -161,7 +158,11 @@ test("password rules and reset deep links preserve fragments only in ephemeral m
 test("SecureStore holds credentials; AsyncStorage holds only a sign-out tombstone and connection preferences", async () => {
   const secure = new Map(), local = new Map();
   const storage = { async getItem(key) { return local.get(key) || null; }, async setItem(key, value) { local.set(key, value); }, async removeItem(key) { local.delete(key); } };
-  const load = loader(fetch, { "expo-secure-store": { WHEN_UNLOCKED_THIS_DEVICE_ONLY: "device", async getItemAsync(key) { return secure.get(key) || null; }, async setItemAsync(key, value) { secure.set(key, value); }, async deleteItemAsync(key) { secure.delete(key); } }, "@react-native-async-storage/async-storage": storage });
+  const load = loader(fetch, {
+    "expo-constants": { expoConfig: {} },
+    "expo-secure-store": { WHEN_UNLOCKED_THIS_DEVICE_ONLY: "device", async getItemAsync(key) { return secure.get(key) || null; }, async setItemAsync(key, value) { secure.set(key, value); }, async deleteItemAsync(key) { secure.delete(key); } },
+    "@react-native-async-storage/async-storage": storage,
+  });
   const { secureSession } = load("services/secureSession");
   await secureSession.save(credential()); assert.equal((await secureSession.load()).token, token);
   assert.equal([...local.values()].some(value => value.includes(token)), false);
@@ -190,4 +191,19 @@ test("logout after an unavailable session check still attempts remote revocation
   assert.equal(h.requests.at(-1).url, base + "/api/auth/logout");
   assert.equal(h.requests.at(-1).headers.Authorization, "Bearer " + token);
   assert.equal(h.store.value, null);
+});
+
+test("service origin supports the LAN proxy, USB fallback and explicit deployment configuration", () => {
+  const {serviceOrigin}=loader()("services/serviceConfig");
+  assert.equal(serviceOrigin(undefined,true),"http://127.0.0.1:8000");
+  assert.equal(serviceOrigin(undefined,true,"192.168.1.7:8081"),"http://192.168.1.7:8080");
+  assert.equal(serviceOrigin(undefined,true,"exp://10.0.0.2:8081","8090"),"http://10.0.0.2:8090");
+  assert.equal(serviceOrigin(undefined,true,"127.0.0.1:8082"),"http://127.0.0.1:8000");
+  assert.equal(serviceOrigin(undefined,true,"public.example:8081"),"http://127.0.0.1:8000");
+  assert.equal(serviceOrigin(undefined,false,"192.168.1.7:8081"),"");
+  assert.equal(serviceOrigin("http://192.168.1.20:8000",true,"192.168.1.7:8081"),"http://192.168.1.20:8000");
+  assert.equal(serviceOrigin(undefined,false),"");
+  assert.equal(serviceOrigin("https://api.example/",false),"https://api.example");
+  assert.throws(()=>serviceOrigin("http://192.168.1.11:8000",false));
+  assert.throws(()=>serviceOrigin("https://user:password@api.example",true));
 });

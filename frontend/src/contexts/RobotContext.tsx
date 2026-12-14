@@ -27,7 +27,9 @@ function useRobotStore() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connection, setConnection] = useState<RobotState>("CONNECTING");
   const [error, setError] = useState("");
+  const [controlError, setControlError] = useState("");
   const [owner, setOwner] = useState<Ownership>(null);
+  const [selectedDriveMode, setSelectedDriveMode] = useState<Ownership>(null);
   const [authenticated, setAuthenticated] = useState(false);
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -53,7 +55,9 @@ function useRobotStore() {
   useEffect(() => {
     halt();
     setOwner(null);
+    setSelectedDriveMode(null);
     setAuthenticated(false);
+    setControlError("");
   }, [canOperate, user?.id, halt]);
   const setMode = useCallback(
     (m: DataMode) => {
@@ -64,6 +68,7 @@ function useRobotStore() {
       setHistory([]);
       setConnection("CONNECTING");
       setError("");
+      setControlError("");
       setStopMessage("");
       setModeState(m);
     },
@@ -104,7 +109,13 @@ function useRobotStore() {
         setSnapshot(next);
         setError(next.bridge?.error || "");
         setConnection(mode === "demo" ? "DEMO" : next.status.state);
-        if (mode === "live" && ownerRef.current && (!next.status.controlVerified || (next.status.ownership !== ownerRef.current && Date.now()-claimAt.current > 500))) halt();
+        if (mode === "live" && ownerRef.current && (!next.status.controlVerified || (next.status.ownership !== ownerRef.current && Date.now()-claimAt.current > 500))) {
+          const failures = Object.entries(next.sensors ?? {})
+            .filter(([name, sensor]) => ["diagnostics", "imu", "encoders"].includes(name) && !sensor.valid)
+            .map(([name, sensor]) => `${name}: ${sensor.reason}`);
+          setControlError(failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.");
+          halt();
+        }
         if (next.source === "unavailable") {
           halt();
           setOwner(null);
@@ -188,14 +199,20 @@ function useRobotStore() {
     if (mode === "live") {
       if (!authenticated || !snapshot?.status.controlVerified) return;
       lastHeartbeat.current = Date.now();
-      void operatorControl.move(velocity).catch(e => { halt(); if (String(e).includes("401")) setAuthenticated(false); setError(String(e)); });
+      void operatorControl.move(velocity).catch(e => { halt(); if (String(e).includes("401")) setAuthenticated(false); setControlError(String(e)); });
       return;
     }
     lastHeartbeat.current = Date.now();
     commandRef.current = velocity;
     setCommand(velocity);
   };
+  const selectDriveMode = (next: Exclude<Ownership, null>) => {
+    if (!canOperate || next === selectedDriveMode) return;
+    halt();
+    setSelectedDriveMode(next);
+  };
   const claim = async (next: Ownership) => {
+    if (next && next !== selectedDriveMode) return;
     if (claimPending.current) return;
     halt();
     if (!canOperate) { setOwner(null); return; }
@@ -207,18 +224,23 @@ function useRobotStore() {
       if (!authenticated) await operatorControl.authenticate();
       if (generation !== claimGeneration.current) return;
       setAuthenticated(true);
-      setError("");
-      if (await operatorControl.claim(next)) {
+      setControlError("");
+      if (await operatorControl.claim(next, error => {
+        halt();
+        if (String(error).includes("401")) setAuthenticated(false);
+        setControlError(String(error));
+      })) {
         if (generation !== claimGeneration.current) { operatorControl.release(); return; }
         claimAt.current=Date.now(); setOwner(next);
       }
     } catch (e) {
-      setAuthenticated(false); setError(String(e));
+      setAuthenticated(false); setControlError(String(e));
     } finally { claimPending.current = false; }
   };
   const requestStop = async () => {
     halt();
     setOwner(null);
+    setSelectedDriveMode(null);
     setStopPending(true);
     setStopMessage("STOP requested. Awaiting acknowledgment…");
     try {
@@ -226,7 +248,7 @@ function useRobotStore() {
         mode === "demo" ? demoProvider : liveProvider
       ).requestStop();
       setStopMessage(result.message);
-      if (!result.simulated && !result.acknowledged) setConnection("FAULT");
+      if (result.delivered === false) setConnection("FAULT");
     } catch (e) {
       setStopMessage(e instanceof Error ? e.message : "STOP NOT ACKNOWLEDGED");
       setConnection("FAULT");
@@ -241,8 +263,10 @@ function useRobotStore() {
     snapshot,
     telemetry: snapshot?.telemetry ?? null,
     connection,
-    error,
+    error: controlError || error,
     owner,
+    selectedDriveMode,
+    selectDriveMode,
     claim,
     command,
     move,

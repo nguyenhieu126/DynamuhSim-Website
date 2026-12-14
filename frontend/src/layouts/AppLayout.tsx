@@ -34,11 +34,10 @@ export function AppLayout() {
   const {
     mode,
     canOperate,
-    setMode,
     connection,
     snapshot,
-    owner,
-    claim,
+    selectedDriveMode,
+    selectDriveMode,
     requestStop,
     stopMessage,
     stopPending,
@@ -161,22 +160,20 @@ export function AppLayout() {
             </Badge>}
           </div>
           <div className="header-controls">
-            {canOperate && <div className="segmented ownership" aria-label="Command ownership">
+            {canOperate && <div className="segmented ownership" aria-label="Requested drive mode">
               <button
-                disabled={mode === "live"}
-                className={owner === "manual" ? "active" : ""}
-                onClick={() => claim(owner === "manual" ? null : "manual")}
+                className={selectedDriveMode === "autonomous" ? "active" : ""}
+                aria-pressed={selectedDriveMode === "autonomous"}
+                onClick={() => selectDriveMode("autonomous")}
               >
-                Manual
+                Auto
               </button>
               <button
-                disabled={mode === "live"}
-                className={owner === "autonomous" ? "active" : ""}
-                onClick={() =>
-                  claim(owner === "autonomous" ? null : "autonomous")
-                }
+                className={selectedDriveMode === "manual" ? "active" : ""}
+                aria-pressed={selectedDriveMode === "manual"}
+                onClick={() => selectDriveMode("manual")}
               >
-                Autonomous
+                Manual
               </button>
             </div>}
             <Button

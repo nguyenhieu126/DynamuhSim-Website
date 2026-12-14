@@ -1,4 +1,4 @@
-import React, { createContext, useContext, type PropsWithChildren, type ComponentProps } from "react";
+import React, { createContext, useContext, type PropsWithChildren, type ComponentProps, type ReactNode } from "react";
 import {
   View,
   Text,
@@ -97,7 +97,6 @@ export function Badge({
     </View>
   );
 }
-export const DataSourceBadge = () => <Badge>DEMO</Badge>;
 export function RobotStatusBadge({ state }: { state: string }) {
   return (
     <Badge
@@ -334,27 +333,31 @@ export function StatCard({
     </SectionCard>
   );
 }
-export function Field({ label, ...props }: { label: string } & TextInputProps) {
+export function Field({ label, accessory, ...props }: { label: string; accessory?: ReactNode } & TextInputProps) {
   const { colors } = useTheme();
   const readOnly = useContext(ReadOnly);
+  const input = (
+    <TextInput
+      {...props}
+      accessibilityLabel={label}
+      editable={!readOnly && props.editable !== false}
+      placeholderTextColor={colors.muted}
+      style={[
+        s.input,
+        {
+          color: colors.text,
+          backgroundColor: colors.inset,
+          borderColor: colors.border,
+        },
+        props.style,
+        accessory ? { paddingRight: 52 } : undefined,
+      ]}
+    />
+  );
   return (
     <View style={{ gap: 6, marginBottom: 12 }}>
       <Label size={12}>{label}</Label>
-      <TextInput
-        {...props}
-        accessibilityLabel={label}
-        editable={!readOnly && props.editable !== false}
-        placeholderTextColor={colors.muted}
-        style={[
-          s.input,
-          {
-            color: colors.text,
-            backgroundColor: colors.inset,
-            borderColor: colors.border,
-          },
-          props.style,
-        ]}
-      />
+      {accessory ? <View>{input}{accessory}</View> : input}
     </View>
   );
 }
@@ -403,7 +406,7 @@ export function EmptyState({
 export const ConnectionErrorState = () => (
   <EmptyState
     title="Hardware connection unavailable"
-    detail="API integration is not enabled in this UI preview. Physical controls remain disabled."
+    detail="Live robot data is currently unavailable."
   />
 );
 const s = StyleSheet.create({

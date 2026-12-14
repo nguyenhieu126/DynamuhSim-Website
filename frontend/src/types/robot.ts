@@ -134,6 +134,7 @@ export interface Snapshot {
   bridge?: { provider: string; connected: boolean; rosDomainId: string | null; nodes: string[]; diagnostics: Record<string, string>; error: string | null };
 }
 export interface StopResult {
+  delivered?: boolean;
   acknowledged: boolean;
   simulated: boolean;
   message: string;

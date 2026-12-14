@@ -13,7 +13,6 @@ import { useTheme } from "../../contexts/ThemeContext";
 import { useRobot } from "../../contexts/RobotContext";
 import {
   Action,
-  Badge,
   Icon,
   Label,
   Row,
@@ -21,11 +20,12 @@ import {
   type IconName,
 } from "./UI";
 export function StopButton() {
-  const { stop } = useRobot();
+  const { stop, canStop } = useRobot();
   return (
     <Action
       testID="stop-button"
-      accessibilityLabel="STOP simulated motion"
+      accessibilityLabel="Emergency stop"
+      disabled={!canStop}
       tone="danger"
       onPress={stop}
       style={{
@@ -42,13 +42,13 @@ export function StopButton() {
 }
 export function AppHeader() {
   const { colors } = useTheme();
-  const { control, setNotice, settings } = useRobot();
+  const { snapshot, setNotice, settings } = useRobot();
   const path = usePathname();
   const heading = path.includes("control")
     ? "Manual Control"
     : path.includes("settings")
       ? "Settings"
-      : "Robot " + settings.robotName.replace("PBL6-Robot01", "PBL6-01");
+      : "Robot " + (snapshot?.status.robot ?? settings.robotName);
   return (
     <View
       style={[
@@ -69,14 +69,14 @@ export function AppHeader() {
           PBL6 · Mecanum robotics
         </Label>
       </View>
-      <RobotStatusBadge state={control.state} />
+      <RobotStatusBadge state={snapshot?.status.state ?? "OFFLINE"} />
       <StopButton />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Show recent alerts"
         onPress={() =>
           setNotice(
-            "DEMO events: collision risk #1, tracked object #3, detected person #2. Hardware is unavailable.",
+            snapshot?.events[0]?.title ?? "No recent alerts.",
           )
         }
         style={{
@@ -91,49 +91,6 @@ export function AppHeader() {
     </View>
   );
 }
-export function DemoBanner() {
-  const { colors } = useTheme();
-  const { control, dispatch } = useRobot();
-  return (
-    <Row
-      style={{
-        backgroundColor: colors.demo,
-        paddingHorizontal: 16,
-        paddingVertical: 7,
-        borderBottomWidth: 1,
-        borderColor: colors.purple + "40",
-      }}
-    >
-      <View style={{ flex: 1 }}>
-        <Label size={11} color={colors.purple}>
-          <Label size={11} bold color={colors.purple}>
-            {control.source === "demo" ? "DEMO MODE" : "LIVE UNAVAILABLE"}:{" "}
-          </Label>
-          {control.source === "demo"
-            ? "Simulated telemetry. Hardware & ROS 2 offline."
-            : "No API connection. Physical controls disabled."}
-        </Label>
-      </View>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Switch data source"
-        onPress={() =>
-          dispatch({
-            type: "source",
-            source: control.source === "demo" ? "live" : "demo",
-          })
-        }
-        style={{
-          minHeight: 48,
-          justifyContent: "center",
-          paddingHorizontal: 7,
-        }}
-      >
-        <Badge>{control.source === "demo" ? "Demo ▾" : "Live ▾"}</Badge>
-      </Pressable>
-    </Row>
-  );
-}
 const nav: [string, string, IconName][] = [
   ["/", "Home", "grid-outline"],
   ["/control", "Control", "game-controller-outline"],
@@ -143,7 +100,6 @@ const nav: [string, string, IconName][] = [
 ];
 export function BottomNavigation() {
   const { colors } = useTheme();
-  const { revoke } = useRobot();
   const path = usePathname();
   const insets = useSafeAreaInsets();
   return (
@@ -168,7 +124,6 @@ export function BottomNavigation() {
             accessibilityLabel={label}
             accessibilityState={{ selected: active }}
             onPress={() => {
-              revoke();
               if (path !== href) router.navigate(href as "/");
             }}
             style={s.tab}
@@ -229,7 +184,7 @@ export function Notice() {
     <Row
       style={{
         paddingHorizontal: 12,
-        backgroundColor: colors.demo,
+        backgroundColor: colors.card,
         borderBottomWidth: 1,
         borderColor: colors.border,
       }}

@@ -138,8 +138,8 @@ class JetsonRosProvider:
     def stop(self):
         try:
             self.request("/control/stop", method="POST")
-            return {"requested": True, "acknowledged": False, "simulated": False,
+            return {"requested": True, "delivered": True, "acknowledged": False, "simulated": False,
                     "message": "STOP requested at Jetson. Physical STOP unconfirmed; use physical emergency stop."}
         except Exception:
-            return {"requested": True, "acknowledged": False, "simulated": False,
+            return {"requested": True, "delivered": False, "acknowledged": False, "simulated": False,
                     "message": "STOP requested; Jetson unreachable. Physical STOP unconfirmed; use physical emergency stop."}

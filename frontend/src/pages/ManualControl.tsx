@@ -32,6 +32,7 @@ export default function ManualControl() {
     mode,
     canOperate,
     owner,
+    selectedDriveMode,
     claim,
     command,
     telemetry: t,
@@ -72,7 +73,9 @@ export default function ManualControl() {
           >
             <div className="control-authorization">
               <span>
-                {mode === "live"
+                {selectedDriveMode !== "manual"
+                  ? "Select Manual to request drive control."
+                  : mode === "live"
                   ? snapshot?.control?.reason ?? "Live movement disabled"
                   : owner === "manual"
                     ? "Manual demo ownership acquired"
@@ -80,7 +83,7 @@ export default function ManualControl() {
               </span>
               <Button
                 variant="primary"
-                disabled={!canOperate || mode === "live" && (!snapshot?.status.controlVerified)}
+                disabled={!canOperate || selectedDriveMode !== "manual" || owner === "autonomous" || snapshot?.status.ownership === "autonomous" || mode === "live" && !snapshot?.status.controlVerified}
                 onClick={() => claim(owner === "manual" ? null : "manual")}
               >
                 {owner === "manual" ? "Release control" : mode === "demo" ? "Enable demo control" : "Acquire live manual control"}

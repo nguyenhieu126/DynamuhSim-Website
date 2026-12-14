@@ -95,22 +95,25 @@ Nếu web/frontend nằm trên máy khác với backend, xem cấu hình `VITE_A
 
 Cần Node **22.13+**, Expo Go tương thích SDK của dự án và máy/điện thoại cùng Wi-Fi. Backend phải chạy trước để đăng nhập.
 
-Tạo/sửa **`mobile/.env.local`** (chỉ cấu hình công khai):
+Khi chạy Docker, Expo Go có thể gọi API qua cổng web (`FRONTEND_PORT`, mặc định 8080). Cho phép web lắng nghe trên LAN và giữ cổng FastAPI trực tiếp ở localhost. Ví dụ trong **`.env` gốc**:
 
 ```dotenv
-EXPO_PUBLIC_API_BASE_URL=http://192.168.1.10:8000
-EXPO_PUBLIC_WEB_URL=http://192.168.1.10:8080
+FRONTEND_BIND_HOST=0.0.0.0
+BACKEND_BIND_HOST=127.0.0.1
+PBL6_PUBLIC_WEB_URL=http://192.168.1.10:8080
 ```
 
-`EXPO_PUBLIC_WEB_URL` phải khớp `PBL6_PUBLIC_WEB_URL` để nhận link xác minh/đặt lại mật khẩu đúng website.
+Thay IP ví dụ bằng IP máy chạy server. Thêm URL web LAN vào `PBL6_CORS_ORIGINS` và chạy `./run.sh --recreate` sau khi thay cấu hình.
 
 ```bash
 ./run.sh --mobile-qr
 ```
 
-Quét QR để mở app trong **Expo Go**; thao tác này không cài APK riêng. Đổi EXPO_PUBLIC URL cần dừng/khởi động lại Metro và reload app. Có thể để API URL trống để nhập URL ở Login; biến EXPO_PUBLIC không rỗng được ưu tiên hơn URL đã lưu.
+Quét QR trong **Expo Go**. Launcher lấy cổng web từ `FRONTEND_PORT` và app dùng IP LAN của Metro. Nếu đã đặt `EXPO_PUBLIC_API_BASE_URL` trong `mobile/.env.local`, giá trị đó được ưu tiên. Chỉ đặt giá trị này khi API dùng địa chỉ khác. Khi thay IP hoặc cấu hình, khởi động lại Metro và mở lại app. Debug USB mặc định dùng `127.0.0.1:8000`.
 
 ## 6. USB: cài app hoặc cập nhật
+
+Nếu app debug đã được cài và muốn bỏ dây USB, dùng `./run.sh --mobile-lan` (menu **7 → 4**). Để máy tính và điện thoại cùng Wi-Fi. Mở Dev Menu trong app, vào **Dev Settings → Debug server host & port for device**, điền địa chỉ Metro do lệnh in ra (ví dụ `192.168.1.10:8081`), rồi chọn **Reload**. Dev Menu có thể mở bằng cách lắc điện thoại. App gọi API qua `PBL6_PUBLIC_WEB_URL` trong `.env` gốc và cần Metro đang chạy. Nếu quay lại USB, xóa địa chỉ LAN đã lưu trong Dev Settings để dùng lại cổng được ánh xạ qua ADB.
 
 Bật USB debugging trên Android, cắm cáp, chấp nhận cấp quyền ADB. Build cần Android SDK và JDK đã cấu hình.
 
@@ -120,6 +123,8 @@ Bật USB debugging trên Android, cắm cáp, chấp nhận cấp quyền ADB. 
 ```
 
 Launcher tự `adb reverse` ba cổng Metro (**8081** mặc định), API (`BACKEND_PORT`) và web (`FRONTEND_PORT`) cho đúng điện thoại được chọn. API/web vẫn phải chạy trên máy tính. USB localhost forwarding cần bind 127.0.0.1 hoặc 0.0.0.0, không chỉ bind vào một IP LAN riêng.
+
+Nếu `PBL6_PUBLIC_WEB_URL` là địa chỉ Wi-Fi của máy tính, cả mục USB build và USB update dùng origin LAN cho API mặc định. Hãy khởi động lại Metro và tải lại app khi chuyển từ bản JavaScript cũ dùng localhost.
 
 Nếu dùng USB thay cho Wi-Fi, sửa `mobile/.env.local`:
 
