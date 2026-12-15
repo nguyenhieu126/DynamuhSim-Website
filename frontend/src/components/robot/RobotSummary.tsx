@@ -74,7 +74,9 @@ export function RobotSummary() {
         <Badge tone="blue">
           {mode === "demo"
             ? `${owner || "stopped"} · DEMO`
-            : snapshot?.status.controlVerified ? "Live · operator gated" : "Live · read-only"}
+            : snapshot?.status.ownership === "manual" ? "Manual"
+            : snapshot?.status.ownership === "autonomous" ? "Auto"
+            : "No active control"}
         </Badge>
       </span>
     </div>

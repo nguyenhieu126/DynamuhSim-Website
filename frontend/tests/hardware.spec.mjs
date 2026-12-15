@@ -36,9 +36,19 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
   await expect(page.getByRole('button',{name:'Auto',exact:true})).toBeEnabled();
+  await page.route('**/api/control/session', route=>route.fulfill({json:{csrf:'test-csrf'}}));
+  await page.route('**/api/control/claim', route=>route.fulfill({status:423,json:{detail:'Robot not ready'}}));
   for(const [name,url] of [['Manual Control','/manual-control'],['Mapping & Navigation','/mapping-navigation'],['AI Monitoring','/ai-monitoring'],['Sensors & Telemetry','/sensors-telemetry'],['Settings','/settings']]) {
     await page.getByRole('link',{name,exact:true}).click();await expect(page).toHaveURL(new RegExp(url+'$'));
-    if(name==='Manual Control') await expect(page.getByRole('button',{name:'Acquire live manual control'})).toBeDisabled();
+    if(name==='Manual Control') {
+      const acquire=page.getByRole('button',{name:'Acquire live manual control'});
+      await expect(acquire).toBeDisabled();
+      await page.getByRole('button',{name:'Manual',exact:true}).click();
+      await acquire.click();
+      await expect(page.getByRole('alert')).toContainText('Robot not ready');
+      await expect(page.getByRole('button',{name:'Forward (W)',exact:true})).toBeDisabled();
+      await page.getByRole('button',{name:'Auto',exact:true}).click();
+    }
     if(name==='Mapping & Navigation') await expect(page.getByRole('button',{name:'Send verified goal',exact:true})).toBeDisabled();
     if(name==='AI Monitoring') await expect(page.getByText('AI inference unavailable', {exact:true})).toBeVisible();
     if(name==='Settings') await expect(page.getByText(/Provider: jetson_ros/)).toBeVisible();
