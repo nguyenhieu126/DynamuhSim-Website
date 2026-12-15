@@ -148,3 +148,31 @@ it('sends a new heartbeat before a slow reply on a negotiated lease', async () =
   await vi.advanceTimersByTimeAsync(200);
   expect(sent).toHaveLength(2);
 });
+
+it('keeps the lease when heartbeats arrive on time but their replies take 420 ms', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const respond = (body: object, status = 200) => new Response(JSON.stringify(body), { status });
+  let deadline = 200;
+  const arrivals: number[] = [];
+  const onLost = vi.fn();
+
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    if (!path.endsWith('/heartbeat')) {
+      return respond({ csrf: 'test', parallelFrames: true, acquired: true, controlId: 'negotiated-test-lease' });
+    }
+    const now = performance.now();
+    arrivals.push(now);
+    const expired = now >= deadline;
+    if (!expired) deadline = now + 200;
+    await new Promise(resolve => setTimeout(resolve, 420));
+    return expired ? respond({ detail: 'Lease expired; acquire fresh ownership' }, 409) : respond({ accepted: true });
+  }));
+
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', onLost);
+  await vi.advanceTimersByTimeAsync(1150);
+
+  expect(onLost).not.toHaveBeenCalled();
+  expect(arrivals.slice(0, 7)).toEqual([0, 75, 150, 225, 300, 375, 450]);
+});

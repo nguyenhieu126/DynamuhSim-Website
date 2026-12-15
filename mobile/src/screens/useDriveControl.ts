@@ -6,6 +6,12 @@ import { useRobot } from "../contexts/RobotContext";
 import { api } from "../services/apiClient";
 import type { Ownership, RobotPose, RobotVelocity } from "../types/robot";
 
+const HEARTBEAT_INTERVAL_MS = 80;
+const FRAME_TIMEOUT_MS = 800;
+const MAX_PARALLEL_COMMANDS = 3;
+// A reply can be delayed after the backend has already received the heartbeat.
+const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / HEARTBEAT_INTERVAL_MS);
+
 type Source = Exclude<Ownership, null>;
 type Grant = {
   baseUrl: string;
@@ -14,12 +20,13 @@ type Grant = {
   source: Source;
   sequence: number;
   inFlight: number;
+  commandsInFlight: number;
   controlId?: string;
   acquiredAt: number;
   backendClock?: { time: number; receivedAt: number };
 };
 
-function post<T>(grant: Grant, path: string, body: unknown, timeout = 800) {
+function post<T>(grant: Grant, path: string, body: unknown, timeout = FRAME_TIMEOUT_MS) {
   if (grant.baseUrl !== api.baseUrl) return Promise.reject(new Error("Robot backend changed."));
   return api.request<T>(`/api/control/${path}`, { credential: grant.credential, control: grant.control, body, timeout });
 }
@@ -69,9 +76,12 @@ export function useDriveControl() {
     const tick = () => {
       const current = grant.current;
       if (!current || AppState.currentState !== "active") return;
-      if (current.inFlight >= (current.controlId ? 3 : 1)) return;
-      current.inFlight++;
       const direction = current.source === "manual" ? held.current : null;
+      if (!current.controlId && current.inFlight) return;
+      if (direction && current.commandsInFlight >= MAX_PARALLEL_COMMANDS) return;
+      if (!direction && current.inFlight >= MAX_PENDING_HEARTBEATS) return;
+      current.inFlight++;
+      if (direction) current.commandsInFlight++;
       const clock = current.backendClock;
       const issuedAtMs = clock ? clock.time + (performance.now() - clock.receivedAt) : Date.now();
       const body = { sequence: ++current.sequence, issuedAtMs, controlId: current.controlId, ...direction };
@@ -82,10 +92,13 @@ export function useDriveControl() {
             setMessage(String(error));
           }
         })
-        .finally(() => { current.inFlight--; });
+        .finally(() => {
+          current.inFlight--;
+          if (direction) current.commandsInFlight--;
+        });
     };
     tick();
-    const timer = setInterval(tick, 80);
+    const timer = setInterval(tick, HEARTBEAT_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [owner, release]);
 
@@ -105,7 +118,7 @@ export function useDriveControl() {
       if (generation.current !== attempt) return;
       const current: Grant = {
         baseUrl, credential, control: { session: session.controlSession, csrf: session.csrf },
-        source: selected, sequence: 0, inFlight: 0, acquiredAt: 0,
+        source: selected, sequence: 0, inFlight: 0, commandsInFlight: 0, acquiredAt: 0,
       };
       const result = await post<{ backendTimeMs?: number; controlId?: string }>(
         current, "claim", session.parallelFrames ? { source: selected, parallelFrames: true } : { source: selected }, 3000,
