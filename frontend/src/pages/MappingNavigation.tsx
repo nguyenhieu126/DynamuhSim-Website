@@ -19,7 +19,7 @@ import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
   const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
   const [view, setView] = useState("map");
-  const [goal, setGoal] = useState<RobotPose>({ x: 7.5, y: 4.2, yaw: 0 });
+  const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
@@ -133,7 +133,16 @@ export default function MappingNavigation() {
               </>
             }
           >
-            {view === "map" ? <MapViewer /> : <LidarView />}
+            {view === "map" ? (
+              <MapViewer
+                goal={mode === "live" ? goal : null}
+                onSelectPoint={
+                  mode === "live"
+                    ? (point) => setGoal((current) => ({ ...current, x: point.x, y: point.y }))
+                    : undefined
+                }
+              />
+            ) : <LidarView />}
             <div className="map-legend">
               <span>□ Free space</span>
               <span>■ Occupied wall</span>

@@ -11,6 +11,7 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import Field, model_validator
+from starlette.middleware.gzip import GZipMiddleware
 from backend.app.schemas.robot import Model
 from .telemetry import TelemetryCache
 from .camera import CameraFrames
@@ -209,6 +210,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             raise HTTPException(422,str(error)) from error
 
     app=FastAPI(title='PBL6 Jetson bridge',lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     app.state.control=control
 
     @app.get('/health',dependencies=[Depends(auth)])

@@ -3,14 +3,23 @@ import { useRef, useState } from "react";
 import map from "../../assets/mapping-navigation-map.svg";
 import miniMap from "../../assets/dashboard-map.svg";
 import { useRobot } from "../../contexts/RobotContext";
+import type { RobotPose } from "../../types/robot";
 import { Badge, Button, Empty } from "../common/UI";
 import { LiveMap } from "./LiveMap";
-export function MapViewer({ compact = false }: { compact?: boolean }) {
+export function MapViewer({
+  compact = false,
+  goal,
+  onSelectPoint,
+}: {
+  compact?: boolean;
+  goal?: RobotPose | null;
+  onSelectPoint?: (point: { x: number; y: number }) => void;
+}) {
   const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
   const root = useRef<HTMLDivElement>(null);
   if (mode !== "demo")
-    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} compact={compact} /> : (
+    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} onSelectPoint={onSelectPoint} compact={compact} /> : (
       <Empty
         title="Occupancy grid unavailable"
         detail="No fresh ROS occupancy grid received."

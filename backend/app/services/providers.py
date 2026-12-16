@@ -1,10 +1,12 @@
 """Backend provider boundary. No ROS dependencies or hardware command publishers."""
 import gzip
 import json
+from http.client import HTTPConnection, HTTPSConnection, RemoteDisconnected
 from io import BytesIO
 import time
 from threading import Lock
 from datetime import datetime, timezone
+from urllib.error import HTTPError
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from urllib.parse import urlsplit
 
@@ -13,7 +15,7 @@ from app.schemas.robot import BridgeInfo, RobotEvent, RobotStatus, Snapshot
 CONTROL_SENSORS = ("diagnostics", "imu", "encoders")
 SENSOR_TTL_MS = {
     "diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000,
-    "map": 300000, "tf": 2000, "navigation": 3000, "localization": 2000,
+    "map": 300000, "tf": 2000, "navigation": 3000, "localization": 300000,
     "slam_pose": 2000, "path": 2000, "feedback": 2000,
 }
 
@@ -50,6 +52,46 @@ class JetsonRosProvider:
         self.next_attempt = 0.
         self.backoff = .5
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
+        self._default_opener_open = self.opener.open
+        self._pool_lock = Lock()
+        self._pool = []
+
+    def _keepalive_request(self, url, parsed, path, method, payload, headers):
+        key = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+        target = parsed.path.rstrip("/") + path
+        cls = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
+        for attempt in range(2):
+            with self._pool_lock:
+                conn = next((c for k, c in self._pool if k == key), None)
+                if conn is not None:
+                    self._pool.remove((key, conn))
+            if conn is None:
+                conn = cls(key[1], key[2], timeout=self.settings.bridge_timeout)
+            try:
+                conn.request(method, target, body=payload, headers=headers)
+                response = conn.getresponse()
+                raw = response.read(3_000_001)
+                res_headers = response.headers
+                status, reason = response.status, response.reason
+            except (RemoteDisconnected, BrokenPipeError, ConnectionResetError):
+                conn.close()
+                if attempt == 0:
+                    continue
+                raise
+            except Exception:
+                conn.close()
+                raise
+            if len(raw) <= 3_000_000 and str(res_headers.get("Connection", "")).lower() != "close":
+                with self._pool_lock:
+                    if len(self._pool) < 4:
+                        self._pool.append((key, conn))
+                    else:
+                        conn.close()
+            else:
+                conn.close()
+            if status >= 400:
+                raise HTTPError(url + path, status, reason, res_headers, BytesIO(raw))
+            return raw, res_headers
 
     def request(self, path, method="GET", body=None, binary=False):
         url = self.settings.jetson_bridge_url.rstrip("/")
@@ -62,17 +104,22 @@ class JetsonRosProvider:
             headers["Accept-Encoding"] = "gzip"
         if body is not None:
             headers["Content-Type"]="application/json"
-        req = Request(url+path, data=json.dumps(body, allow_nan=False).encode() if body is not None else None, headers=headers, method=method)
-        with self.opener.open(req, timeout=self.settings.bridge_timeout) as response:
-            raw = response.read(3_000_001)
+        payload = json.dumps(body, allow_nan=False).encode() if body is not None else None
+        if self.opener.open == self._default_opener_open:
+            raw, res_headers = self._keepalive_request(url, parsed, path, method, payload, headers)
+        else:
+            req = Request(url+path, data=payload, headers=headers, method=method)
+            with self.opener.open(req, timeout=self.settings.bridge_timeout) as response:
+                raw = response.read(3_000_001)
+                res_headers = response.headers
+        if len(raw) > 3_000_000:
+            raise ValueError("Bridge response exceeds size limit")
+        if not binary and res_headers.get("Content-Encoding", "").lower() == "gzip":
+            with gzip.GzipFile(fileobj=BytesIO(raw)) as packed:
+                raw = packed.read(3_000_001)
             if len(raw) > 3_000_000:
-                raise ValueError("Bridge response exceeds size limit")
-            if not binary and response.headers.get("Content-Encoding", "").lower() == "gzip":
-                with gzip.GzipFile(fileobj=BytesIO(raw)) as packed:
-                    raw = packed.read(3_000_001)
-                if len(raw) > 3_000_000:
-                    raise ValueError("Decompressed bridge response exceeds size limit")
-            return raw if binary else json.loads(raw)
+                raise ValueError("Decompressed bridge response exceeds size limit")
+        return raw if binary else json.loads(raw)
 
     def poll(self):
         if self.clock() < self.next_attempt:

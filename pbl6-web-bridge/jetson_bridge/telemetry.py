@@ -22,7 +22,7 @@ TOPICS = {
     "tf": ("/tf", "tf2_msgs/msg/TFMessage", 2.0),
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
     "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
-    "localization": ("/amcl_pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 2.0),
+    "localization": ("/amcl_pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 300.0),
     "slam_pose": ("/pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 2.0),
     "path": ("/plan", "nav_msgs/msg/Path", 2.0),
     "feedback": ("/navigate_to_pose/_action/feedback", "nav2_msgs/action/NavigateToPose_FeedbackMessage", 2.0),
