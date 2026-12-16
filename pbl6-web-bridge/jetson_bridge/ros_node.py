@@ -76,9 +76,12 @@ class RosTelemetryNode(Node):
             infos = self.get_publishers_info_by_topic(topic)
             if [(i.node_namespace, i.node_name, i.topic_type) for i in infos] != [('/', node, twist)]:
                 return False
-        if any(self.get_publishers_info_by_topic(topic) for topic in ('/cmd_vel', '/cmd_vel_teleop', '/cmd_vel_web')):
+        cmd_vel_pubs = [(i.node_namespace, i.node_name, i.topic_type) for i in self.get_publishers_info_by_topic('/cmd_vel')]
+        if any(pub != ('/', 'docking_server', twist) for pub in cmd_vel_pubs):
             return False
-        nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/')}
+        if any(self.get_publishers_info_by_topic(topic) for topic in ('/cmd_vel_teleop', '/cmd_vel_web')):
+            return False
+        nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/'), ('docking_server', '/')}
         try:
             return not any(action == '/navigate_to_pose'
                            for name, namespace in self.get_node_names_and_namespaces()
