@@ -140,8 +140,8 @@ class TelemetryCache:
                 covariance = msg.pose.covariance
                 if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
                     raise ValueError("Invalid map localization")
-                # Conservative acceptance; TF alone never proves AMCL convergence.
-                data = 0 <= covariance[0] <= .25 and 0 <= covariance[7] <= .25 and 0 <= covariance[35] <= .10
+                # Corridor localization retains moderate longitudinal/yaw variance; reject uninitialized particles.
+                data = 0 <= covariance[0] <= .60 and 0 <= covariance[7] <= .60 and 0 <= covariance[35] <= .50
             elif key == "path":
                 if msg.header.frame_id != "map" or len(msg.poses) > 2000:
                     raise ValueError("Unsupported planned path")

@@ -80,12 +80,12 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             yield
             return
         import rclpy
-        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
         from .ros_node import RosTelemetryNode
         from .navigation import NavigationAdapter
         rclpy.init()
         node = RosTelemetryNode(state, frames)
-        telemetry_executor = SingleThreadedExecutor()
+        telemetry_executor = MultiThreadedExecutor(num_threads=2)
         telemetry_executor.add_node(node)
         control_executor = None
         control_thread = None

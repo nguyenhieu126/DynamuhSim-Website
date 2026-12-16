@@ -3,6 +3,7 @@ import importlib
 import os
 
 import rclpy
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
 from rclpy.time import Time
@@ -25,18 +26,20 @@ class RosTelemetryNode(Node):
         self.listener = None
         self.tf_graph_valid = False
         self.nav_client = None
-        self.monitor_client = self.create_client(GetState, '/collision_monitor/get_state')
+        self._status_group = ReentrantCallbackGroup()
+        self._camera_group = MutuallyExclusiveCallbackGroup()
+        self.monitor_client = self.create_client(GetState, '/collision_monitor/get_state', callback_group=self._status_group)
         self.monitor_probe = None
         self.monitor_active_at = None
         try:
             from rclpy.action import ActionClient
             from nav2_msgs.action import NavigateToPose
-            self.nav_client = ActionClient(self, NavigateToPose, "/navigate_to_pose")
+            self.nav_client = ActionClient(self, NavigateToPose, "/navigate_to_pose", callback_group=self._status_group)
         except ImportError:
             pass  # Telemetry remains usable without Nav2 installed.
-        self.create_timer(1., self.discover)
-        self.create_timer(.2, self.transform)
-        self.create_timer(.5, self.check_monitor)
+        self.create_timer(1., self.discover, callback_group=self._status_group)
+        self.create_timer(.2, self.transform, callback_group=self._status_group)
+        self.create_timer(.5, self.check_monitor, callback_group=self._status_group)
 
     def check_monitor(self):
         if self.monitor_probe and not self.monitor_probe.done():
@@ -59,7 +62,7 @@ class RosTelemetryNode(Node):
         self.monitor_active_at = self.cache.clock() if active else None
 
     def collision_route_ready(self):
-        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 3.0:
+        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 5.0:
             return False
         kind = 'geometry_msgs/msg/TwistStamped'
         monitor = ('/', 'collision_monitor', kind)
@@ -157,7 +160,13 @@ class RosTelemetryNode(Node):
                 else:
                     cls = getattr(importlib.import_module(f"{package}.msg"), name)
                 callback = (lambda msg, k=key: self.cameras.submit(k, msg)) if key in ("rgb", "depth") and self.cameras else (lambda msg, k=key: self.cache.receive(k, msg))
-                sub = self.create_subscription(cls, target_topic, callback, qos)
+                sub = self.create_subscription(
+                    cls,
+                    target_topic,
+                    callback,
+                    qos,
+                    callback_group=self._camera_group if key in ("rgb", "depth") else self._status_group,
+                )
                 self.subs[key] = (sub, signature)
                 with self.cache.lock:
                     self.cache.discovery[key] = ""
