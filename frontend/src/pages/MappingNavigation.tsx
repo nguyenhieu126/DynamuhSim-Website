@@ -171,7 +171,10 @@ export default function MappingNavigation() {
                             setFeedback(`Initial pose selected: (${next.x}, ${next.y}, ${next.yaw}°).`);
                           }
                         } else {
-                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? goal.yaw };
+                          const autoYaw = t?.pose && Math.hypot(picked.x - t.pose.x, picked.y - t.pose.y) > 0.05
+                            ? Number(((Math.atan2(picked.y - t.pose.y, picked.x - t.pose.x) * 180) / Math.PI).toFixed(0))
+                            : goal.yaw;
+                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? autoYaw };
                           setGoal(next);
                           setFeedback(`Goal selected: (${next.x}, ${next.y}, ${next.yaw}°). Click "Send verified goal" after acquiring Autonomous.`);
                         }
