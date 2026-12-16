@@ -20,6 +20,8 @@ it("distinguishes Manual selection from acquiring and holding control", () => {
   expect(selected).not.toMatch(/Robot Status|Navigation Goal|Safety Timeout/);
   expect(selected).toContain("Manual selected");
   expect(selected).toContain("Ready to acquire");
+  expect(selected).toMatch(/<input(?=[^>]*id="speed")(?![^>]*disabled)[^>]*>/);
+  expect(selected).toMatch(/<button(?![^>]*disabled)[^>]*>25%<\/button>/);
   expect(selected).toContain("Acquire live manual control");
   expect(selected).toMatch(/<button[^>]*key-w[^>]*disabled/);
   expect(robot.claim).not.toHaveBeenCalled();
@@ -37,4 +39,5 @@ it("distinguishes Manual selection from acquiring and holding control", () => {
   robot.selectedDriveMode = null;
   const unselected = render();
   expect(unselected).toContain("Switch to Manual");
+  expect(unselected).toMatch(/<input(?=[^>]*id="speed")(?=[^>]*disabled)[^>]*>/);
 });

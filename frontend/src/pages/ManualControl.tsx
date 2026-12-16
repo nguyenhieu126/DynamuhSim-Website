@@ -42,6 +42,7 @@ export default function ManualControl() {
   } = useRobot();
   const ownsManual = owner === "manual";
   const manualSelected = selectedDriveMode === "manual";
+  const canAdjustSpeed = canOperate && manualSelected;
   const liveReady = snapshot?.status.controlVerified === true;
   const ownedElsewhere = mode === "live" && snapshot?.status.ownership != null && owner !== snapshot.status.ownership;
   const canAcquire = canOperate && manualSelected && !claimInProgress && owner === null &&
@@ -165,16 +166,16 @@ export default function ManualControl() {
                 min="0"
                 max="100"
                 value={speed}
-                disabled={!canOperate || mode === "live"}
-                onChange={(e) => { if (canOperate && mode === "demo") setSpeed(+e.target.value); }}
+                disabled={!canAdjustSpeed}
+                onChange={(e) => setSpeed(e.currentTarget.valueAsNumber)}
               />
               <div className="speed-presets">
                 {[25, 50, 60, 75, 100].map((v) => (
                   <Button
                     key={v}
-                    disabled={!canOperate || mode === "live"}
+                    disabled={!canAdjustSpeed}
                     variant={v === speed ? "primary" : "secondary"}
-                    onClick={() => { if (canOperate && mode === "demo") setSpeed(v); }}
+                    onClick={() => setSpeed(v)}
                   >
                     {v}%
                   </Button>
