@@ -125,7 +125,12 @@ function useRobotStore() {
           const failures = Object.entries(next.sensors ?? {})
             .filter(([name, sensor]) => ["diagnostics", "imu", "encoders"].includes(name) && !sensor.valid)
             .map(([name, sensor]) => `${name}: ${sensor.reason}`);
-          setControlError(failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.");
+          const reason = failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.";
+          if (ownerRef.current === "autonomous" && !failures.length && next.control?.reason?.startsWith("Navigation finished")) {
+            setStopMessage(next.control.reason);
+          } else {
+            setControlError(reason);
+          }
           halt();
         }
         if (next.source === "unavailable") {
@@ -246,6 +251,10 @@ function useRobotStore() {
       if (await operatorControl.claim(next, error => {
         halt();
         if (String(error).includes("401")) setAuthenticated(false);
+        if (next === "autonomous" && String(error).includes("423")) {
+          setStopMessage("Autonomous run ended; re-acquire Autonomous to send another goal.");
+          return;
+        }
         setControlError(String(error));
       })) {
         if (generation !== claimGeneration.current) { operatorControl.release(); return; }

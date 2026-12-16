@@ -21,7 +21,7 @@ export function MapViewer({
   const [zoom, setZoom] = useState(1);
   const root = useRef<HTMLDivElement>(null);
   if (mode !== "demo")
-    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} initialPose={initialPose} onSelectPose={onSelectPose} compact={compact} /> : (
+    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} lidar={telemetry.lidar} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} initialPose={initialPose} onSelectPose={onSelectPose} compact={compact} /> : (
       <Empty
         title="Occupancy grid unavailable"
         detail="No fresh ROS occupancy grid received."

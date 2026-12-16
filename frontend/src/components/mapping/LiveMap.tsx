@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import type { OccupancyGrid, RobotPose } from "../../types/robot";
+import type { LidarScan, OccupancyGrid, RobotPose } from "../../types/robot";
 import { Badge } from "../common/UI";
 
 export function LiveMap({
   grid,
   pose,
+  lidar,
   path,
   goal,
   initialPose,
@@ -13,6 +14,7 @@ export function LiveMap({
 }: {
   grid: OccupancyGrid;
   pose: RobotPose | null;
+  lidar?: LidarScan | null;
   path?: RobotPose[];
   goal?: RobotPose | null;
   initialPose?: RobotPose | null;
@@ -98,6 +100,30 @@ export function LiveMap({
       ctx.fill();
       ctx.restore();
     };
+    if (pose && lidar?.ranges?.length) {
+      const robotYaw = (pose.yaw * Math.PI) / 180;
+      const cosR = Math.cos(robotYaw), sinR = Math.sin(robotYaw);
+      const isFlippedLaser = !lidar.frame || lidar.frame === "laser_frame";
+      const lxOff = isFlippedLaser ? 0.06 : 0.0;
+      const laserSign = isFlippedLaser ? -1 : 1;
+      const a0 = lidar.angleMin ?? 0;
+      const da = lidar.angleIncrement ?? (Math.PI * 2) / lidar.ranges.length;
+      const dot = Math.max(1.4, 0.04 / grid.resolution);
+      ctx.fillStyle = "#ef4444";
+      for (let i = 0; i < lidar.ranges.length; i++) {
+        const r = lidar.ranges[i];
+        if (r === null || !Number.isFinite(r) || r <= 0) continue;
+        const ang = a0 + i * da;
+        const bx = lxOff + laserSign * r * Math.cos(ang);
+        const by = laserSign * r * Math.sin(ang);
+        const mx = pose.x + cosR * bx - sinR * by;
+        const my = pose.y + sinR * bx + cosR * by;
+        const pt = toCanvasPoint({ x: mx, y: my });
+        if (pt.x >= 0 && pt.x <= grid.width && pt.y >= 0 && pt.y <= grid.height) {
+          ctx.fillRect(pt.x - dot / 2, pt.y - dot / 2, dot, dot);
+        }
+      }
+    }
     if (goal) drawMarker(goal, "#9333ea");
     if (initialPose) drawMarker(initialPose, "#ea580c");
     if (dragYaw) drawMarker(dragYaw, "#16a34a");
@@ -109,7 +135,7 @@ export function LiveMap({
     ctx.fillStyle = "#1769e0";
     ctx.beginPath(); ctx.moveTo(size*2, 0); ctx.lineTo(-size, size); ctx.lineTo(-size, -size); ctx.closePath(); ctx.fill();
     ctx.restore();
-  }, [grid, pose, path, goal, initialPose, dragYaw]);
+  }, [grid, pose, lidar, path, goal, initialPose, dragYaw]);
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!onSelectPose || event.button !== 0) return;
     const world = clientToWorld(event.clientX, event.clientY, false);
