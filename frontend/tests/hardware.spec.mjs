@@ -32,7 +32,7 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   });
   await page.route('**/api/control/stop', route=>route.fulfill({json:{requested:true,acknowledged:false,simulated:false,message:'STOP requested; physical STOP unconfirmed'}}));
   await page.goto('/');
-  await expect(page.locator('.metric').nth(1)).toContainText('N/A');
+  await expect(page.locator('.metric').filter({hasText:'Speed'})).toContainText('N/A');
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
   await expect(page.getByRole('button',{name:'Auto',exact:true})).toBeEnabled();

@@ -92,7 +92,7 @@ test("manual ownership, release, focus loss, route departure and STOP are fail c
   await expect(velocity).toContainText("0.48");
   await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await page.keyboard.up("w");
-  await expect(page.locator(".metric").nth(2)).toContainText("0.00 m/s");
+  await expect(page.locator(".metric").filter({ hasText: "Speed" })).toContainText("0.00 m/s");
   await page.getByRole("button", { name: "STOP", exact: true }).click();
   await expect(page.getByRole("status")).toContainText(
     "No physical stop was sent or acknowledged",
@@ -144,7 +144,7 @@ test("live backend demo frames never appear as live telemetry and STOP is unackn
   await expect(page.getByRole("alert")).toContainText(
     "Backend is in DEMO mode",
   );
-  await expect(page.locator(".metric").nth(1)).toContainText("N/A");
+  await expect(page.locator(".metric").filter({ hasText: "Speed" })).toContainText("N/A");
   await page.getByRole("button", { name: "STOP", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "STOP NOT ACKNOWLEDGED" }),
@@ -233,7 +233,7 @@ test("live freshness expires and depth capability never implies RGB", async ({
   await page
     .getByRole("combobox", { name: "Data source", exact: true })
     .selectOption("live");
-  await expect(page.locator(".metric").nth(1)).toContainText("78 %");
+  await expect(page.getByText("Battery", { exact: true })).toHaveCount(0);
   await page
     .locator(".camera-tabs")
     .getByRole("button", { name: "RGB", exact: true })
@@ -244,7 +244,7 @@ test("live freshness expires and depth capability never implies RGB", async ({
   await expect(page.getByRole("alert")).toContainText("Telemetry stale", {
     timeout: 8000,
   });
-  await expect(page.locator(".metric").nth(1)).toContainText("N/A");
+  await expect(page.locator(".metric").filter({ hasText: "Speed" })).toContainText("N/A");
   await expect(
     page.getByRole("button", { name: "Manual", exact: true }),
   ).toBeDisabled();

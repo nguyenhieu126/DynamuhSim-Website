@@ -17,7 +17,6 @@ export default function Dashboard() {
     {connection && <Label muted>{connection}</Label>}
     <View style={styles.grid}>
       <StatCard label="Robot Status" value={status?.state ?? "OFFLINE"} icon="wifi" />
-      <StatCard label="Battery" value={status?.battery == null ? "N/A" : status.battery + "%"} icon="battery-half" />
       <StatCard label="Speed" value={velocity ? Math.hypot(velocity.vx, velocity.vy).toFixed(2) + " m/s" : "N/A"} icon="speedometer-outline" />
       <StatCard label="Operating Mode" value={status?.ownership ?? "N/A"} icon="layers-outline" />
     </View>

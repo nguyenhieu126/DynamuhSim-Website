@@ -518,7 +518,7 @@ footer {
   grid-template-columns: 1.1fr 1.1fr 1fr;
 }
 .telemetry-summary {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .settings-grid {
   grid-template-columns: 1fr 2.15fr;

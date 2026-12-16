@@ -9,14 +9,12 @@ import {
   Gauge,
   RotateCcw,
   RotateCw,
-  ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { useManualControl, type Direction } from "../hooks/useManualControl";
-import { LiveNavigationControls } from "../components/robot/LiveNavigationControls";
 import { CameraViewer } from "../components/camera/CameraViewer";
-import { RobotSummary, WheelTable } from "../components/robot/RobotSummary";
+import { WheelTable } from "../components/robot/RobotSummary";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 const keys = [
   ["q", "Rotate Left", RotateCcw],
@@ -54,7 +52,6 @@ export default function ManualControl() {
     canAcquire && (mode === "demo" || liveReady) ? "Ready to acquire" : "Robot not ready";
   return (
     <div className="page-stack">
-      <RobotSummary />
       {!canOperate && <Notice>An Admin or Operator role is required to control the robot.</Notice>}
       <div className="grid manual-grid">
         <div className="page-stack">
@@ -184,20 +181,6 @@ export default function ManualControl() {
                 ))}
               </div>
             </div>
-          </Card>
-          <LiveNavigationControls />
-          <Card title="Safety Timeout" icon={ShieldCheck}>
-            <p>
-              {mode === "demo" ? "Demo watchdog:" : "Backend / Jetson dead-man:"} <b className="mono">{mode === "demo" ? "0.5 s" : "0.2 s"}</b> without fresh commands.
-            </p>
-            <p className="muted small">
-              Stops on release, lost focus, hidden page, ownership change and
-              route departure.
-            </p>
-            <Notice>
-              Live output defaults to disabled. Operator authentication, fresh ownership
-              and safety readiness are required; the ESP32 watchdog remains 300 ms.
-            </Notice>
           </Card>
           <Card title="Telemetry" icon={Compass}>
             <div className="grid grid-four mini-metrics">

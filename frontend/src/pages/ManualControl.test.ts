@@ -11,13 +11,13 @@ const robot = vi.hoisted(() => ({
 
 vi.mock("../contexts/RobotContext", () => ({ useRobot: () => robot }));
 vi.mock("../hooks/useManualControl", () => ({ useManualControl: () => ({ enabled: robot.owner === "manual" }) }));
-vi.mock("../components/robot/RobotSummary", () => ({ RobotSummary: () => null, WheelTable: () => null }));
-vi.mock("../components/robot/LiveNavigationControls", () => ({ LiveNavigationControls: () => null }));
+vi.mock("../components/robot/RobotSummary", () => ({ WheelTable: () => null }));
 vi.mock("../components/camera/CameraViewer", () => ({ CameraViewer: () => null }));
 
 it("distinguishes Manual selection from acquiring and holding control", () => {
   const render = () => renderToStaticMarkup(createElement(ManualControl));
   const selected = render();
+  expect(selected).not.toMatch(/Robot Status|Navigation Goal|Safety Timeout/);
   expect(selected).toContain("Manual selected");
   expect(selected).toContain("Ready to acquire");
   expect(selected).toContain("Acquire live manual control");

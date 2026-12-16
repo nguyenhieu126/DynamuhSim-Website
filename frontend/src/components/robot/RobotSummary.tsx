@@ -1,11 +1,11 @@
-import { Battery, Gauge, Layers, Wifi, Bot } from "lucide-react";
+import { Gauge, Layers, Wifi } from "lucide-react";
 import { useRobot } from "../../contexts/RobotContext";
-import { Badge, Metric, num } from "../common/UI";
+import { Metric, num } from "../common/UI";
 export function RobotMetrics() {
   const { snapshot, telemetry: t, mode, owner, connection } = useRobot();
   const s = snapshot?.status;
   return (
-    <div className="grid grid-four">
+    <div className="grid grid-three">
       <Metric
         label="Robot Status"
         value={connection}
@@ -18,12 +18,6 @@ export function RobotMetrics() {
         }
         icon={Wifi}
         tone={mode === "demo" ? "purple-text" : ""}
-      />
-      <Metric
-        label="Battery"
-        value={num(s?.battery, 0, "%")}
-        detail={`${num(s?.voltage, 1, "V")} · ${mode === "demo" ? "simulated" : "measured"}`}
-        icon={Battery}
       />
       <Metric
         label="Speed"
@@ -53,32 +47,6 @@ export function RobotMetrics() {
         }
         icon={Layers}
       />
-    </div>
-  );
-}
-export function RobotSummary() {
-  const { snapshot, mode, telemetry, owner } = useRobot();
-  return (
-    <div className="card summary-strip">
-      <strong>
-        <Bot size={22} /> Robot Status
-      </strong>
-      <span>
-        Battery <b className="mono">{num(snapshot?.status.battery, 0, "%")}</b>
-      </span>
-      <span>
-        Velocity <b className="mono">{num(telemetry?.velocity?.vx, 2, "m/s")}</b>
-      </span>
-      <span>
-        Mode{" "}
-        <Badge tone="blue">
-          {mode === "demo"
-            ? `${owner || "stopped"} · DEMO`
-            : snapshot?.status.ownership === "manual" ? "Manual"
-            : snapshot?.status.ownership === "autonomous" ? "Auto"
-            : "No active control"}
-        </Badge>
-      </span>
     </div>
   );
 }

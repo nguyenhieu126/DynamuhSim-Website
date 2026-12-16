@@ -1,4 +1,4 @@
-import { Activity, Battery, Camera, Cpu, Gauge, Radar } from "lucide-react";
+import { Activity, Camera, Cpu, Gauge, Radar } from "lucide-react";
 import { useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { Badge, Card, DataTable, num } from "../components/common/UI";
@@ -142,26 +142,6 @@ export default function SensorsTelemetry() {
         </div>
       )}
       <div className="grid telemetry-summary">
-        <Card title="Battery & Power" icon={Battery}>
-          <div className="power-value">
-            {num(snapshot?.status.voltage, 1, "V")}
-          </div>
-          <dl>
-            <div>
-              <dt>State of charge (estimated)</dt>
-              <dd>{num(snapshot?.status.battery, 0, "%")}</dd>
-            </div>
-            <div>
-              <dt>Current / Power</dt>
-              <dd>N/A</dd>
-            </div>
-            <div>
-              <dt>Temperature</dt>
-              <dd>{num(snapshot?.status.temperature, 1, "°C")}</dd>
-            </div>
-          </dl>
-          <progress max="100" value={snapshot?.status.battery ?? 0} />
-        </Card>
         <Card title="Sensor Health" icon={Activity}>
           <dl>
             {[["lidar", "LiDAR"], ["rgb", "RGB Camera"], ["depth", "Depth Camera"], ["imu", "IMU"], ["encoders", "Encoders (×4)"]].map(
@@ -202,6 +182,7 @@ export default function SensorsTelemetry() {
             columns={["Property", "Value"]}
             rows={[
               ["State", snapshot?.status.state ?? "OFFLINE"],
+              ["Jetson temperature", num(snapshot?.status.temperature, 1, "°C")],
               ["Linear velocity", num(t?.velocity?.vx, 2, "m/s")],
               ["Angular velocity", num(t?.velocity?.wz, 2, "rad/s")],
               [
