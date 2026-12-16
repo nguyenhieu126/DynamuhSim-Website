@@ -137,5 +137,6 @@ export const operatorControl = {
     return pendingRelease;
   },
   goal(value: RobotPose) { return post('goal', value); },
+  initialPose(value: RobotPose) { return post('initialpose', value); },
   cancelGoal() { return post('cancel-goal', {}); },
 };

@@ -19,7 +19,9 @@ import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
   const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
   const [view, setView] = useState("map");
+  const [clickTarget, setClickTarget] = useState<"goal" | "initialpose">("goal");
   const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
+  const [initialPose, setInitialPose] = useState<RobotPose>({ x: 0.0, y: 0.0, yaw: 0 });
   const [staged, setStaged] = useState<RobotPose | null>(null);
   const [feedback, setFeedback] = useState("");
   useEffect(() => {
@@ -129,6 +131,22 @@ export default function MappingNavigation() {
                     LiDAR View
                   </button>
                 </div>
+                {mode === "live" && view === "map" && (
+                  <div className="segmented">
+                    <button
+                      className={clickTarget === "goal" ? "active" : ""}
+                      onClick={() => setClickTarget("goal")}
+                    >
+                      Click: Goal
+                    </button>
+                    <button
+                      className={clickTarget === "initialpose" ? "active" : ""}
+                      onClick={() => setClickTarget("initialpose")}
+                    >
+                      Click: Initial Pose
+                    </button>
+                  </div>
+                )}
                 <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
               </>
             }
@@ -136,9 +154,16 @@ export default function MappingNavigation() {
             {view === "map" ? (
               <MapViewer
                 goal={mode === "live" ? goal : null}
+                initialPose={mode === "live" && clickTarget === "initialpose" ? initialPose : null}
                 onSelectPoint={
                   mode === "live"
-                    ? (point) => setGoal((current) => ({ ...current, x: point.x, y: point.y }))
+                    ? (point) => {
+                        if (clickTarget === "initialpose") {
+                          setInitialPose((current) => ({ ...current, x: point.x, y: point.y }));
+                        } else {
+                          setGoal((current) => ({ ...current, x: point.x, y: point.y }));
+                        }
+                      }
                     : undefined
                 }
               />
@@ -217,6 +242,42 @@ export default function MappingNavigation() {
               </p>
             )}
           </Card>
+          {mode === "live" && (
+            <Card title="Initial Pose (AMCL 2D Estimate)" icon={LocateFixed}>
+              <div className="grid grid-three">
+                {(["x", "y", "yaw"] as const).map((k, i) => (
+                  <label key={k} className="field">
+                    {["X (m)", "Y (m)", "Yaw (°)"][i]}
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={i === 2 ? -180 : -20}
+                      max={i === 2 ? 180 : 20}
+                      value={initialPose[k]}
+                      onChange={(e) =>
+                        setInitialPose({ ...initialPose, [k]: e.target.valueAsNumber })
+                      }
+                      disabled={!canOperate || owner === "autonomous"}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="button-row">
+                <Button
+                  disabled={!canOperate || owner === "autonomous" || !t?.navigation.nav2}
+                  onClick={() =>
+                    void operatorControl
+                      .initialPose(initialPose)
+                      .then((r) => setFeedback(r.message))
+                      .catch((e) => setFeedback(String(e)))
+                  }
+                >
+                  <LocateFixed size={16} />
+                  Set Initial Pose
+                </Button>
+              </div>
+            </Card>
+          )}
           <Card title="Goal (NavigateToPose)" icon={Flag}>
             <div className="grid grid-three">
               {(["x", "y", "yaw"] as const).map((k, i) => (

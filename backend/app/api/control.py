@@ -157,6 +157,12 @@ async def goal(body:Goal,request:Request):
     return await invoke(c.goal,authorize_control(request),body)
 
 
+@router.post('/control/initialpose', dependencies=[Depends(require_operator)])
+async def initial_pose(body:Goal,request:Request):
+    c=request.app.state.control
+    return await invoke(c.initial_pose,authorize_control(request),body)
+
+
 @router.post('/control/cancel-goal', dependencies=[Depends(require_operator)])
 async def cancel(request:Request):
     c=request.app.state.control

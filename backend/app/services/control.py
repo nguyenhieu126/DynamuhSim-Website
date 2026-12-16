@@ -224,6 +224,15 @@ class OperatorControl:
             payload['lease']=self.lease
         return self.bridge.request('/navigation/goal',method='POST',body=payload)
 
+    def initial_pose(self, session, body):
+        self.gate()
+        if not self.settings.enable_navigation:
+            raise HTTPException(423, 'Navigation disabled by backend gate')
+        with self.lock:
+            if self.source == 'autonomous':
+                raise HTTPException(409, 'Release autonomous control before setting initial pose')
+        return self.bridge.request('/navigation/initialpose', method='POST', body=body.model_dump())
+
 
     def revoke_sessions(self, keys):
         with self.lock:

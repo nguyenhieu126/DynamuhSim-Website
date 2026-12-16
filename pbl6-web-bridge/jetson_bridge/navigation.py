@@ -5,10 +5,42 @@ from threading import RLock
 
 
 class NavigationAdapter:
-    def __init__(self, node, cache, control, enabled=False):
+    def __init__(self, node, cache, control, enabled=False, pose_node=None):
         self.node, self.cache, self.control, self.enabled = node, cache, control, enabled
+        self.pose_node = pose_node
+        self._initialpose_pub = None
         self.handle, self.pending, self.lock = None, False, RLock()
         self.cancel_sent = False
+
+    def set_initial_pose(self, x, y, yaw):
+        with self.lock, self.control.lock:
+            if not self.enabled or self.pose_node is None:
+                raise PermissionError('Navigation disabled')
+            if self.pending or self.handle is not None or self.control.source == 'autonomous':
+                raise PermissionError('Stop active navigation before setting initial pose')
+            if not all(math.isfinite(v) for v in (x, y, yaw)) or max(abs(x), abs(y)) > 100 or abs(yaw) > 180:
+                raise ValueError('Invalid initial pose')
+            from geometry_msgs.msg import PoseWithCovarianceStamped
+            if self._initialpose_pub is None:
+                self._initialpose_pub = self.pose_node.create_publisher(
+                    PoseWithCovarianceStamped, '/initialpose', 10
+                )
+            msg = PoseWithCovarianceStamped()
+            msg.header.frame_id = 'map'
+            msg.header.stamp = self.pose_node.get_clock().now().to_msg()
+            msg.pose.pose.position.x = float(x)
+            msg.pose.pose.position.y = float(y)
+            angle = math.radians(yaw) / 2.0
+            msg.pose.pose.orientation.z = math.sin(angle)
+            msg.pose.pose.orientation.w = math.cos(angle)
+            cov = [0.0] * 36
+            cov[0] = 0.20
+            cov[7] = 0.20
+            cov[35] = 0.06
+            msg.pose.covariance = cov
+            self._initialpose_pub.publish(msg)
+            self.cache.navigation_result = None
+            return {'accepted': True, 'message': f'Initial pose published ({x:.2f}, {y:.2f}, {yaw:.0f}°)'}
 
     def submit(self, lease, x, y, yaw):
         with self.lock, self.control.lock:

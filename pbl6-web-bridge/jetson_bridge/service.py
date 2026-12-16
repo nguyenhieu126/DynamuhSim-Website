@@ -49,6 +49,12 @@ class Goal(Model):
     yaw: float = Field(ge=-180,le=180)
 
 
+class PoseEstimate(Model):
+    x: float = Field(ge=-100,le=100)
+    y: float = Field(ge=-100,le=100)
+    yaw: float = Field(ge=-180,le=180)
+
+
 def flag(name):
     return os.getenv(name, 'false').lower() == 'true'
 
@@ -160,7 +166,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             # Isolate CommandOwner + TraversabilitySupervisor from RGB-D telemetry callbacks.
             control_executor = SingleThreadedExecutor()
             control_executor.add_node(control.node)
-            control.navigation = NavigationAdapter(node,state,control.node.policy, navigation_enabled)
+            control.navigation = NavigationAdapter(node, state, control.node.policy, navigation_enabled, pose_node=control.node)
             state.navigation_enabled = navigation_enabled
             control.node.create_timer(.1, control.sync)
             control_thread = Thread(target=control_executor.spin, daemon=True)
@@ -262,6 +268,12 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
         if not control.navigation:
             raise HTTPException(423,'Navigation disabled')
         return operation(control.navigation.submit,body.lease,body.x,body.y,body.yaw)
+
+    @app.post('/navigation/initialpose',dependencies=[Depends(auth)])
+    def initial_pose(body:PoseEstimate):
+        if not control.navigation or not navigation_enabled:
+            raise HTTPException(423,'Navigation disabled')
+        return operation(control.navigation.set_initial_pose,body.x,body.y,body.yaw)
 
     @app.post('/navigation/cancel',dependencies=[Depends(auth)])
     def cancel():

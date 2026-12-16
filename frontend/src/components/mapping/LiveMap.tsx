@@ -7,6 +7,7 @@ export function LiveMap({
   pose,
   path,
   goal,
+  initialPose,
   onSelectPoint,
   compact,
 }: {
@@ -14,6 +15,7 @@ export function LiveMap({
   pose: RobotPose | null;
   path?: RobotPose[];
   goal?: RobotPose | null;
+  initialPose?: RobotPose | null;
   onSelectPoint?: (point: { x: number; y: number }) => void;
   compact: boolean;
 }) {
@@ -60,6 +62,21 @@ export function LiveMap({
       ctx.stroke();
       ctx.restore();
     }
+    if (initialPose) {
+      const { x, y } = toCanvasPoint(initialPose);
+      const radius = Math.max(3, 0.14 / grid.resolution);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(-((initialPose.yaw - grid.origin.yaw) * Math.PI) / 180);
+      ctx.strokeStyle = "#ea580c";
+      ctx.lineWidth = Math.max(1.5, 0.03 / grid.resolution);
+      ctx.beginPath();
+      ctx.arc(0, 0, radius, 0, Math.PI * 2);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(radius * 1.8, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
     if (!pose) return;
     const { x, y } = toCanvasPoint(pose);
     ctx.save();
@@ -68,7 +85,7 @@ export function LiveMap({
     ctx.fillStyle = "#1769e0";
     ctx.beginPath(); ctx.moveTo(size*2, 0); ctx.lineTo(-size, size); ctx.lineTo(-size, -size); ctx.closePath(); ctx.fill();
     ctx.restore();
-  }, [grid, pose, path, goal]);
+  }, [grid, pose, path, goal, initialPose]);
   const handleClick = (event: MouseEvent<HTMLCanvasElement>) => {
     if (!onSelectPoint || !canvas.current || grid.width <= 0 || grid.height <= 0) return;
     const rect = canvas.current.getBoundingClientRect();
