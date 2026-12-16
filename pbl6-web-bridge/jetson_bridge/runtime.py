@@ -84,55 +84,59 @@ class ControlRuntime:
             raise PermissionError('Navigation/localization/safety readiness unverified')
         token = policy.claim(source)
         self.stop_id = self.stop_at = None
-        lease_ms = int(min(500.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
+        lease_ms = int(min(1000.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
         return {'lease': token, 'validForMs': lease_ms, 'source': source,
                 'jetsonMonotonicMs': policy.clock() * 1000, 'orderedFrames': True}
 
     def command(self, body, heartbeat=False):
         policy = self.policy()
         t_enter = time.monotonic()
+        reject_line = None
+        reject_reason = None
         with policy.lock:
             lock_ms = (time.monotonic() - t_enter) * 1000.0
             policy.output()
             if not policy.lease:
                 reason = policy.reason
-                line = (
+                reject_line = (
                     f"{time.time():.3f} REJECT seq={getattr(body, 'sequence', None)} hb={heartbeat} "
                     f"reason={reason} lock_ms={lock_ms:.1f} now={policy.clock():.3f} "
                     f"deadline={policy.deadline:.3f} input_at={policy.input_at}\n"
                 )
-                logging.getLogger(__name__).warning(line.strip())
-                try:
-                    with open("/tmp/jetson_bridge_control.log", "a", encoding="utf-8") as fh:
-                        fh.write(line)
-                except OSError:
-                    pass
-                if reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
-                    raise PermissionError(reason)
-                raise PermissionError('Invalid or expired ownership')
-            if not secrets.compare_digest(body.lease, policy.lease):
-                raise PermissionError('Invalid or expired ownership')
-            if getattr(body, 'dropSuperseded', False) and body.sequence <= policy.sequence:
-                return {'accepted': False, 'superseded': True}
-            monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
-            now = policy.clock()
-            max_lease_s = min(0.50, max(0.05, float(os.getenv('PBL6_MAX_LEASE_MS', '200')) / 1000.0))
-            if monotonic_deadline is None:
-                remaining = body.expiresAtMs / 1000 - time.time()
-                max_remaining = max_lease_s + .05  # Legacy payload from an older backend.
+                reject_reason = reason
             else:
-                remaining = (monotonic_deadline - now * 1000) / 1000
-                max_remaining = max_lease_s
-            if not 0 < remaining <= max_remaining:
-                policy.stop('Stale/future command deadline')
-                raise ValueError('Stale/future command deadline')
-            if not heartbeat and policy.source != 'manual':
-                raise PermissionError('Manual ownership required')
-            if heartbeat:
-                policy.heartbeat(body.lease, body.sequence)
-            else:
-                policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
-            # Network age can only shorten the downstream lease.
-            policy.deadline = min(policy.deadline, now + remaining)
-            return {'accepted': True, 'physicalMotionConfirmed': False,
-                    'jetsonMonotonicMs': policy.clock() * 1000}
+                if not secrets.compare_digest(body.lease, policy.lease):
+                    raise PermissionError('Invalid or expired ownership')
+                if getattr(body, 'dropSuperseded', False) and body.sequence <= policy.sequence:
+                    return {'accepted': False, 'superseded': True}
+                monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
+                now = policy.clock()
+                max_lease_s = min(1.0, max(0.05, float(os.getenv('PBL6_MAX_LEASE_MS', '200')) / 1000.0))
+                if monotonic_deadline is None:
+                    remaining = body.expiresAtMs / 1000 - time.time()
+                    max_remaining = max_lease_s + .05  # Legacy payload from an older backend.
+                else:
+                    remaining = (monotonic_deadline - now * 1000) / 1000
+                    max_remaining = max_lease_s
+                if not 0 < remaining <= max_remaining:
+                    policy.stop('Stale/future command deadline')
+                    raise ValueError('Stale/future command deadline')
+                if not heartbeat and policy.source != 'manual':
+                    raise PermissionError('Manual ownership required')
+                if heartbeat:
+                    policy.heartbeat(body.lease, body.sequence)
+                else:
+                    policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
+                # Network age can only shorten the downstream lease.
+                policy.deadline = min(policy.deadline, now + remaining)
+                return {'accepted': True, 'physicalMotionConfirmed': False,
+                        'jetsonMonotonicMs': policy.clock() * 1000}
+        logging.getLogger(__name__).warning(reject_line.strip())
+        try:
+            with open("/tmp/jetson_bridge_control.log", "a", encoding="utf-8") as fh:
+                fh.write(reject_line)
+        except OSError:
+            pass
+        if reject_reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
+            raise PermissionError(reject_reason)
+        raise PermissionError('Invalid or expired ownership')

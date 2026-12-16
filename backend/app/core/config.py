@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     jetson_bridge_token: SecretStr = SecretStr("")
     bridge_timeout: float = Field(default=.8, ge=.1, le=3)
     bridge_poll_interval: float = Field(default=.25, ge=.2, le=2)
-    control_lease_ms: int = Field(default=200, ge=50, le=500)
+    control_lease_ms: int = Field(default=200, ge=50, le=1000)
     control_sensor_ttl_ms: int = Field(default=500, ge=500, le=5000)
     enable_live_control: bool = False
     enable_navigation: bool = False
