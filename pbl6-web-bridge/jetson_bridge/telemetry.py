@@ -10,7 +10,7 @@ from backend.app.schemas.robot import (
     RobotStatus, SensorHealth, Snapshot, Telemetry, Velocity, Wheel,
 )
 
-_CONTROL_TTL_SEC = min(3.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
+_CONTROL_TTL_SEC = min(5.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
 
 TOPICS = {
     "diagnostics": ("/dynamuhsim/diagnostics", "diagnostic_msgs/msg/DiagnosticArray", 3.0),
@@ -130,10 +130,12 @@ class TelemetryCache:
                 data = (Velocity(vx=v[0], vy=v[1], wz=a[2]), pose(msg.pose.pose))
             elif key == "map":
                 info = msg.info
-                if msg.header.frame_id != "map" or len(msg.data) != info.width*info.height or any(c < -1 or c > 100 for c in msg.data):
+                raw_cells = msg.data
+                if msg.header.frame_id != "map" or len(raw_cells) != info.width*info.height or (raw_cells and (min(raw_cells) < -1 or max(raw_cells) > 100)):
                     raise ValueError("Invalid or unsupported map frame/grid")
+                cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
                 data = OccupancyGrid(width=info.width, height=info.height, resolution=info.resolution,
-                                     origin=pose(info.origin), frame=msg.header.frame_id, cells=list(msg.data))
+                                     origin=pose(info.origin), frame=msg.header.frame_id, cells=cells)
             elif key in ("localization", "slam_pose"):
                 covariance = msg.pose.covariance
                 if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
@@ -176,6 +178,9 @@ class TelemetryCache:
         age = max(0., now - sample[1] + sample[2]) if sample else None
         valid = ros_ok and age is not None and age <= TOPICS[key][2] and not self.discovery.get(key)
         return sample, age, valid
+
+    def sample_reason(self, key, sample, ros_ok):
+        return self.discovery.get(key) or (("ROS telemetry loop stalled" if not ros_ok else "Stale data") if sample else "No data received")
 
     def is_fresh(self, key):
         with self.lock:
@@ -226,7 +231,7 @@ class TelemetryCache:
                     valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",
                     ageMs=age*1000 if age is not None else None,
                     state="LIVE" if valid else "STALE" if sample else "UNAVAILABLE",
-                    reason="OK" if valid else self.discovery.get(key) or ("Stale data" if sample else "No data received"), topic=resolved_topic, type=kind)
+                    reason="OK" if valid else self.sample_reason(key, sample, ros_ok), topic=resolved_topic, type=kind)
                 if valid:
                     data[key] = sample[0]
         diag = data.get("diagnostics", {})

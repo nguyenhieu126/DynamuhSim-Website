@@ -34,6 +34,7 @@ export default function ManualControl() {
     canOperate,
     owner,
     selectedDriveMode,
+    selectDriveMode,
     claim,
     claimInProgress,
     command,
@@ -93,6 +94,14 @@ export default function ManualControl() {
                   canAcquire && (mode === "demo" || liveReady) ? "Manual selected. Acquire control to enable driving." :
                   snapshot?.control?.reason ?? "Live movement disabled"}
               </span>
+              {canOperate && !manualSelected ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => selectDriveMode?.("manual")}
+                >
+                  Switch to Manual
+                </Button>
+              ) : null}
               <Button
                 variant="primary"
                 disabled={!canAcquire && !canRelease}

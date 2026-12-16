@@ -52,7 +52,7 @@ class ControlRuntime:
                     for key in ('diagnostics', 'imu', 'encoders'):
                         sample, _, valid = self.cache._sample_health(key, now, ros_ok)
                         if not valid:
-                            detail = self.cache.discovery.get(key) or ("Stale data" if sample else "No data received")
+                            detail = self.cache.sample_reason(key, sample, ros_ok)
                             blocked.append(f"{key}: {detail}")
                     if blocked:
                         reason = "Control blocked: " + "; ".join(blocked)

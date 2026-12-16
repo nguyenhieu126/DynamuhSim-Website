@@ -64,9 +64,9 @@ class Heartbeat(Model):
 
 
 class Command(Heartbeat):
-    vx:float=Field(strict=True,ge=-.50,le=.50)
-    vy:float=Field(strict=True,ge=-.50,le=.50)
-    wz:float=Field(strict=True,ge=-1.80,le=1.80)
+    vx:float=Field(strict=True,ge=-.88,le=.88)
+    vy:float=Field(strict=True,ge=-.88,le=.88)
+    wz:float=Field(strict=True,ge=-4.40,le=4.40)
 
 
 class Goal(Model):

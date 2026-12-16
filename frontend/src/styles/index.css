@@ -1826,8 +1826,9 @@ dialog p {
   .topbar {
     padding: 12px 16px;
   }
-  .ownership {
-    display: none;
+  .ownership button {
+    padding: 6px 10px;
+    font-size: var(--font-control);
   }
   .card-action {
     gap: 5px;

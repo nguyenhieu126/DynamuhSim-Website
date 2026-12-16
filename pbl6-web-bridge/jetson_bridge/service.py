@@ -84,11 +84,19 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
         control_thread = None
         if enabled:
             from rclpy.parameter import Parameter
-            from dynamuhsim_control.ros_node import CommandOwner
+            from dynamuhsim_control.ros_node import CommandOwner, load_control_owner_config
+            shared_cfg = load_control_owner_config()
+
+            def cfg(env_key, yaml_key, default):
+                raw = os.getenv(env_key)
+                if raw is not None and raw != '':
+                    return float(raw)
+                return float(shared_cfg.get(yaml_key, default))
+
             limits = (
-                float(os.getenv('PBL6_MAX_VX', '0.22')),
-                float(os.getenv('PBL6_MAX_VY', '0.15')),
-                float(os.getenv('PBL6_MAX_WZ', '1.20')),
+                cfg('PBL6_MAX_VX', 'max_vx', 0.22),
+                cfg('PBL6_MAX_VY', 'max_vy', 0.15),
+                cfg('PBL6_MAX_WZ', 'max_wz', 1.20),
             )
             use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
             strict_trav = os.getenv('PBL6_TRAVERSABILITY_STRICT', 'true').lower() == 'true'
@@ -96,30 +104,30 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             overrides = [
                 Parameter('in_topic', Parameter.Type.STRING, os.getenv('PBL6_CMD_VEL_IN_TOPIC', '/cmd_vel_mux')),
                 Parameter('auto_authorize_nav', Parameter.Type.BOOL, flag('PBL6_AUTO_AUTHORIZE_NAV')),
-                Parameter('command_timeout_s', Parameter.Type.DOUBLE, float(os.getenv('PBL6_COMMAND_TIMEOUT_S', '0.50'))),
+                Parameter('command_timeout_s', Parameter.Type.DOUBLE, cfg('PBL6_COMMAND_TIMEOUT_S', 'command_timeout_s', 0.50)),
                 Parameter('enable_traversability_supervisor', Parameter.Type.BOOL, use_supervisor),
                 Parameter('traversability.strict', Parameter.Type.BOOL, strict_trav),
                 Parameter('traversability.odom_topic', Parameter.Type.STRING, odom_topic),
-                Parameter('traversability.caution_scale', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_CAUTION_SCALE', '0.70'))),
-                Parameter('traversability.floor_memory_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_FLOOR_MEMORY_TIMEOUT', '8.0'))),
-                Parameter('traversability.odom_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_ODOM_TIMEOUT', '0.50'))),
-                Parameter('traversability.ground_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_GROUND_TIMEOUT', '1.0'))),
-                Parameter('traversability.scan_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_SCAN_TIMEOUT', '1.0'))),
-                Parameter('traversability.health_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_HEALTH_TIMEOUT', '2.5'))),
-                Parameter('traversability.monitor_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_MONITOR_TIMEOUT', '0.50'))),
+                Parameter('traversability.caution_scale', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_CAUTION_SCALE', 'traversability.caution_scale', 0.70)),
+                Parameter('traversability.floor_memory_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_FLOOR_MEMORY_TIMEOUT', 'traversability.floor_memory_timeout', 8.0)),
+                Parameter('traversability.odom_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_ODOM_TIMEOUT', 'traversability.odom_timeout', 0.50)),
+                Parameter('traversability.ground_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_GROUND_TIMEOUT', 'traversability.ground_timeout', 1.0)),
+                Parameter('traversability.scan_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_SCAN_TIMEOUT', 'traversability.scan_timeout', 1.0)),
+                Parameter('traversability.health_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_HEALTH_TIMEOUT', 'traversability.health_timeout', 2.5)),
+                Parameter('traversability.monitor_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_MONITOR_TIMEOUT', 'traversability.monitor_timeout', 0.50)),
             ]
-            if not use_supervisor:
-                raise ValueError('Live web/app control requires the Hardware traversability supervisor')
+            if navigation_enabled and not use_supervisor:
+                raise ValueError('Autonomous navigation requires the Hardware traversability supervisor')
             if navigation_enabled and overrides[0].value != '/cmd_vel_mux':
                 raise ValueError('Navigation requires the Hardware /cmd_vel_mux input')
             control.node = CommandOwner(enable_output=True, limits=limits, parameter_overrides=overrides)
-            control.node.min_vx_active = float(os.getenv('PBL6_MIN_VX_ACTIVE', '0.08'))
-            control.node.min_vy_active = float(os.getenv('PBL6_MIN_VY_ACTIVE', '0.10'))
-            control.node.min_wz_active = float(os.getenv('PBL6_MIN_WZ_ACTIVE', '0.45'))
-            control.node.vx_deadband = float(os.getenv('PBL6_VX_DEADBAND', '0.04'))
-            control.node.vy_deadband = float(os.getenv('PBL6_VY_DEADBAND', '0.04'))
-            control.node.wz_deadband = float(os.getenv('PBL6_WZ_DEADBAND', '0.10'))
-            control.node.preserve_curvature = True
+            control.node.min_vx_active = cfg('PBL6_MIN_VX_ACTIVE', 'min_vx_active', 0.08)
+            control.node.min_vy_active = cfg('PBL6_MIN_VY_ACTIVE', 'min_vy_active', 0.10)
+            control.node.min_wz_active = cfg('PBL6_MIN_WZ_ACTIVE', 'min_wz_active', 0.45)
+            control.node.vx_deadband = cfg('PBL6_VX_DEADBAND', 'vx_deadband', 0.04)
+            control.node.vy_deadband = cfg('PBL6_VY_DEADBAND', 'vy_deadband', 0.04)
+            control.node.wz_deadband = cfg('PBL6_WZ_DEADBAND', 'wz_deadband', 0.10)
+            control.node.preserve_curvature = bool(shared_cfg.get('preserve_curvature', True))
             last_unready_log = [0.0]
             route_cache = [0.0, False, None]
             route_lock = Lock()
@@ -128,6 +136,8 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 sensors_ok = state.control_sensors_ready()
                 if not sensors_ok:
                     cm_ok, safety_state, ready = False, None, False
+                elif not use_supervisor:
+                    cm_ok, safety_state, ready = True, 'DISABLED', True
                 else:
                     now_m = time.monotonic()
                     with route_lock:
@@ -151,7 +161,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             control_executor.add_node(control.node)
             control.navigation = NavigationAdapter(node,state,control.node.policy, navigation_enabled)
             state.navigation_enabled = navigation_enabled
-            node.create_timer(.1, control.sync)
+            control.node.create_timer(.1, control.sync)
             control_thread = Thread(target=control_executor.spin, daemon=True)
             control_thread.start()
         frames.start()
