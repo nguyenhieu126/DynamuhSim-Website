@@ -2,7 +2,7 @@ import { API_BASE } from './providers';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
 const HEARTBEAT_INTERVAL_MS = 50;
-const FRAME_TIMEOUT_MS = 800;
+const FRAME_TIMEOUT_MS = 1000;
 const MAX_PARALLEL_COMMANDS = 2;
 // A reply can be delayed after the backend has already received the heartbeat.
 const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / HEARTBEAT_INTERVAL_MS);
