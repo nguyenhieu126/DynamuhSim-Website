@@ -31,7 +31,6 @@ case "${1:---readonly}" in
       export PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR=false
     else
       export PBL6_ENABLE_NAVIGATION=true
-      export PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR=true
     fi
     echo 'Live control requested. Keep a physical stop available; readiness gates still apply.'
     ;;

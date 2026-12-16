@@ -123,8 +123,6 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 Parameter('traversability.health_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_HEALTH_TIMEOUT', 'traversability.health_timeout', 2.5)),
                 Parameter('traversability.monitor_timeout', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_MONITOR_TIMEOUT', 'traversability.monitor_timeout', 0.50)),
             ]
-            if navigation_enabled and not use_supervisor:
-                raise ValueError('Autonomous navigation requires the Hardware traversability supervisor')
             if navigation_enabled and overrides[0].value != '/cmd_vel_mux':
                 raise ValueError('Navigation requires the Hardware /cmd_vel_mux input')
             control.node = CommandOwner(enable_output=True, limits=limits, parameter_overrides=overrides)

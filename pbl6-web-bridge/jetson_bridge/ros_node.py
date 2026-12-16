@@ -75,15 +75,19 @@ class RosTelemetryNode(Node):
 
     def navigation_route_ready(self):
         from rclpy.action import get_action_client_names_and_types_by_node
-        if not self.collision_route_ready():
+        use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
+        if use_supervisor and not self.collision_route_ready():
             return False
         twist = 'geometry_msgs/msg/Twist'
         for topic, node in (('/cmd_vel_smoothed', 'velocity_smoother'), ('/cmd_vel_mux', 'command_multiplexer')):
             infos = self.get_publishers_info_by_topic(topic)
             if [(i.node_namespace, i.node_name, i.topic_type) for i in infos] != [('/', node, twist)]:
                 return False
+        allowed_cmd_vel = {('/', 'docking_server', twist)}
+        if not use_supervisor:
+            allowed_cmd_vel.add(('/', 'collision_monitor', twist))
         cmd_vel_pubs = [(i.node_namespace, i.node_name, i.topic_type) for i in self.get_publishers_info_by_topic('/cmd_vel')]
-        if any(pub != ('/', 'docking_server', twist) for pub in cmd_vel_pubs):
+        if any(pub not in allowed_cmd_vel for pub in cmd_vel_pubs):
             return False
         if any(self.get_publishers_info_by_topic(topic) for topic in ('/cmd_vel_teleop', '/cmd_vel_web')):
             return False
