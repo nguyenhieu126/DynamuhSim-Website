@@ -19,7 +19,7 @@ TOPICS = {
     "lidar": ("/scan", "sensor_msgs/msg/LaserScan", 1.0),
     "odom": ("/odom", "nav_msgs/msg/Odometry", 1.0),
     "map": ("/map", "nav_msgs/msg/OccupancyGrid", 86400.0),
-    "tf": ("/tf", "tf2_msgs/msg/TFMessage", 2.0),
+    "tf": ("/tf", "tf2_msgs/msg/TFMessage", 4.0),
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
     "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
     "localization": ("/amcl_pose", "geometry_msgs/msg/PoseWithCovarianceStamped", 86400.0),

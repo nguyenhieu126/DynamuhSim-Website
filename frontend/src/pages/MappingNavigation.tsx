@@ -154,14 +154,18 @@ export default function MappingNavigation() {
             {view === "map" ? (
               <MapViewer
                 goal={mode === "live" ? goal : null}
-                initialPose={mode === "live" && clickTarget === "initialpose" ? initialPose : null}
-                onSelectPoint={
+                initialPose={mode === "live" ? initialPose : null}
+                onSelectPose={
                   mode === "live"
-                    ? (point) => {
+                    ? (picked) => {
                         if (clickTarget === "initialpose") {
-                          setInitialPose((current) => ({ ...current, x: point.x, y: point.y }));
+                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? initialPose.yaw };
+                          setInitialPose(next);
+                          setFeedback(`Initial pose selected: (${next.x}, ${next.y}, ${next.yaw}°). Click "Set Initial Pose" to apply.`);
                         } else {
-                          setGoal((current) => ({ ...current, x: point.x, y: point.y }));
+                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? goal.yaw };
+                          setGoal(next);
+                          setFeedback(`Goal selected: (${next.x}, ${next.y}, ${next.yaw}°). Click "Send verified goal" after acquiring Autonomous.`);
                         }
                       }
                     : undefined
@@ -174,6 +178,7 @@ export default function MappingNavigation() {
               <span>▧ Unknown</span>
               <span className="red-text">• LiDAR points</span>
               <span className="blue-text">▲ Robot pose</span>
+              {mode === "live" && <span>➔ Orange: Initial Pose · Purple: Goal (click &amp; drag for Yaw)</span>}
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
               {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
             </div>

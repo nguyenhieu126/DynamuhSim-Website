@@ -10,18 +10,18 @@ export function MapViewer({
   compact = false,
   goal,
   initialPose,
-  onSelectPoint,
+  onSelectPose,
 }: {
   compact?: boolean;
   goal?: RobotPose | null;
   initialPose?: RobotPose | null;
-  onSelectPoint?: (point: { x: number; y: number }) => void;
+  onSelectPose?: (pose: { x: number; y: number; yaw?: number }) => void;
 }) {
   const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
   const root = useRef<HTMLDivElement>(null);
   if (mode !== "demo")
-    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} initialPose={initialPose} onSelectPoint={onSelectPoint} compact={compact} /> : (
+    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} initialPose={initialPose} onSelectPose={onSelectPose} compact={compact} /> : (
       <Empty
         title="Occupancy grid unavailable"
         detail="No fresh ROS occupancy grid received."

@@ -43,6 +43,7 @@ class RosTelemetryNode(Node):
             if self.cache.clock() - self.monitor_probe_at <= 1:
                 return
             self.monitor_probe.cancel()
+            self.monitor_probe = None
         if self.monitor_client.service_is_ready():
             self.monitor_probe_at = self.cache.clock()
             self.monitor_probe = self.monitor_client.call_async(GetState.Request())
@@ -58,7 +59,7 @@ class RosTelemetryNode(Node):
         self.monitor_active_at = self.cache.clock() if active else None
 
     def collision_route_ready(self):
-        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 1.5:
+        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 3.0:
             return False
         kind = 'geometry_msgs/msg/TwistStamped'
         monitor = ('/', 'collision_monitor', kind)
