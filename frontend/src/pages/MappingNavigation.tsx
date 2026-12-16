@@ -161,7 +161,15 @@ export default function MappingNavigation() {
                         if (clickTarget === "initialpose") {
                           const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? initialPose.yaw };
                           setInitialPose(next);
-                          setFeedback(`Initial pose selected: (${next.x}, ${next.y}, ${next.yaw}°). Click "Set Initial Pose" to apply.`);
+                          if (canOperate && owner !== "autonomous") {
+                            setFeedback(`Sending Initial Pose (${next.x}, ${next.y}, ${next.yaw}°)...`);
+                            void operatorControl
+                              .initialPose(next)
+                              .then((r) => setFeedback(r.message))
+                              .catch((e) => setFeedback(String(e)));
+                          } else {
+                            setFeedback(`Initial pose selected: (${next.x}, ${next.y}, ${next.yaw}°).`);
+                          }
                         } else {
                           const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? goal.yaw };
                           setGoal(next);
@@ -182,6 +190,7 @@ export default function MappingNavigation() {
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
               {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
             </div>
+            {feedback && <Notice>{feedback}</Notice>}
           </Card>
           <div className="card map-status">
             <div>

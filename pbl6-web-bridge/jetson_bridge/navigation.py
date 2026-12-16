@@ -9,6 +9,12 @@ class NavigationAdapter:
         self.node, self.cache, self.control, self.enabled = node, cache, control, enabled
         self.pose_node = pose_node
         self._initialpose_pub = None
+        if enabled and pose_node is not None and hasattr(pose_node, 'create_publisher'):
+            try:
+                from geometry_msgs.msg import PoseWithCovarianceStamped
+                self._initialpose_pub = pose_node.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
+            except Exception:
+                pass
         self.handle, self.pending, self.lock = None, False, RLock()
         self.cancel_sent = False
 
@@ -20,11 +26,15 @@ class NavigationAdapter:
                 raise PermissionError('Stop active navigation before setting initial pose')
             if not all(math.isfinite(v) for v in (x, y, yaw)) or max(abs(x), abs(y)) > 100 or abs(yaw) > 180:
                 raise ValueError('Invalid initial pose')
+            import time
             from geometry_msgs.msg import PoseWithCovarianceStamped
             if self._initialpose_pub is None:
                 self._initialpose_pub = self.pose_node.create_publisher(
                     PoseWithCovarianceStamped, '/initialpose', 10
                 )
+            deadline = time.monotonic() + 0.5
+            while self._initialpose_pub.get_subscription_count() == 0 and time.monotonic() < deadline:
+                time.sleep(0.02)
             msg = PoseWithCovarianceStamped()
             msg.header.frame_id = 'map'
             msg.header.stamp = self.pose_node.get_clock().now().to_msg()

@@ -137,6 +137,17 @@ export const operatorControl = {
     return pendingRelease;
   },
   goal(value: RobotPose) { return post('goal', value); },
-  initialPose(value: RobotPose) { return post('initialpose', value); },
+  async initialPose(value: RobotPose) {
+    if (!csrf) await this.authenticate();
+    try {
+      return await post('initialpose', value);
+    } catch (error) {
+      if (String(error).includes('401')) {
+        await this.authenticate();
+        return post('initialpose', value);
+      }
+      throw error;
+    }
+  },
   cancelGoal() { return post('cancel-goal', {}); },
 };
