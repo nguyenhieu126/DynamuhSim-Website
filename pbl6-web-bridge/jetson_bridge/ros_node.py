@@ -31,6 +31,8 @@ class RosTelemetryNode(Node):
         self.monitor_client = self.create_client(GetState, '/collision_monitor/get_state', callback_group=self._status_group)
         self.monitor_probe = None
         self.monitor_active_at = None
+        self._nav_clients_checked_at = 0.0
+        self._nav_clients_clear = False
         try:
             from rclpy.action import ActionClient
             from nav2_msgs.action import NavigateToPose
@@ -39,11 +41,11 @@ class RosTelemetryNode(Node):
             pass  # Telemetry remains usable without Nav2 installed.
         self.create_timer(1., self.discover, callback_group=self._status_group)
         self.create_timer(.2, self.transform, callback_group=self._status_group)
-        self.create_timer(.5, self.check_monitor, callback_group=self._status_group)
+        self.create_timer(1.5, self.check_monitor, callback_group=self._status_group)
 
     def check_monitor(self):
         if self.monitor_probe and not self.monitor_probe.done():
-            if self.cache.clock() - self.monitor_probe_at <= 1:
+            if self.cache.clock() - self.monitor_probe_at <= 2.0:
                 return
             self.monitor_probe.cancel()
             self.monitor_probe = None
@@ -62,7 +64,7 @@ class RosTelemetryNode(Node):
         self.monitor_active_at = self.cache.clock() if active else None
 
     def collision_route_ready(self):
-        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 5.0:
+        if self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 15.0:
             return False
         kind = 'geometry_msgs/msg/TwistStamped'
         monitor = ('/', 'collision_monitor', kind)
@@ -85,13 +87,20 @@ class RosTelemetryNode(Node):
             return False
         if any(self.get_publishers_info_by_topic(topic) for topic in ('/cmd_vel_teleop', '/cmd_vel_web')):
             return False
+        now_m = self.cache.clock()
+        if now_m - self._nav_clients_checked_at < 3.0:
+            return self._nav_clients_clear
         nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/'), ('docking_server', '/')}
         try:
-            return not any(action == '/navigate_to_pose'
-                           for name, namespace in self.get_node_names_and_namespaces()
-                           if (name, namespace) not in nav_clients
-                           for action, _ in get_action_client_names_and_types_by_node(self, name, namespace))
+            clear = not any(action == '/navigate_to_pose'
+                            for name, namespace in self.get_node_names_and_namespaces()
+                            if (name, namespace) not in nav_clients
+                            for action, _ in get_action_client_names_and_types_by_node(self, name, namespace))
+            self._nav_clients_checked_at = now_m
+            self._nav_clients_clear = clear
+            return clear
         except Exception:
+            self._nav_clients_clear = False
             return False  # A changing graph must be rediscovered before authorizing Auto.
 
     def discover(self):
