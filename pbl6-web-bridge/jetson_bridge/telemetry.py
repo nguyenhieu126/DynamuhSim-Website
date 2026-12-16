@@ -1,5 +1,6 @@
 """Bounded latest-value cache and ROS message conversion, testable without ROS."""
 import math
+import os
 import time
 from datetime import datetime, timezone
 from threading import RLock
@@ -9,10 +10,12 @@ from backend.app.schemas.robot import (
     RobotStatus, SensorHealth, Snapshot, Telemetry, Velocity, Wheel,
 )
 
+_CONTROL_TTL_SEC = min(3.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
+
 TOPICS = {
     "diagnostics": ("/dynamuhsim/diagnostics", "diagnostic_msgs/msg/DiagnosticArray", 3.0),
-    "imu": ("/dynamuhsim/imu/data_raw", "sensor_msgs/msg/Imu", .5),
-    "encoders": ("/dynamuhsim/joint_states", "sensor_msgs/msg/JointState", .5),
+    "imu": ("/dynamuhsim/imu/data_raw", "sensor_msgs/msg/Imu", _CONTROL_TTL_SEC),
+    "encoders": ("/dynamuhsim/joint_states", "sensor_msgs/msg/JointState", _CONTROL_TTL_SEC),
     "lidar": ("/scan", "sensor_msgs/msg/LaserScan", 1.0),
     "odom": ("/odom", "nav_msgs/msg/Odometry", 1.0),
     "map": ("/map", "nav_msgs/msg/OccupancyGrid", 300.0),
@@ -180,14 +183,45 @@ class TelemetryCache:
             ros_ok = self.ros_ok and now - self.graph_at <= 3
             return self._sample_health(key, now, ros_ok)[2]
 
-    def snapshot(self, robot="PBL6-01"):
+    def control_sensors_ready(self):
         with self.lock:
             now = self.clock()
             ros_ok = self.ros_ok and now - self.graph_at <= 3
+            if not ros_ok:
+                return False
+            diag_sample, _, diag_valid = self._sample_health("diagnostics", now, ros_ok)
+            if not diag_valid or diag_sample is None:
+                return False
+            diag = diag_sample[0]
+            if diag.get("agent_connected") != "true":
+                return False
+            if diag.get("encoder_available", "").split(" ")[0] != "ready":
+                return False
+            if diag.get("imu_initialized") == "false":
+                return False
+            return (
+                self._sample_health("imu", now, ros_ok)[2]
+                and self._sample_health("encoders", now, ros_ok)[2]
+            )
+
+    def snapshot(self, robot="PBL6-01"):
+        with self.lock:
+            now = self.clock()
+            wall_now = self.wall()
+            ros_ok = self.ros_ok and now - self.graph_at <= 3
+            odom_topic = self.odom_topic
+            nav_result = self.navigation_result
+            nav_enabled = self.navigation_enabled
+            nav_route_ready = self.navigation_route_ready
+            nav2_ready = self.nav2
+            domain = self.domain
+            nodes_snap = self.nodes[:256]
+            control_snap = self.control.model_copy(deep=True)
+            commanded_snap = self.commanded if self.control.enabled else None
             health, data = {}, {}
             for key, (topic, kind, _) in TOPICS.items():
                 sample, age, valid = self._sample_health(key, now, ros_ok)
-                resolved_topic = self.odom_topic if key == "odom" else topic
+                resolved_topic = odom_topic if key == "odom" else topic
                 health[key] = SensorHealth(available=sample is not None or self.discovery.get(key) == "",
                     valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",
                     ageMs=age*1000 if age is not None else None,
@@ -195,46 +229,46 @@ class TelemetryCache:
                     reason="OK" if valid else self.discovery.get(key) or ("Stale data" if sample else "No data received"), topic=resolved_topic, type=kind)
                 if valid:
                     data[key] = sample[0]
-            diag = data.get("diagnostics", {})
-            connected = diag.get("agent_connected") == "true"
-            # A fresh diagnostic sample is not a fresh IMU/encoder sample.
-            if diag and diag.get("encoder_available", "").split(" ")[0] != "ready":
-                data.pop("encoders", None)
-                health["encoders"].valid = False
-                health["encoders"].state = "UNAVAILABLE"
-                health["encoders"].reason = "Encoder unavailable or uncalibrated"
-            if diag.get("imu_initialized") == "false":
-                data.pop("imu", None)
-                health["imu"].valid = False
-                health["imu"].state = "UNAVAILABLE"
-                health["imu"].reason = "IMU not initialized"
-            odom = data.get("odom")
-            status = RobotStatus(state="STOPPED" if connected else "OFFLINE", robot=robot,
-                rosConnected=ros_ok, hardwareConnected=connected, dataState="LIVE" if connected else "OFFLINE",
-                moving=bool(any(abs(v) > .001 for v in (odom[0].vx, odom[0].vy, odom[0].wz))) if odom else None)
-            nav = dict(data.get("navigation", {}))
-            nav.update(data.get("feedback", {}))
-            nav["result"] = self.navigation_result
-            nav["plannedPath"] = data.get("path", [])
-            nav["pathFrame"] = "map" if "path" in data else None
-            nav_ready = (self.navigation_enabled and self.control.ready and connected
-                         and self.navigation_route_ready and bool(data.get("localization"))
-                         and "tf" in data and "map" in data and self.nav2)
-            nav["acquireEnabled"] = nav_ready and self.control.state == "STOPPED" and not self.active_goal_id()
-            nav["goalSubmissionEnabled"] = nav_ready and self.control.state == "AUTONOMOUS"
-            camera = Camera(rgb="rgb" in data, depth="depth" in data,
-                rgbUrl=f"/api/camera/rgb?v={health['rgb'].updatedAt}" if "rgb" in data else None,
-                depthUrl=f"/api/camera/depth?v={health['depth'].updatedAt}" if "depth" in data else None)
-            status.controlVerified = self.control.enabled and self.control.ready
-            status.ownership = self.control.state.lower() if self.control.state in ("MANUAL", "AUTONOMOUS") else None
-            if self.control.enabled:
-                status.state = self.control.state
-            telemetry = Telemetry(commanded=self.commanded if self.control.enabled else None, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
-                camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
-                navigation=Navigation(mapping="slam_toolbox" in self.nodes and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
-                    nav2=ros_ok and self.nav2, **nav))
-            errors = [RobotEvent(id=key, time=iso(self.wall()), level="warning", title=f"{key}: unavailable",
-                       detail=h.reason) for key, h in health.items() if not h.valid]
-            return Snapshot(source="live", timestamp=iso(self.wall()), status=status, telemetry=telemetry,
-                control=self.control.model_copy(deep=True), sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=self.domain,
-                nodes=self.nodes[:256], diagnostics=diag), events=errors)
+        diag = data.get("diagnostics", {})
+        connected = diag.get("agent_connected") == "true"
+        # A fresh diagnostic sample is not a fresh IMU/encoder sample.
+        if diag and diag.get("encoder_available", "").split(" ")[0] != "ready":
+            data.pop("encoders", None)
+            health["encoders"].valid = False
+            health["encoders"].state = "UNAVAILABLE"
+            health["encoders"].reason = "Encoder unavailable or uncalibrated"
+        if diag.get("imu_initialized") == "false":
+            data.pop("imu", None)
+            health["imu"].valid = False
+            health["imu"].state = "UNAVAILABLE"
+            health["imu"].reason = "IMU not initialized"
+        odom = data.get("odom")
+        status = RobotStatus(state="STOPPED" if connected else "OFFLINE", robot=robot,
+            rosConnected=ros_ok, hardwareConnected=connected, dataState="LIVE" if connected else "OFFLINE",
+            moving=bool(any(abs(v) > .001 for v in (odom[0].vx, odom[0].vy, odom[0].wz))) if odom else None)
+        nav = dict(data.get("navigation", {}))
+        nav.update(data.get("feedback", {}))
+        nav["result"] = nav_result
+        nav["plannedPath"] = data.get("path", [])
+        nav["pathFrame"] = "map" if "path" in data else None
+        nav_ready = (nav_enabled and control_snap.ready and connected
+                     and nav_route_ready and bool(data.get("localization"))
+                     and "tf" in data and "map" in data and nav2_ready)
+        nav["acquireEnabled"] = nav_ready and control_snap.state == "STOPPED" and not (data.get("navigation", {}).get("activeGoalId") if nav2_ready else None)
+        nav["goalSubmissionEnabled"] = nav_ready and control_snap.state == "AUTONOMOUS"
+        camera = Camera(rgb="rgb" in data, depth="depth" in data,
+            rgbUrl=f"/api/camera/rgb?v={health['rgb'].updatedAt}" if "rgb" in data else None,
+            depthUrl=f"/api/camera/depth?v={health['depth'].updatedAt}" if "depth" in data else None)
+        status.controlVerified = control_snap.enabled and control_snap.ready
+        status.ownership = control_snap.state.lower() if control_snap.state in ("MANUAL", "AUTONOMOUS") else None
+        if control_snap.enabled:
+            status.state = control_snap.state
+        telemetry = Telemetry(commanded=commanded_snap, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
+            camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
+            navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
+                nav2=ros_ok and nav2_ready, **nav))
+        errors = [RobotEvent(id=key, time=iso(wall_now), level="warning", title=f"{key}: unavailable",
+                   detail=h.reason) for key, h in health.items() if not h.valid]
+        return Snapshot(source="live", timestamp=iso(wall_now), status=status, telemetry=telemetry,
+            control=control_snap, sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=domain,
+            nodes=nodes_snap, diagnostics=diag), events=errors)

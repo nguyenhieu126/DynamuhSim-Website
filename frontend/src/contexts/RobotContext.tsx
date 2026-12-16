@@ -53,6 +53,17 @@ function useRobotStore() {
     commandRef.current = zero;
     setCommand(zero);
   }, []);
+  const stopMove = useCallback(() => {
+    commandRef.current = zero;
+    setCommand(zero);
+    if (modeRef.current === "live" && ownerRef.current === "manual") {
+      void operatorControl.stopMotion().catch((e) => {
+        halt();
+        if (String(e).includes("401")) setAuthenticated(false);
+        setControlError(String(e));
+      });
+    }
+  }, []);
   useEffect(() => {
     halt();
     setOwner(null);
@@ -146,7 +157,7 @@ function useRobotStore() {
                 cmdWz: t.commanded?.wz ?? null,
                 fbWz: t.velocity?.wz ?? null,
               },
-            ].slice(-7200),
+            ].slice(-300),
           );
       },
       (message) => {
@@ -200,10 +211,12 @@ function useRobotStore() {
     if (mode === "live") {
       if (!authenticated || !snapshot?.status.controlVerified) return;
       lastHeartbeat.current = Date.now();
+      setStopMessage((prev) => (prev ? "" : prev));
       void operatorControl.move(velocity).catch(e => { halt(); if (String(e).includes("401")) setAuthenticated(false); setControlError(String(e)); });
       return;
     }
     lastHeartbeat.current = Date.now();
+    setStopMessage((prev) => (prev ? "" : prev));
     commandRef.current = velocity;
     setCommand(velocity);
   };
@@ -211,12 +224,14 @@ function useRobotStore() {
     if (!canOperate || next === selectedDriveMode) return;
     halt();
     setControlError("");
+    setStopMessage("");
     setSelectedDriveMode(next);
   };
   const claim = async (next: Ownership) => {
     if (next && next !== selectedDriveMode) return;
     if (claimPending.current) return;
     halt();
+    setStopMessage("");
     if (!canOperate) { setOwner(null); return; }
     if (mode === "demo") { setOwner(next); return; }
     if (!next) return;
@@ -277,6 +292,7 @@ function useRobotStore() {
     claimInProgress,
     command,
     move,
+    stopMove,
     halt,
     requestStop,
     stopMessage,

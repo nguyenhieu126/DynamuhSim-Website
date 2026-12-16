@@ -90,9 +90,10 @@ class OperatorControl:
                     raise HTTPException(409, 'Ownership changed during claim')
                 self.owner, self.lease, self.source = session, result['lease'], source
                 received = self.clock()
-                self.deadline = received + .20
+                lease_ms = self.settings.control_lease_ms
+                self.deadline = received + lease_ms / 1000
                 self.record_jetson_clock(result, received)
-                reply = {'acquired': True, 'source': source, 'validForMs': 200,
+                reply = {'acquired': True, 'source': source, 'validForMs': lease_ms,
                          'backendTimeMs': self.wall() * 1000}
                 if parallel_frames and result.get('orderedFrames') is True and self.jetson_clock is not None:
                     self.control_id = secrets.token_urlsafe(24)
@@ -139,7 +140,8 @@ class OperatorControl:
                 return {'accepted': False, 'superseded': True}
             generation = self.generation
             age_ms = now - body.issuedAtMs
-            if not 0 <= age_ms < 200:
+            lease_ms = self.settings.control_lease_ms
+            if not 0 <= age_ms < lease_ms:
                 self.deadline = self.clock()
                 raise HTTPException(422,'Stale/future browser command timestamp')
             if body.sequence<=self.sequence:
@@ -147,13 +149,13 @@ class OperatorControl:
                 raise HTTPException(409,'Reordered command; ownership revoked')
             self.sequence=body.sequence
             lease=self.lease
-            remaining_ms = 200 - age_ms
+            remaining_ms = lease_ms - age_ms
             self.deadline = steady + remaining_ms / 1000
             payload = {'lease': lease, 'sequence': body.sequence}
             if self.control_id:
                 payload['dropSuperseded'] = True
             if self.jetson_clock is None:
-                payload['expiresAtMs'] = body.issuedAtMs + 200
+                payload['expiresAtMs'] = body.issuedAtMs + lease_ms
             else:
                 payload['expiresAtMonotonicMs'] = self.jetson_time_lower_bound(steady) + remaining_ms
         if not heartbeat:

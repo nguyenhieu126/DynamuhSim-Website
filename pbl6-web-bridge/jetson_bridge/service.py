@@ -100,6 +100,13 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 Parameter('enable_traversability_supervisor', Parameter.Type.BOOL, use_supervisor),
                 Parameter('traversability.strict', Parameter.Type.BOOL, strict_trav),
                 Parameter('traversability.odom_topic', Parameter.Type.STRING, odom_topic),
+                Parameter('traversability.caution_scale', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_CAUTION_SCALE', '0.70'))),
+                Parameter('traversability.floor_memory_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_FLOOR_MEMORY_TIMEOUT', '8.0'))),
+                Parameter('traversability.odom_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_ODOM_TIMEOUT', '0.50'))),
+                Parameter('traversability.ground_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_GROUND_TIMEOUT', '1.0'))),
+                Parameter('traversability.scan_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_SCAN_TIMEOUT', '1.0'))),
+                Parameter('traversability.health_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_HEALTH_TIMEOUT', '2.5'))),
+                Parameter('traversability.monitor_timeout', Parameter.Type.DOUBLE, float(os.getenv('PBL6_TRAVERSABILITY_MONITOR_TIMEOUT', '0.50'))),
             ]
             if not use_supervisor:
                 raise ValueError('Live web/app control requires the Hardware traversability supervisor')
@@ -113,13 +120,31 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             control.node.vy_deadband = float(os.getenv('PBL6_VY_DEADBAND', '0.04'))
             control.node.wz_deadband = float(os.getenv('PBL6_WZ_DEADBAND', '0.10'))
             control.node.preserve_curvature = True
+            last_unready_log = [0.0]
+            route_cache = [0.0, False, None]
+            route_lock = Lock()
+
             def sensors_ready():
-                snap = state.snapshot()
-                if not (snap.status.hardwareConnected and all(snap.sensors[k].valid for k in ('imu','encoders'))
-                        and node.collision_route_ready()):
-                    return False
-                safety_state, _ = control.node.supervisor.evaluate((0., 0., 0.))
-                return safety_state not in ('ODOMETRY_LOST', 'SENSOR_LOST')
+                sensors_ok = state.control_sensors_ready()
+                if not sensors_ok:
+                    cm_ok, safety_state, ready = False, None, False
+                else:
+                    now_m = time.monotonic()
+                    with route_lock:
+                        if now_m - route_cache[0] >= 0.10:
+                            cm_ok_new = node.collision_route_ready()
+                            safety_new = control.node.supervisor.evaluate((0., 0., 0.))[0] if cm_ok_new else None
+                            route_cache[0], route_cache[1], route_cache[2] = now_m, cm_ok_new, safety_new
+                        cm_ok, safety_state = route_cache[1], route_cache[2]
+                    ready = cm_ok and safety_state not in ('ODOMETRY_LOST', 'SENSOR_LOST')
+                if not ready and time.monotonic() - last_unready_log[0] >= 0.5:
+                    last_unready_log[0] = time.monotonic()
+                    try:
+                        with open('/tmp/jetson_bridge_control.log', 'a', encoding='utf-8') as fh:
+                            fh.write(f"{time.time():.3f} UNREADY sensors_ok={sensors_ok} cm_ok={cm_ok} safety={safety_state}\n")
+                    except OSError:
+                        pass
+                return ready
             control.node.readiness_check = sensors_ready
             # Isolate CommandOwner + TraversabilitySupervisor from RGB-D telemetry callbacks.
             control_executor = SingleThreadedExecutor()

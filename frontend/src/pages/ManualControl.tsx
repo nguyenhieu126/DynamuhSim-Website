@@ -27,7 +27,7 @@ const keys = [
   ["s", "Backward", ArrowDown],
 ] as const;
 export default function ManualControl() {
-  const [speed, setSpeed] = useState(60);
+  const [speed, setSpeed] = useState(100);
   const { active, press, release, enabled } = useManualControl(speed);
   const {
     mode,
@@ -110,19 +110,19 @@ export default function ManualControl() {
                   disabled={!enabled}
                   onPointerDown={(e) => {
                     e.preventDefault();
-                    e.currentTarget.setPointerCapture(e.pointerId);
                     press(key as Direction);
                   }}
                   onPointerUp={release}
                   onPointerCancel={release}
-                  onLostPointerCapture={release}
                   onKeyDown={(e) => {
                     if ((e.key === " " || e.key === "Enter") && !e.repeat) {
                       e.preventDefault();
                       press(key);
                     }
                   }}
-                  onKeyUp={release}
+                  onKeyUp={(e) => {
+                    if (e.key === " " || e.key === "Enter") release();
+                  }}
                   onBlur={release}
                 >
                   <Icon size={28} />

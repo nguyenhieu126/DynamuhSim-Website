@@ -1,4 +1,6 @@
 """HTTP-facing safety facade. Motor ownership remains in the Hardware ROS package."""
+import logging
+import os
 import secrets
 import time
 import uuid
@@ -19,25 +21,41 @@ class ControlRuntime:
         if self.node is None:
             return
         policy = self.node.policy
-        snapshot = self.cache.snapshot()
-        nav = snapshot.telemetry.navigation
         state = policy.status()
-        if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
-            handle = self.navigation.handle
-            active_goal = self.cache.active_goal_id()
-            foreign_goal = bool(handle and active_goal and active_goal != bytes(handle.goal_id.uuid).hex())
-            if state['source'] != 'autonomous' or foreign_goal or not (
-                    nav.localized and nav.poseAvailable and nav.nav2
-                    and self.cache.navigation_route_ready and snapshot.telemetry.map):
-                self.navigation.cancel()
-                state = policy.status()
-        reason = state['reason']
-        if policy.enabled and not state['ready']:
-            blocked = [f"{key}: {snapshot.sensors[key].reason}"
-                       for key in ('diagnostics', 'imu', 'encoders')
-                       if key in snapshot.sensors and not snapshot.sensors[key].valid]
-            if blocked:
-                reason = "Control blocked: " + "; ".join(blocked)
+        nav_active = bool(self.navigation and (self.navigation.pending or self.navigation.handle is not None))
+        if nav_active or not hasattr(self.cache, '_sample_health'):
+            snapshot = self.cache.snapshot()
+            nav = snapshot.telemetry.navigation
+            if nav_active:
+                handle = self.navigation.handle
+                active_goal = self.cache.active_goal_id()
+                foreign_goal = bool(handle and active_goal and active_goal != bytes(handle.goal_id.uuid).hex())
+                if state['source'] != 'autonomous' or foreign_goal or not (
+                        nav.localized and nav.poseAvailable and nav.nav2
+                        and self.cache.navigation_route_ready and snapshot.telemetry.map):
+                    self.navigation.cancel()
+                    state = policy.status()
+            reason = state['reason']
+            if policy.enabled and not state['ready']:
+                blocked = [f"{key}: {snapshot.sensors[key].reason}"
+                           for key in ('diagnostics', 'imu', 'encoders')
+                           if key in snapshot.sensors and not snapshot.sensors[key].valid]
+                if blocked:
+                    reason = "Control blocked: " + "; ".join(blocked)
+        else:
+            reason = state['reason']
+            if policy.enabled and not state['ready']:
+                with self.cache.lock:
+                    now = self.cache.clock()
+                    ros_ok = self.cache.ros_ok and now - self.cache.graph_at <= 3
+                    blocked = []
+                    for key in ('diagnostics', 'imu', 'encoders'):
+                        sample, _, valid = self.cache._sample_health(key, now, ros_ok)
+                        if not valid:
+                            detail = self.cache.discovery.get(key) or ("Stale data" if sample else "No data received")
+                            blocked.append(f"{key}: {detail}")
+                    if blocked:
+                        reason = "Control blocked: " + "; ".join(blocked)
         zero_observed = False
         with self.cache.lock:
             self.cache.commanded = Velocity(vx=state["velocity"][0], vy=state["velocity"][1], wz=state["velocity"][2])
@@ -66,15 +84,29 @@ class ControlRuntime:
             raise PermissionError('Navigation/localization/safety readiness unverified')
         token = policy.claim(source)
         self.stop_id = self.stop_at = None
-        return {'lease': token, 'validForMs': 200, 'source': source,
+        lease_ms = int(min(500.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
+        return {'lease': token, 'validForMs': lease_ms, 'source': source,
                 'jetsonMonotonicMs': policy.clock() * 1000, 'orderedFrames': True}
 
     def command(self, body, heartbeat=False):
         policy = self.policy()
+        t_enter = time.monotonic()
         with policy.lock:
+            lock_ms = (time.monotonic() - t_enter) * 1000.0
             policy.output()
             if not policy.lease:
                 reason = policy.reason
+                line = (
+                    f"{time.time():.3f} REJECT seq={getattr(body, 'sequence', None)} hb={heartbeat} "
+                    f"reason={reason} lock_ms={lock_ms:.1f} now={policy.clock():.3f} "
+                    f"deadline={policy.deadline:.3f} input_at={policy.input_at}\n"
+                )
+                logging.getLogger(__name__).warning(line.strip())
+                try:
+                    with open("/tmp/jetson_bridge_control.log", "a", encoding="utf-8") as fh:
+                        fh.write(line)
+                except OSError:
+                    pass
                 if reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
                     raise PermissionError(reason)
                 raise PermissionError('Invalid or expired ownership')
@@ -84,12 +116,13 @@ class ControlRuntime:
                 return {'accepted': False, 'superseded': True}
             monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
             now = policy.clock()
+            max_lease_s = min(0.50, max(0.05, float(os.getenv('PBL6_MAX_LEASE_MS', '200')) / 1000.0))
             if monotonic_deadline is None:
                 remaining = body.expiresAtMs / 1000 - time.time()
-                max_remaining = .25  # Legacy payload from an older backend.
+                max_remaining = max_lease_s + .05  # Legacy payload from an older backend.
             else:
                 remaining = (monotonic_deadline - now * 1000) / 1000
-                max_remaining = .20
+                max_remaining = max_lease_s
             if not 0 < remaining <= max_remaining:
                 policy.stop('Stale/future command deadline')
                 raise ValueError('Stale/future command deadline')

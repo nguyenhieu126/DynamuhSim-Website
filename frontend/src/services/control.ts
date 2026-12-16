@@ -1,9 +1,9 @@
 import { API_BASE } from './providers';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
-const HEARTBEAT_INTERVAL_MS = 75;
+const HEARTBEAT_INTERVAL_MS = 50;
 const FRAME_TIMEOUT_MS = 800;
-const MAX_PARALLEL_COMMANDS = 3;
+const MAX_PARALLEL_COMMANDS = 2;
 // A reply can be delayed after the backend has already received the heartbeat.
 const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / HEARTBEAT_INTERVAL_MS);
 
@@ -12,6 +12,7 @@ let supportsParallelFrames = false;
 let controlId: string | undefined;
 let heartbeat: number | undefined;
 let manualMoving = false;
+let scheduleRenew: (() => void) | undefined;
 let pendingRelease: Promise<unknown> = Promise.resolve();
 const pendingControl = new Set<Promise<unknown>>();
 const pendingCommands = new Set<Promise<unknown>>();
@@ -84,16 +85,22 @@ export const operatorControl = {
         this.release();
         onLost(error);
       }).finally(() => {
-        if (!parallel && attempt === generation && active) {
+        if (!parallel && attempt === generation && active && !(source === 'manual' && manualMoving)) {
           heartbeat = window.setTimeout(renew, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - sentAt)));
         }
       });
+    };
+    scheduleRenew = () => {
+      if (attempt !== generation || !active || heartbeat !== undefined) return;
+      heartbeat = window.setTimeout(renew, 30);
     };
     renew();
     return true;
   },
   async move(value: RobotVelocity) {
     manualMoving = true;
+    window.clearTimeout(heartbeat);
+    heartbeat = undefined;
     if (!active || (controlId ? pendingCommands.size >= MAX_PARALLEL_COMMANDS : pendingControl.size >= 1)) return;
     const attempt = generation;
     try { await sendFrame('command', value); }
@@ -103,8 +110,25 @@ export const operatorControl = {
       throw error;
     }
   },
+  async stopMotion() {
+    manualMoving = false;
+    if (!active) return;
+    const attempt = generation;
+    try {
+      await sendFrame('command', { vx: 0, vy: 0, wz: 0 });
+    } catch (error) {
+      if (attempt !== generation) return;
+      this.release();
+      throw error;
+    }
+    if (attempt === generation && active && !manualMoving) {
+      scheduleRenew?.();
+    }
+  },
   release() {
     generation++;
+    scheduleRenew = undefined;
+    manualMoving = false;
     window.clearTimeout(heartbeat);
     heartbeat = undefined;
     const wasActive = active;

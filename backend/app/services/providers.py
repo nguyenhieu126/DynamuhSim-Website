@@ -18,10 +18,11 @@ SENSOR_TTL_MS = {
 }
 
 
-def age_sensor(key, health, elapsed_ms):
+def age_sensor(key, health, elapsed_ms, sensor_ttls=None):
     if health.ageMs is not None:
         health.ageMs += elapsed_ms
-    if health.valid and (health.ageMs is None or health.ageMs > SENSOR_TTL_MS.get(key, 1000)):
+    ttl_ms = (sensor_ttls or {}).get(key, SENSOR_TTL_MS.get(key, 1000))
+    if health.valid and (health.ageMs is None or health.ageMs > ttl_ms):
         health.valid, health.reason, health.state = False, "Stale data", "STALE"
 
 
@@ -119,8 +120,9 @@ class JetsonRosProvider:
         latest, elapsed_ms = self.cached()
         sensors = {key: latest.sensors[key].model_copy() for key in CONTROL_SENSORS if key in latest.sensors}
         control = latest.control.model_copy()
+        ttls = {k: getattr(self.settings, "control_sensor_ttl_ms", 500) for k in ("imu", "encoders")}
         for key, health in sensors.items():
-            age_sensor(key, health, elapsed_ms)
+            age_sensor(key, health, elapsed_ms, ttls)
             control.ready &= health.valid
         return Snapshot(source=latest.source, timestamp=latest.timestamp, status=latest.status,
                         control=control, bridge=latest.bridge, sensors=sensors)
@@ -128,9 +130,10 @@ class JetsonRosProvider:
     def snapshot(self):
         latest, elapsed_ms = self.cached()
         snap = latest.model_copy(deep=True)
+        ttls = {k: getattr(self.settings, "control_sensor_ttl_ms", 500) for k in ("imu", "encoders")}
         # Account for time in the backend cache without refreshing sensor timestamps.
         for key, health in snap.sensors.items():
-            age_sensor(key, health, elapsed_ms)
+            age_sensor(key, health, elapsed_ms, ttls)
             if not health.valid and key in CONTROL_SENSORS:
                 snap.control.ready = snap.status.controlVerified = False
             if not health.valid and snap.telemetry and key in ("imu", "encoders", "diagnostics", "localization", "tf", "map"):

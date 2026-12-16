@@ -10,26 +10,66 @@ export const directions = {
 } as const;
 export type Direction = keyof typeof directions;
 export function useManualControl(speed: number) {
-  const { mode, owner, move, halt, authenticated, snapshot, canOperate, selectedDriveMode } = useRobot();
+  const { mode, owner, move, stopMove, authenticated, snapshot, canOperate, selectedDriveMode } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
   moveRef.current = move;
   const enabled = canOperate && selectedDriveMode === "manual" && owner === "manual" && (mode === "demo" ||
     (authenticated && snapshot?.status.controlVerified === true && snapshot.status.ownership === "manual"));
+  const repeatTimer = useRef<number | undefined>(undefined);
+  const keyUpTimer = useRef<number | undefined>(undefined);
+  const clearRepeat = useCallback(() => {
+    if (repeatTimer.current !== undefined) {
+      window.clearInterval(repeatTimer.current);
+      repeatTimer.current = undefined;
+    }
+  }, []);
+  const clearKeyUp = useCallback(() => {
+    if (keyUpTimer.current !== undefined) {
+      window.clearTimeout(keyUpTimer.current);
+      keyUpTimer.current = undefined;
+    }
+  }, []);
   const release = useCallback(() => {
+    clearRepeat();
+    clearKeyUp();
     if (held.current === null) return;
     held.current = null;
     setActive(null);
-    halt();
-  }, [halt]);
+    stopMove();
+  }, [clearRepeat, clearKeyUp, stopMove]);
+  const liveVx = snapshot?.control?.limits?.[0] ?? 0;
+  const liveVy = snapshot?.control?.limits?.[1] ?? 0;
+  const liveWz = snapshot?.control?.limits?.[2] ?? 0;
+  const sendVelocity = useCallback(
+    (key: Direction) => {
+      if (!enabled) return;
+      const [x, y, z] = directions[key];
+      moveRef.current({
+        vx: (x * (mode === "demo" ? 0.8 : liveVx) * speed) / 100,
+        vy: (y * (mode === "demo" ? 0.8 : liveVy) * speed) / 100,
+        wz: (z * (mode === "demo" ? 1 : liveWz) * speed) / 100,
+      });
+    },
+    [speed, mode, liveVx, liveVy, liveWz, enabled],
+  );
+  const sendRef = useRef(sendVelocity);
+  sendRef.current = sendVelocity;
   const press = useCallback(
     (key: Direction) => {
       if (!enabled) return;
+      clearKeyUp();
+      if (held.current === key) return;
+      clearRepeat();
       held.current = key;
       setActive(key);
+      sendRef.current(key);
+      repeatTimer.current = window.setInterval(() => {
+        if (held.current) sendRef.current(held.current);
+      }, 45);
     },
-    [enabled],
+    [enabled, clearRepeat, clearKeyUp],
   );
   const pressRef = useRef(press);
   pressRef.current = press;
@@ -43,18 +83,24 @@ export function useManualControl(speed: number) {
         editable(event.target) ||
         event.ctrlKey ||
         event.metaKey ||
-        event.altKey ||
-        event.repeat
+        event.altKey
       )
         return;
       const key = event.key.toLowerCase();
       if (key in directions) {
         event.preventDefault();
+        if (event.repeat) {
+          if (key === held.current) clearKeyUp();
+          return;
+        }
         pressRef.current(key as Direction);
       }
     };
     const up = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === held.current) release();
+      if (event.key.toLowerCase() === held.current) {
+        clearKeyUp();
+        keyUpTimer.current = window.setTimeout(release, 40);
+      }
     };
     const hidden = () => {
       if (document.hidden) release();
@@ -81,24 +127,6 @@ export function useManualControl(speed: number) {
   useEffect(() => {
     if (!enabled) release();
   }, [enabled, release]);
-  const liveVx = Math.min(snapshot?.control?.limits?.[0] ?? 0, 0.20);
-  const liveVy = Math.min(snapshot?.control?.limits?.[1] ?? 0, 0.15);
-  const liveWz = Math.min(snapshot?.control?.limits?.[2] ?? 0, 0.80);
-  useEffect(() => {
-    const tick = () => {
-      const key = held.current;
-      if (key && enabled) {
-        const [x, y, z] = directions[key];
-        moveRef.current({
-          vx: (x * (mode === "demo" ? 0.8 : liveVx) * speed) / 100,
-          vy: (y * (mode === "demo" ? 0.8 : liveVy) * speed) / 100,
-          wz: (z * (mode === "demo" ? 1 : liveWz) * speed) / 100,
-        });
-      }
-    };
-    const timer = window.setInterval(tick, 100);
-    return () => window.clearInterval(timer);
-  }, [speed, mode, liveVx, liveVy, liveWz, enabled]);
   return {
     active,
     press,

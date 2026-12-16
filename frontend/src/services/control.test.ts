@@ -121,8 +121,8 @@ it('timestamps heartbeats with the backend clock returned by claim', async () =>
 
   await operatorControl.authenticate();
   await operatorControl.claim('manual', vi.fn());
-  await vi.advanceTimersByTimeAsync(76);
-  expect(sent).toEqual([3_000_000, 3_000_075]);
+  await vi.advanceTimersByTimeAsync(51);
+  expect(sent).toEqual([3_000_000, 3_000_050]);
 });
 
 it('sends a new heartbeat before a slow reply on a negotiated lease', async () => {
@@ -139,10 +139,10 @@ it('sends a new heartbeat before a slow reply on a negotiated lease', async () =
   }));
   await operatorControl.authenticate();
   await operatorControl.claim('manual', vi.fn());
-  await vi.advanceTimersByTimeAsync(76);
+  await vi.advanceTimersByTimeAsync(51);
   expect(sent).toEqual([
     { at: 0, controlId: 'negotiated-test-lease' },
-    { at: 75, controlId: 'negotiated-test-lease' },
+    { at: 50, controlId: 'negotiated-test-lease' },
   ]);
   await operatorControl.release();
   await vi.advanceTimersByTimeAsync(200);
@@ -174,5 +174,5 @@ it('keeps the lease when heartbeats arrive on time but their replies take 420 ms
   await vi.advanceTimersByTimeAsync(1150);
 
   expect(onLost).not.toHaveBeenCalled();
-  expect(arrivals.slice(0, 7)).toEqual([0, 75, 150, 225, 300, 375, 450]);
+  expect(arrivals.slice(0, 7)).toEqual([0, 50, 100, 150, 200, 250, 300]);
 });
