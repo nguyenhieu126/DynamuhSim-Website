@@ -15,7 +15,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from backend.app.schemas.robot import Model
 from .telemetry import TelemetryCache
 from .camera import CameraFrames
-from .runtime import ControlRuntime
+from .runtime import ControlRuntime, start_thingsboard, stop_thingsboard
 
 
 class Claim(Model):
@@ -172,10 +172,14 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
         frames.start()
         thread = Thread(target=telemetry_executor.spin,daemon=True)
         thread.start()
+        thingsboard = start_thingsboard(state)
         try:
             yield
         finally:
-            control.stop()
+            try:
+                control.stop()
+            finally:
+                stop_thingsboard(thingsboard)
             if control.node:
                 control.node.close()
             frames.close()

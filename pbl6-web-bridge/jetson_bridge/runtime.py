@@ -140,3 +140,34 @@ class ControlRuntime:
         if reject_reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
             raise PermissionError(reject_reason)
         raise PermissionError('Invalid or expired ownership')
+
+
+def start_thingsboard(cache):
+    """Start the optional telemetry worker; leave native control ownership untouched."""
+    if os.getenv("PBL6_THINGSBOARD_ENABLED", "false").strip().lower() != "true":
+        return None
+    logger = logging.getLogger(__name__)
+    try:
+        from .thingsboard.config import Config
+        from .thingsboard.publisher import Adapter
+        from .thingsboard.rpc_handler import RpcHandler
+
+        config = Config.from_env()
+        if config.mode != "live":
+            logger.warning("ThingsBoard native bridge requires live mode; run the DEMO simulator separately")
+            return None
+        adapter = Adapter(config, snapshot=cache.snapshot,
+                          rpc=RpcHandler(None, enabled=config.rpc_enabled))
+        adapter.start()
+        return adapter
+    except Exception as error:
+        logger.warning("ThingsBoard startup unavailable (%s)", type(error).__name__)
+        return None
+
+
+def stop_thingsboard(adapter):
+    if adapter is not None:
+        try:
+            adapter.stop()
+        except Exception as error:
+            logging.getLogger(__name__).warning("ThingsBoard shutdown failed (%s)", type(error).__name__)

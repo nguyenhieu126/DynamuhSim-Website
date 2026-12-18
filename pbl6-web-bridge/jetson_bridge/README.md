@@ -77,3 +77,11 @@ them. The PC relay targets 15 FPS, shares channel fetches across viewers in each
 backend process, and revalidates camera sessions in a separate task. Actual FPS
 depends on source rate, CPU, network and browser decode time. Preview remains
 480x360 maximum, JPEG quality 70. No control/telemetry safety limits change.
+
+## ThingsBoard Cloud (optional)
+
+See [ThingsBoard integration](thingsboard/README.md) for the audit, telemetry
+mapping, Ubuntu simulator, MQTT/RPC contract, Dashboard configuration and
+Jetson acceptance checklist. ThingsBoard is disabled by default. Native mode
+shares the existing telemetry cache; ThingsBoard movement commands remain
+locked on physical hardware.
