@@ -113,6 +113,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 Parameter('auto_authorize_nav', Parameter.Type.BOOL, flag('PBL6_AUTO_AUTHORIZE_NAV')),
                 Parameter('command_timeout_s', Parameter.Type.DOUBLE, cfg('PBL6_COMMAND_TIMEOUT_S', 'command_timeout_s', 0.50)),
                 Parameter('enable_traversability_supervisor', Parameter.Type.BOOL, use_supervisor),
+                Parameter('nav_collision_checked', Parameter.Type.BOOL, navigation_enabled and not use_supervisor),
                 Parameter('traversability.strict', Parameter.Type.BOOL, strict_trav),
                 Parameter('traversability.odom_topic', Parameter.Type.STRING, odom_topic),
                 Parameter('traversability.caution_scale', Parameter.Type.DOUBLE, cfg('PBL6_TRAVERSABILITY_CAUTION_SCALE', 'traversability.caution_scale', 0.70)),

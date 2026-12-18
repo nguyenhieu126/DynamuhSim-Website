@@ -1,10 +1,12 @@
 """HTTP-facing safety facade. Motor ownership remains in the Hardware ROS package."""
+from contextlib import nullcontext
 import logging
 import os
 import secrets
 import time
 import uuid
 from backend.app.schemas.robot import ControlStatus, Velocity
+from .navigation import NavigationAdapter
 
 
 class ControlRuntime:
@@ -21,19 +23,36 @@ class ControlRuntime:
         if self.node is None:
             return
         policy = self.node.policy
-        state = policy.status()
-        nav_active = bool(self.navigation and (self.navigation.pending or self.navigation.handle is not None))
-        if nav_active or not hasattr(self.cache, '_sample_health'):
+        navigation = self.navigation
+        goal_generation = None
+        if isinstance(navigation, NavigationAdapter):
+            with navigation.lock:
+                navigation.check_pending_timeout()
+                state = policy.status()
+                if not navigation.retired and (navigation.pending or navigation.handle is not None):
+                    goal_generation = navigation.goal_generation
+                    handle = navigation.handle
+        else:
+            state = policy.status()
+        if goal_generation is not None or not hasattr(self.cache, '_sample_health'):
             snapshot = self.cache.snapshot()
-            nav = snapshot.telemetry.navigation
-            if nav_active:
-                handle = self.navigation.handle
+            if goal_generation is not None:
+                nav = snapshot.telemetry.navigation
                 active_goal = self.cache.active_goal_id()
                 foreign_goal = bool(handle and active_goal and active_goal != bytes(handle.goal_id.uuid).hex())
-                if state['source'] != 'autonomous' or foreign_goal or not (
-                        nav.localized and nav.poseAvailable and nav.nav2
-                        and self.cache.navigation_route_ready and snapshot.telemetry.map):
-                    self.navigation.cancel()
+                reason = None
+                if state['source'] != 'autonomous' or state['generation'] != goal_generation:
+                    reason = 'Navigation stopped: autonomous lease ended'
+                elif foreign_goal:
+                    reason = 'Navigation stopped: unexpected Nav2 goal'
+                elif not (nav.nav2 and self.cache.navigation_route_ready):
+                    reason = 'Navigation stopped: Nav2 command route unavailable'
+                elif not snapshot.telemetry.map:
+                    reason = 'Navigation stopped: map unavailable'
+                elif not nav.localized:
+                    reason = 'Navigation stopped: localization, TF or scan unavailable'
+                if reason:
+                    navigation.cancel_if_current(goal_generation, reason)
                     state = policy.status()
             reason = state['reason']
             if policy.enabled and not state['ready']:
@@ -77,12 +96,16 @@ class ControlRuntime:
                 'message':'STOP requested; physical STOP unconfirmed. Use physical emergency stop when needed.'}
 
     def claim(self, source):
-        if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
-            raise PermissionError('Prior navigation goal must finish/cancel first')
-        policy = self.policy()
-        if source == 'autonomous' and not self.cache.snapshot().telemetry.navigation.acquireEnabled:
-            raise PermissionError('Navigation/localization/safety readiness unverified')
-        token = policy.claim(source)
+        navigation = self.navigation
+        with navigation.lock if navigation else nullcontext():
+            if navigation and (navigation.pending or navigation.handle is not None):
+                navigation.check_pending_timeout()
+                if source == 'autonomous' or not navigation.retired:
+                    raise PermissionError('Prior navigation goal must finish/cancel first')
+            policy = self.policy()
+            if source == 'autonomous' and not self.cache.snapshot().telemetry.navigation.acquireEnabled:
+                raise PermissionError('Navigation/localization/safety readiness unverified')
+            token = policy.claim(source)
         self.stop_id = self.stop_at = None
         lease_ms = int(min(1000.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
         return {'lease': token, 'validForMs': lease_ms, 'source': source,

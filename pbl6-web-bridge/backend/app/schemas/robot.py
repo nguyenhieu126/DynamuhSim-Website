@@ -50,7 +50,7 @@ class OccupancyGrid(Model):
     resolution: float = Field(gt=0)
     origin: Pose
     frame: str
-    cells: list[int] = Field(max_length=262144)
+    cells: list[int] = Field(max_length=524288)
 
 
 class SensorHealth(Model):

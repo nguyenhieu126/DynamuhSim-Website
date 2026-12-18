@@ -76,6 +76,7 @@ class TelemetryCache:
         self.commanded = None
         self.navigation_enabled = False
         self.navigation_route_ready = False
+        self.latched_map = False
         self.odom_topic = TOPICS["odom"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
 
@@ -176,7 +177,10 @@ class TelemetryCache:
     def _sample_health(self, key, now, ros_ok):
         sample = self.samples.get(key)
         age = max(0., now - sample[1] + sample[2]) if sample else None
-        valid = ros_ok and age is not None and age <= TOPICS[key][2] and not self.discovery.get(key)
+        # Static maps and AMCL estimates are event-driven. Their publishers are
+        # tracked by discovery. Navigation also requires fresh scan and map TF.
+        event_driven = key == "localization" or (key == "map" and self.latched_map)
+        valid = ros_ok and age is not None and (event_driven or age <= TOPICS[key][2]) and not self.discovery.get(key)
         return sample, age, valid
 
     def sample_reason(self, key, sample, ros_ok):
@@ -256,9 +260,9 @@ class TelemetryCache:
         nav["result"] = nav_result
         nav["plannedPath"] = data.get("path", [])
         nav["pathFrame"] = "map" if "path" in data else None
+        localized = bool(data.get("localization")) and "tf" in data and "lidar" in data
         nav_ready = (nav_enabled and control_snap.ready and connected
-                     and nav_route_ready and bool(data.get("localization"))
-                     and "tf" in data and "map" in data and nav2_ready)
+                     and nav_route_ready and localized and "map" in data and nav2_ready)
         nav["acquireEnabled"] = nav_ready and control_snap.state == "STOPPED" and not (data.get("navigation", {}).get("activeGoalId") if nav2_ready else None)
         nav["goalSubmissionEnabled"] = nav_ready and control_snap.state == "AUTONOMOUS"
         camera = Camera(rgb="rgb" in data, depth="depth" in data,
@@ -270,7 +274,7 @@ class TelemetryCache:
             status.state = control_snap.state
         telemetry = Telemetry(commanded=commanded_snap, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
             camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
-            navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
+            navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=localized, poseAvailable="tf" in data,
                 nav2=ros_ok and nav2_ready, **nav))
         errors = [RobotEvent(id=key, time=iso(wall_now), level="warning", title=f"{key}: unavailable",
                    detail=h.reason) for key, h in health.items() if not h.valid]

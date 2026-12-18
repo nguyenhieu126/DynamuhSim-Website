@@ -22,6 +22,7 @@ class RosTelemetryNode(Node):
         self.cameras = cameras
         self.cache.domain = os.getenv("ROS_DOMAIN_ID", "0")
         self.subs = {}
+        self.nav_sample_publishers = {}
         self.buffer = Buffer()
         self.listener = None
         self.tf_graph_valid = False
@@ -76,16 +77,28 @@ class RosTelemetryNode(Node):
     def navigation_route_ready(self):
         from rclpy.action import get_action_client_names_and_types_by_node
         use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
-        if use_supervisor and not self.collision_route_ready():
+        if use_supervisor:
+            if not self.collision_route_ready():
+                return False
+        elif self.monitor_active_at is None or self.cache.clock() - self.monitor_active_at > 15.0:
             return False
         twist = 'geometry_msgs/msg/Twist'
         for topic, node in (('/cmd_vel_smoothed', 'velocity_smoother'), ('/cmd_vel_mux', 'command_multiplexer')):
             infos = self.get_publishers_info_by_topic(topic)
             if [(i.node_namespace, i.node_name, i.topic_type) for i in infos] != [('/', node, twist)]:
                 return False
-        allowed_cmd_vel = {('/', 'docking_server', twist)}
         if not use_supervisor:
-            allowed_cmd_vel.add(('/', 'collision_monitor', twist))
+            checked = self.get_publishers_info_by_topic('/cmd_vel_nav_checked')
+            raw = self.get_subscriptions_info_by_topic('/cmd_vel_smoothed')
+            mux = self.get_subscriptions_info_by_topic('/cmd_vel_nav_checked')
+            def endpoint(info):
+                return info.node_namespace, info.node_name, info.topic_type
+            monitor = ('/', 'collision_monitor', twist)
+            if ([endpoint(info) for info in checked] != [monitor]
+                    or not any(endpoint(info) == monitor for info in raw)
+                    or not any(endpoint(info) == ('/', 'command_multiplexer', twist) for info in mux)):
+                return False
+        allowed_cmd_vel = {('/', 'docking_server', twist)}
         cmd_vel_pubs = [(i.node_namespace, i.node_name, i.topic_type) for i in self.get_publishers_info_by_topic('/cmd_vel')]
         if any(pub not in allowed_cmd_vel for pub in cmd_vel_pubs):
             return False
@@ -152,13 +165,23 @@ class RosTelemetryNode(Node):
             if not infos or any(info.topic_type != kind for info in infos):
                 reason = "Publisher unavailable" if not infos else f"Topic type mismatch; expected {kind}"
                 self.cache.invalidate(key, reason)
+                self.nav_sample_publishers.pop(key, None)
                 if key in self.subs:
                     self.destroy_subscription(self.subs.pop(key)[0])
                 continue
             # Use offered durability/reliability for latched maps/action status, best effort for sensors.
             transient = all(i.qos_profile.durability == DurabilityPolicy.TRANSIENT_LOCAL for i in infos)
             reliable = transient and all(i.qos_profile.reliability == ReliabilityPolicy.RELIABLE for i in infos)
-            signature = (target_topic, transient, reliable)
+            if key in ("map", "localization"):
+                publishers = frozenset(bytes(info.endpoint_gid) for info in infos)
+                with self.cache.lock:
+                    if key == "map":
+                        self.cache.latched_map = transient
+                    if self.nav_sample_publishers.get(key) != publishers:
+                        self.cache.invalidate(key, "Waiting for current publisher")
+                        self.nav_sample_publishers[key] = publishers
+            signature = (target_topic, transient, reliable,
+                         self.nav_sample_publishers.get(key))
             if key in self.subs and self.subs[key][1] == signature:
                 continue
             if key in self.subs:

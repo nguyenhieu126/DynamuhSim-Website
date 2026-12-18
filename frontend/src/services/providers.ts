@@ -111,7 +111,7 @@ export function parseSnapshot(value: unknown): Snapshot {
     if (t.map && (!Number.isInteger(t.map.width) || !Number.isInteger(t.map.height) ||
       t.map.width <= 0 || t.map.height <= 0 || t.map.frame !== "map" ||
       !finite([t.map.resolution, t.map.origin?.x, t.map.origin?.y, t.map.origin?.yaw]) || t.map.resolution <= 0 ||
-      !Array.isArray(t.map.cells) || t.map.cells.length > 262144 || t.map.cells.length !== t.map.width*t.map.height ||
+      !Array.isArray(t.map.cells) || t.map.cells.length > 524288 || t.map.cells.length !== t.map.width*t.map.height ||
       t.map.cells.some(c => !Number.isInteger(c) || c < -1 || c > 100)))
       throw new Error("Invalid occupancy grid");
     if (
