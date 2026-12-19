@@ -5,6 +5,9 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocke
 
 from starlette.concurrency import run_in_threadpool
 from app.api.auth import require_user
+from app.api.notifications import notification_page
+from app.db.database import DatabaseConfigurationError
+from sqlalchemy.exc import SQLAlchemyError
 from app.services.camera import FRAME_PERIOD
 
 router = APIRouter()
@@ -18,17 +21,42 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
         return
     await websocket.accept()
     checked = time.monotonic()
+    last_notification_poll = 0.0
+    pending = None
+    wants_notifications = websocket.query_params.get("notifications") == "1"
+
+    def load_notifications():
+        current = require_user(websocket)
+        if current.id != _user.id:
+            raise WebSocketException(code=1008)
+        return notification_page(websocket.app.state.database, current.id, limit=20).model_dump(mode="json")
+
     try:
         while True:
             if time.monotonic() - checked >= 5:
                 try:
-                    await run_in_threadpool(require_user, websocket)
+                    current = await run_in_threadpool(require_user, websocket)
+                    if current.id != _user.id:
+                        raise WebSocketException(code=1008)
                 except WebSocketException as error:
                     await websocket.close(code=error.code)
                     return
                 checked = time.monotonic()
             snapshot = websocket.app.state.robot.snapshot()
-            await websocket.send_json(snapshot.model_dump(mode="json"))
+            frame = snapshot.model_dump(mode="json")
+            if pending is not None and pending.done():
+                try:
+                    frame["notifications"] = pending.result()
+                except WebSocketException as error:
+                    await websocket.close(code=error.code)
+                    return
+                except (SQLAlchemyError, DatabaseConfigurationError):
+                    pass
+                pending = None
+            if wants_notifications and pending is None and time.monotonic() - last_notification_poll >= 2:
+                pending = asyncio.create_task(run_in_threadpool(load_notifications))
+                last_notification_poll = time.monotonic()
+            await websocket.send_json(frame)
             # Fixed 2 Hz ceiling even if a client floods incoming frames. No queue.
             await asyncio.sleep(.5)
             # Receive/discard frames solely to detect disconnect; incoming data is NEVER a command.
@@ -38,6 +66,10 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
                 continue
     except (WebSocketDisconnect, RuntimeError):
         return
+    finally:
+        if pending is not None:
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
 
 
 # Camera authority is scoped to this connection, never a global login flag.

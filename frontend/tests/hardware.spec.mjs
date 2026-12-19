@@ -5,6 +5,7 @@ import { test, expect } from '@playwright/test';
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/control/**', route => route.fulfill({status:501,json:{detail:'Unhandled test control request'}}));
   await page.route('**/api/auth/me', route => route.fulfill({json:{id:'test-admin',email:'admin@example.com',full_name:'Hardware Test Admin',role:'ADMIN',permissions:['view_data','operate_robot','edit_settings','manage_users','emergency_stop']}}));
+  await page.route('**/api/notifications?*', route => route.fulfill({json:{user_id:'test-admin',items:[],total:0,unread_count:0,as_of:new Date().toISOString()}}));
   await page.route('**/api/settings', route => route.fulfill({json:{robotName:'PBL6-01',language:'English',maxSpeed:.8,maxAcceleration:.5,wheelRadius:.048,robotLength:.32,robotWidth:.3,commandTimeout:.5,watchdogTimeout:.8,safetySpeed:.3,imuRate:50,lidarRate:10,cameraFps:30,aiModel:'YOLOv8 (Human Detection)',confidence:.5,tracking:true,prediction:true,autoStop:true}}));
 });
 
@@ -26,7 +27,7 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   const errors=[];page.on('pageerror', e=>errors.push(e.message));
   let current=frame();
   await page.route('**/api/robot/telemetry', route=>route.fulfill({json:{...current,timestamp:new Date().toISOString()}}));
-  await page.routeWebSocket('**/ws/telemetry', socket=>{
+  await page.routeWebSocket('**/ws/telemetry*', socket=>{
     const timer=setInterval(()=>socket.send(JSON.stringify({...current,timestamp:new Date().toISOString()})),400);
     socket.onClose(()=>clearInterval(timer));
   });
@@ -70,7 +71,7 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   let disconnect=()=>{}, connections=0;
   let rejectHeartbeat=false;
   await page.route('**/api/robot/telemetry',r=>r.fulfill({json:{...current,timestamp:new Date().toISOString()}}));
-  await page.routeWebSocket('**/ws/telemetry',ws=>{
+  await page.routeWebSocket('**/ws/telemetry*',ws=>{
     connections++;
     const timer=setInterval(()=>ws.send(JSON.stringify({...current,timestamp:new Date().toISOString()})),100);
     ws.onClose(()=>clearInterval(timer));
@@ -157,7 +158,7 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await expect(page.getByRole('button',{name:'Manual',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(page).toHaveURL(/\/mapping-navigation$/);
   await expect(page.getByRole('button',{name:'Send verified goal'})).toBeDisabled();
-  await expect(page.getByLabel('X (m)',{exact:true})).toBeDisabled();
+  await expect(page.locator('section').filter({has:page.getByRole('heading',{name:'Goal (NavigateToPose)',exact:true})}).getByLabel('X (m)',{exact:true})).toBeDisabled();
 });
 
 test('live camera streams frames without HTTP image requests or reconnecting on telemetry', async ({page}) => {
@@ -170,7 +171,7 @@ test('live camera streams frames without HTTP image requests or reconnecting on 
   let requests=0,connections=0,acks=0,paused=false;
   await page.route('**/api/camera/**',r=>{requests++;return r.fulfill({status:500});});
   await page.route('**/api/robot/telemetry',r=>r.fulfill({json:current}));
-  await page.routeWebSocket('**/ws/telemetry',ws=>{
+  await page.routeWebSocket('**/ws/telemetry*',ws=>{
     let v=0;
     const timer=setInterval(()=>ws.send(JSON.stringify({...current,timestamp:new Date().toISOString(),telemetry:{...current.telemetry,camera:{...current.telemetry.camera,rgbUrl:`/api/camera/rgb?v=${v++}`}}})),100);
     ws.onClose(()=>clearInterval(timer));

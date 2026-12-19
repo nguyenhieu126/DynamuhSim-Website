@@ -203,6 +203,7 @@ export const liveProvider: RobotDataProvider = {
         );
         url.protocol =
           url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
+        url.searchParams.set("notifications", "1");
         socket = new WebSocket(url);
         socket.onmessage = (e) => {
           try {

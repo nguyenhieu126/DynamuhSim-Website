@@ -3,10 +3,10 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import (JSON, CheckConstraint, DateTime, Enum, ForeignKey,
-                        Index, Integer, MetaData, String, Text, Uuid, func, text)
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Enum, ForeignKey,
+                        Index, Integer, MetaData, String, Text, UniqueConstraint, Uuid, func, text)
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, validates
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
 
 
 class Base(DeclarativeBase):
@@ -126,3 +126,38 @@ class AuthAuditLog(Base):
     ip_address: Mapped[str | None] = mapped_column(String(45))
     # Allowlisted non-sensitive context only; never credentials or raw tokens.
     context: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict, server_default=text("'{}'"))
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (
+        UniqueConstraint("event_id", "user_id", name="uq_notifications_event_id_user_id"),
+        CheckConstraint("type IN ('GOAL_REACHED', 'NAVIGATION_FAILED', 'ROBOT_DISCONNECTED', 'COLLISION_WARNING', 'LOW_BATTERY', 'EMERGENCY_STOP', 'SYSTEM_INFO')", name="type_values"),
+        CheckConstraint("severity IN ('SUCCESS', 'INFO', 'WARNING', 'ERROR', 'CRITICAL')", name="severity_values"),
+        CheckConstraint("email_status IN ('NOT_REQUIRED', 'PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN')", name="email_status_values"),
+        CheckConstraint("retry_count >= 0", name="nonnegative_retry_count"),
+        Index("ix_notifications_user_id_is_read", "user_id", "is_read"),
+        Index("ix_notifications_user_id_created_at", "user_id", "created_at"),
+        Index("ix_notifications_email_status_next_attempt_at", "email_status", "next_attempt_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user: Mapped[User] = relationship()
+    event_id: Mapped[str] = mapped_column(String(160))
+    type: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str] = mapped_column(String(255))
+    message: Mapped[str] = mapped_column(Text)
+    recipient_email: Mapped[str] = mapped_column(String(254))
+    email_status: Mapped[str] = mapped_column(String(16), default="NOT_REQUIRED", server_default="NOT_REQUIRED")
+    provider_message_id: Mapped[str | None] = mapped_column(String(255))
+    event_metadata: Mapped[dict] = mapped_column("metadata", JSON().with_variant(JSONB(), "postgresql"), default=dict, server_default=text("'{}'"))
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    retry_count: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

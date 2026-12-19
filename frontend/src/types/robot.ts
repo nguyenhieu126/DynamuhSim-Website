@@ -1,3 +1,4 @@
+import type { NotificationList } from "../services/notifications";
 export type DataMode = "demo" | "live";
 export type RobotState =
   | "DEMO"
@@ -130,6 +131,7 @@ export interface Snapshot {
   status: RobotStatus;
   telemetry: Telemetry | null;
   events: RobotEvent[];
+  notifications?: NotificationList;
   sensors?: Record<string, SensorHealth>;
   control?: { enabled: boolean; ready: boolean; state: string; reason: string; limits: [number, number, number]; requestedStopId: string | null; outputZeroObserved: boolean; physicalStopConfirmed: boolean };
   bridge?: { provider: string; connected: boolean; rosDomainId: string | null; nodes: string[]; diagnostics: Record<string, string>; error: string | null };

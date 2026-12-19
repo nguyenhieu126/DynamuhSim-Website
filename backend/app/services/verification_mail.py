@@ -11,12 +11,25 @@ class MailUnavailable(Exception):
     pass
 
 
-def require_mail_configuration(settings: Settings):
+class MailDeliveryError(MailUnavailable):
+    """Safe delivery classification, without provider responses or addresses."""
+
+    def __init__(self, status: str):
+        self.status = status
+        super().__init__("Email delivery is unavailable.")
+
+
+def require_transport_configuration(settings: Settings):
     if (settings.email_provider.lower() not in {"brevo", "smtp"} or not settings.smtp_host
             or settings.smtp_port not in {465, 587} or not settings.smtp_username
             or not settings.smtp_password or not settings.smtp_password.get_secret_value()
-            or not settings.email_from or not settings.otp_pepper
-            or len(settings.otp_pepper.get_secret_value()) < 32):
+            or not settings.email_from):
+        raise MailUnavailable("Email configuration is incomplete.")
+
+
+def require_mail_configuration(settings: Settings):
+    require_transport_configuration(settings)
+    if not settings.otp_pepper or len(settings.otp_pepper.get_secret_value()) < 32:
         raise MailUnavailable("Email configuration is incomplete.")
 
 
@@ -44,13 +57,21 @@ def send_password_reset_email(settings: Settings, destination: str, link: str):
                "If you did not request this, ignore this email. Your password is unchanged.")
 
 
-def send_email(settings: Settings, destination: str, subject: str, body: str):
-    require_mail_configuration(settings)
+def send_email(settings: Settings, destination: str, subject: str, body: str, *, html: str | None = None):
+    if html is None:
+        require_mail_configuration(settings)
+    else:
+        require_transport_configuration(settings)
     message = EmailMessage()
     message["From"] = formataddr((settings.email_from_name, settings.email_from))
     message["To"] = destination
     message["Subject"] = subject
     message.set_content(body)
+    if html is not None:
+        message.add_alternative(html, subtype="html")
+
+    submission_started = False
+    accepted = False
     try:
         context = ssl.create_default_context()
         factory = smtplib.SMTP_SSL if settings.smtp_port == 465 else smtplib.SMTP
@@ -61,7 +82,20 @@ def send_email(settings: Settings, destination: str, subject: str, body: str):
                 smtp.starttls(context=context)
                 smtp.ehlo()
             smtp.login(settings.smtp_username, settings.smtp_password.get_secret_value())
-            if smtp.send_message(message):
-                raise MailUnavailable("Email was not accepted.")
+            submission_started = True
+            refusals = smtp.send_message(message)
+            if refusals:
+                code, _ = next(iter(refusals.values()))
+                raise MailDeliveryError("PENDING" if 400 <= code < 500 else "FAILED")
+            accepted = True
+    except smtplib.SMTPRecipientsRefused as error:
+        code, _ = next(iter(error.recipients.values()), (550, b""))
+        raise MailDeliveryError("PENDING" if 400 <= code < 500 else "FAILED") from None
+    except smtplib.SMTPResponseException as error:
+        if not accepted:
+            raise MailDeliveryError("PENDING" if 400 <= error.smtp_code < 500 else "FAILED") from None
     except (OSError, smtplib.SMTPException, ValueError):
-        raise MailUnavailable("Email delivery is unavailable.") from None
+        # Loss of the SMTP response after starting submission may mean that
+        # Brevo accepted the message. Never automatically resend that case.
+        if not accepted:
+            raise MailDeliveryError("UNKNOWN" if submission_started else "PENDING") from None

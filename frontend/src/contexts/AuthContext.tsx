@@ -56,7 +56,10 @@ function useAuthStore() {
     const version = ++generation.current;
     try {
       const result = verifiedUser(await request("login", { email, password, remember }));
-      if (version === generation.current) { setUser(result); setError(""); setChecking(false); }
+      if (version === generation.current) {
+        setUser(result); setError(""); setChecking(false);
+        try { localStorage.setItem("pbl6-auth-change", String(Date.now())); } catch { /* Storage is optional. */ }
+      }
     } catch (failure) {
       setChecking(false);
       throw failure instanceof Error ? failure : new Error("Sign in failed. Please retry.");

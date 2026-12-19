@@ -21,6 +21,9 @@ import { useTheme } from "../contexts/ThemeContext";
 import { Badge, Button, Notice } from "../components/common/UI";
 import { ProfileMenu } from "../components/common/ProfileMenu";
 import { useAuth } from "../contexts/AuthContext";
+import { useNotifications } from "../contexts/NotificationContext";
+import { NotificationRows } from "../components/notifications/NotificationList";
+import { NotificationToast } from "../components/notifications/NotificationToast";
 const routes = [
   ["/", "Dashboard", LayoutDashboard],
   ["/manual-control", "Manual Control", Gamepad2],
@@ -44,6 +47,7 @@ export function AppLayout() {
     error,
   } = useRobot();
   const { can } = useAuth();
+  const { latest, loading, busy, error: notificationError, markRead } = useNotifications();
   const { theme, setTheme } = useTheme();
   const [menu, setMenu] = useState(false);
   const [notifications, setNotifications] = useState(false);
@@ -199,9 +203,9 @@ export function AppLayout() {
                 onClick={() => setNotifications(!notifications)}
               >
                 <Bell size={19} />
-                <span className="notification-count">
-                  {snapshot?.events.length || 0}
-                </span>
+                {latest.unread_count > 0 && <span className="notification-count">
+                  {latest.unread_count}
+                </span>}
               </Button>
               {notifications && (
                 <div className="notification-popover">
@@ -211,8 +215,14 @@ export function AppLayout() {
                       ? "Demo environment active. All events are examples."
                       : snapshot?.status.controlVerified ? "Operator authentication and fresh ownership required for Live control." : "Live control is locked pending operator safety acceptance."}
                   </p>
+                  <div className="notification-toolbar">
+                    <Button disabled={busy || !latest.unread_count} onClick={() => void markRead()}>Mark all as read</Button>
+                  </div>
+                  {notificationError && <p role="alert">{notificationError}</p>}
+                  {latest.items.length > 0 ? <NotificationRows items={latest.items} /> :
+                    <p>{loading ? "Loading notifications…" : "No notifications"}</p>}
                   <NavLink
-                    to="/ai-monitoring"
+                    to="/ai-monitoring#notification-history"
                     onClick={() => setNotifications(false)}
                   >
                     View event timeline
@@ -239,6 +249,7 @@ export function AppLayout() {
             </span>}
           </footer>
         </main>
+        <NotificationToast />
       </div>
     </div>
   );

@@ -2357,3 +2357,125 @@ dialog p {
     min-height: 240px;
   }
 }
+
+/* Notification content uses the existing header, card and theme tokens. */
+.notification-count {
+  min-width: 17px;
+  padding: 0 3px;
+  border-radius: 9px;
+}
+.notification-popover {
+  max-height: min(70vh, 600px);
+  overflow-y: auto;
+}
+.notification-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+.notification-toolbar .button,
+.notification-read {
+  font-size: var(--font-caption);
+  padding: 4px 8px;
+  min-height: 26px;
+}
+.notification-rows {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+}
+.notification-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.notification-row.unread {
+  background: var(--blue-soft);
+  border-left: 3px solid var(--brand);
+  padding-left: 6px;
+}
+.notification-severity {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding-top: 2px;
+}
+.notification-severity.green { color: #16a34a; }
+.notification-severity.blue { color: var(--brand); }
+.notification-severity.amber { color: #d97706; }
+.notification-severity.red { color: #ef4444; }
+.notification-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.notification-row-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.notification-copy p {
+  color: var(--muted);
+  margin: 4px 0;
+}
+.notification-copy time {
+  color: var(--muted);
+  display: block;
+  font-size: var(--font-caption);
+}
+.notification-read { margin-top: 6px; }
+.notification-status, .notification-pagination, .notification-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.notification-filters label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--font-caption);
+}
+.notification-pagination { justify-content: space-between; }
+#notification-history { scroll-margin-top: 90px; }
+.notification-toasts {
+  position: fixed;
+  z-index: 25;
+  right: 20px;
+  bottom: 20px;
+  width: min(340px, calc(100vw - 32px));
+  max-height: 55vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+.notification-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 10px 24px #0002;
+  font-size: var(--font-body);
+  pointer-events: auto;
+}
+.notification-toast .text-button { margin-top: 5px; }
+.notification-dismiss {
+  flex: 0 0 auto;
+  width: 26px;
+  min-height: 26px;
+  height: 26px;
+}
+
+/* Keep the stack small enough to relocate around live navigation controls. */
+.control-page-toasts {
+  width: min(300px, calc(100vw - 32px));
+  max-height: min(240px, 32vh);
+}

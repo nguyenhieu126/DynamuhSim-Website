@@ -225,7 +225,7 @@ test("live freshness expires and depth capability never implies RGB", async ({
     fixture.timestamp = new Date().toISOString();
     await route.fulfill({ json: fixture });
   });
-  await page.routeWebSocket("**/ws/telemetry", (ws) => {
+  await page.routeWebSocket("**/ws/telemetry*", (ws) => {
     fixture.timestamp = new Date().toISOString();
     ws.send(JSON.stringify(fixture));
   });

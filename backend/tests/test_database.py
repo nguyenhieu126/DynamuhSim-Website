@@ -99,7 +99,7 @@ def test_offline_migration_never_connects():
     with patch("app.db.database.create_database_engine", side_effect=AssertionError("offline must not connect")):
         command.upgrade(config, "head", sql=True)
     sql = output.getvalue()
-    for table in ["users", "auth_sessions", "auth_challenges", "auth_audit_logs"]:
+    for table in ["users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications"]:
         assert f"CREATE TABLE {table}" in sql
     assert "DEFAULT 'VIEWER'" in sql
 
@@ -136,7 +136,7 @@ def user(**overrides):
 
 def test_postgresql_connectivity_migration_roundtrip_and_metadata(pg_engine):
     assert connection_status(pg_engine) == "ok"
-    assert set(inspect(pg_engine).get_table_names()) == {"alembic_version", "users", "auth_sessions", "auth_challenges", "auth_audit_logs"}
+    assert set(inspect(pg_engine).get_table_names()) == {"alembic_version", "users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications"}
     with pg_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection, opts={"compare_type": True, "compare_server_default": True}), Base.metadata) == []
     with pg_engine.begin() as connection:
@@ -281,3 +281,23 @@ def test_warmup_failure_does_not_block_status_or_expose_credentials(tmp_path, ca
             assert client.get("/api/health").status_code == 200
             assert client.get("/api/auth/me").status_code == 401
     assert "private-connection-secret" not in caplog.text
+
+
+def test_notification_migration_preserves_existing_accounts(pg_engine):
+    existing_email = "existing@example.com"
+    with pg_engine.begin() as connection:
+        config = migration_config(connection)
+        # Only the dedicated test schema is downgraded.
+        command.downgrade(config, "20261127_0001")
+        existing_id = uuid.uuid4()
+        connection.execute(text(
+            "INSERT INTO users (id, email, full_name, password_hash) "
+            "VALUES (:id, :email, 'Existing account', 'test-hash')"
+        ), {"id": existing_id, "email": existing_email})
+        command.upgrade(config, "head")
+        assert connection.scalar(text("SELECT id FROM users WHERE email = :email"),
+                                 {"email": existing_email}) == existing_id
+        assert connection.scalar(text("SELECT count(*) FROM notifications")) == 0
+        assert compare_metadata(MigrationContext.configure(
+            connection, opts={"compare_type": True, "compare_server_default": True}),
+            Base.metadata) == []

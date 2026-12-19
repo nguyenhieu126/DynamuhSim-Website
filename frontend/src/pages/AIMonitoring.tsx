@@ -19,6 +19,7 @@ import {
   num,
 } from "../components/common/UI";
 import { EventList } from "../components/robot/EventList";
+import { NotificationHistory } from "../components/notifications/NotificationHistory";
 function RiskView({
   selected,
   onSelect,
@@ -307,6 +308,7 @@ export default function AIMonitoring() {
           <EventList title="Event Timeline" filter={filter} />
         </div>
       </div>
+      <NotificationHistory />
     </div>
   );
 }

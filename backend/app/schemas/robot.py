@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class Model(BaseModel):
@@ -160,12 +160,21 @@ class RobotEvent(Model):
     detail: str
 
 
+class NavigationCompletion(Model):
+    """Confirmed successful result from an owned NavigateToPose action."""
+    goalId: str = Field(pattern=r"^[0-9a-f]{32}$")
+    startedAt: AwareDatetime
+    completedAt: AwareDatetime
+    goal: Pose  # map frame, metres and yaw in degrees
+
+
 class Snapshot(Model):
     source: Literal["demo", "live", "unavailable"]
     timestamp: str
     status: RobotStatus
     telemetry: Telemetry | None = None
     events: list[RobotEvent] = Field(default_factory=list)
+    navigationCompletions: list[NavigationCompletion] = Field(default_factory=list, max_length=64)
     sensors: dict[str, SensorHealth] = Field(default_factory=dict)
     bridge: BridgeInfo = Field(default_factory=BridgeInfo)
     control: ControlStatus = Field(default_factory=ControlStatus)

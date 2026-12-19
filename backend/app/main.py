@@ -16,6 +16,8 @@ from app.api.admin_users import router as admin_users_router
 from app.api.registration import router as registration_router
 from app.api.password_reset import router as password_reset_router
 from app.api.control import router as control_router
+from app.api.notifications import router as notification_router
+from app.services.notification_runtime import NotificationRuntime
 from contextlib import suppress
 from app.core.config import Settings
 from app.db.database import Database, DatabaseConfigurationError
@@ -58,9 +60,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         task = asyncio.create_task(poll())
         watchdog_task = asyncio.create_task(watchdog())
         authority_task = asyncio.create_task(authority_refresh())
+        notifications = NotificationRuntime(database, robot, config)
+        notification_tasks = []
+        if config.database_url is not None:
+            notification_tasks = [
+                asyncio.create_task(notifications.run_ingestion()),
+                asyncio.create_task(notifications.run_email()),
+            ]
         try:
             yield
         finally:
+            notifications.stop.set()
             task.cancel()
             watchdog_task.cancel()
             authority_task.cancel()
@@ -74,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if control.lease:
                     await asyncio.to_thread(control.stop)
             finally:
+                await asyncio.gather(*notification_tasks)
                 database.dispose()
 
     app = FastAPI(title="PBL6 Robot Console API", version="1.1.0", lifespan=lifespan,
@@ -109,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_router)
     app.include_router(control_router)
     app.include_router(ws_router)
+    app.include_router(notification_router)
     return app
 
 

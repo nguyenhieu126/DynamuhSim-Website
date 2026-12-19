@@ -2,11 +2,12 @@
 import math
 import os
 import time
+from collections import deque
 from datetime import datetime, timezone
 from threading import RLock
 
 from backend.app.schemas.robot import (
-    BridgeInfo, ControlStatus, Camera, IMU, Lidar, Navigation, OccupancyGrid, Pose, RobotEvent,
+    BridgeInfo, ControlStatus, Camera, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose, RobotEvent,
     RobotStatus, SensorHealth, Snapshot, Telemetry, Velocity, Wheel,
 )
 
@@ -71,6 +72,7 @@ class TelemetryCache:
         self.graph_at = self.clock()
         self.nav2 = False
         self.navigation_result = None
+        self.navigation_completions: deque[NavigationCompletion] = deque(maxlen=64)
         self.domain = None
         self.control = ControlStatus()
         self.commanded = None
@@ -78,6 +80,10 @@ class TelemetryCache:
         self.navigation_route_ready = False
         self.odom_topic = TOPICS["odom"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
+
+    def record_navigation_completion(self, completion: NavigationCompletion):
+        with self.lock:
+            self.navigation_completions.append(completion)
 
     def invalidate(self, key, reason):
         with self.lock:
@@ -216,6 +222,7 @@ class TelemetryCache:
             ros_ok = self.ros_ok and now - self.graph_at <= 3
             odom_topic = self.odom_topic
             nav_result = self.navigation_result
+            navigation_completions = list(self.navigation_completions)
             nav_enabled = self.navigation_enabled
             nav_route_ready = self.navigation_route_ready
             nav2_ready = self.nav2
@@ -276,4 +283,4 @@ class TelemetryCache:
                    detail=h.reason) for key, h in health.items() if not h.valid]
         return Snapshot(source="live", timestamp=iso(wall_now), status=status, telemetry=telemetry,
             control=control_snap, sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=domain,
-            nodes=nodes_snap, diagnostics=diag), events=errors)
+            nodes=nodes_snap, diagnostics=diag), events=errors, navigationCompletions=navigation_completions)

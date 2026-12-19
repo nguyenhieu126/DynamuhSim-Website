@@ -1,7 +1,13 @@
 """Nav2 adapter: explicit ownership and readiness gates, no startup goals."""
+import logging
 import math
 import secrets
+from datetime import datetime, timezone
 from threading import RLock
+
+from backend.app.schemas.robot import NavigationCompletion, Pose
+
+logger = logging.getLogger(__name__)
 
 
 class NavigationAdapter:
@@ -82,12 +88,15 @@ class NavigationAdapter:
                 self.pending = False
                 self.control.stop('Nav2 goal transport failed')
                 raise
-            future.add_done_callback(lambda f: self.accepted(f, lease, generation))
+            target = Pose(x=x, y=y, yaw=yaw)
+            future.add_done_callback(lambda f: self.accepted(f, lease, generation, target))
             return {'requested': True, 'accepted': False, 'message': 'Awaiting Nav2 acknowledgement'}
 
-    def accepted(self, future, lease, generation):
+    def accepted(self, future, lease, generation, target):
         with self.lock:
             self.pending = False
+            result_future = None
+            authorized = False
             try:
                 handle = future.result()
                 if not handle.accepted:
@@ -95,30 +104,60 @@ class NavigationAdapter:
                     self.control.stop('Nav2 rejected goal')
                     return
                 self.handle = handle
-                handle.get_result_async().add_done_callback(self.finished)
+                started_at = datetime.now(timezone.utc)
+                result_future = handle.get_result_async()
                 # STOP/mode switch during async acceptance must cancel, never revive motion.
                 if self.control.generation != generation or self.control.lease != lease:
                     self.cancel()
                     return
                 self.control.authorize_autonomous(lease)
+                authorized = True
             except Exception:
                 self.control.stop('Nav2 goal acceptance fault')
                 self.cache.navigation_result = 'Goal acceptance fault'
                 if self.handle is not None:
                     self.cancel()
+            finally:
+                # Register after the ownership decision: some futures invoke a callback
+                # immediately if Nav2 has already returned a result.
+                if result_future is not None:
+                    try:
+                        result_future.add_done_callback(lambda f: self.finished(
+                            f, handle, lease, generation, target, started_at, authorized))
+                    except Exception:
+                        self.control.stop('Nav2 result callback registration fault')
+                        self.cache.navigation_result = 'Result unavailable'
+                        if self.handle is handle:
+                            self.cancel()
 
-    def finished(self, future):
-        with self.lock:
+    def finished(self, future, handle, lease, generation, target, started_at, authorized):
+        completion = None
+        with self.lock, self.control.lock:
+            if self.handle is not handle:
+                return
             try:
                 response = future.result()
                 outcome = {4: 'Succeeded', 5: 'Canceled', 6: 'Aborted'}.get(response.status, 'Unknown result')
                 error_code = getattr(getattr(response, 'result', None), 'error_code', 0)
                 self.cache.navigation_result = f'{outcome} (Nav2 error {error_code})' if error_code else outcome
+                self.control.output()
+                if (response.status == 4 and response.result is not None and error_code == 0
+                        and authorized and not self.cancel_sent
+                        and self.control.generation == generation and self.control.lease == lease
+                        and self.control.source == 'autonomous' and self.control.auto_authorized
+                        and self.control.ready):
+                    completion = NavigationCompletion(goalId=bytes(handle.goal_id.uuid).hex(),
+                        startedAt=started_at, completedAt=datetime.now(timezone.utc), goal=target)
             except Exception:
                 self.cache.navigation_result = 'Result unavailable'
             self.handle = None
             self.cancel_sent = False
             self.control.stop('Navigation finished; fresh ownership required')
+        if completion is not None:
+            try:
+                self.cache.record_navigation_completion(completion)
+            except Exception as error:
+                logger.warning("Navigation completion unavailable (%s)", type(error).__name__)
 
     def cancel(self):
         with self.lock:
@@ -128,15 +167,19 @@ class NavigationAdapter:
             if not self.cancel_sent:
                 try:
                     self.cancel_sent = True
-                    self.handle.cancel_goal_async().add_done_callback(self.canceled)
+                    handle = self.handle
+                    handle.cancel_goal_async().add_done_callback(lambda f: self.canceled(f, handle))
                 except Exception:
                     self.cancel_sent = False
                     self.cache.navigation_result = 'Cancellation request failed'
                     return {'requested': True, 'acknowledged': False, 'message': 'Cancellation request failed'}
             return {'requested': True, 'acknowledged': False, 'message': 'Awaiting Nav2 cancellation acknowledgement'}
 
-    def canceled(self, future):
-        try:
-            self.cache.navigation_result = 'Cancellation accepted' if future.result().goals_canceling else 'Cancellation rejected/unconfirmed'
-        except Exception:
-            self.cache.navigation_result = 'Cancellation unconfirmed'
+    def canceled(self, future, handle):
+        with self.lock:
+            if self.handle is not handle:
+                return
+            try:
+                self.cache.navigation_result = 'Cancellation accepted' if future.result().goals_canceling else 'Cancellation rejected/unconfirmed'
+            except Exception:
+                self.cache.navigation_result = 'Cancellation unconfirmed'

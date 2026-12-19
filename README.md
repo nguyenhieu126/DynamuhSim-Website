@@ -231,6 +231,8 @@ Không có `/api/robot/move`, `/api/robot/stop` hay publisher `/cmd_vel`. Xem [d
 - Browser, Wi-Fi và watchdog UI **không thay thế mạch emergency-stop vật lý**.
 - Trước khi mở điều khiển thật cần authentication/authorization, command ownership có expiry, heartbeat/dead-man, watchdog backend/ESP32, STOP ack, timeout, giới hạn động học và thử nghiệm có người giám sát.
 
+Hệ thống thông báo và email Brevo, migration, API và quy trình nghiệm thu được mô tả trong [docs/NOTIFICATIONS.md](docs/NOTIFICATIONS.md).
+
 ## 13. Kiểm thử
 
 ```bash
