@@ -16,7 +16,7 @@ CONTROL_SENSORS = ("diagnostics", "imu", "encoders")
 SENSOR_TTL_MS = {
     "diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000,
     "map": 86400000, "keepout": 86400000, "costmap": 5000, "social_paths": 2000, "fused_markers": 2000,
-    "tf": 4000, "navigation": 3000, "localization": 86400000,
+    "tf": 4000, "rgb": 3000, "depth": 3000, "navigation": 3000, "localization": 86400000,
     "slam_pose": 2000, "path": 2000, "feedback": 2000,
 }
 

@@ -70,7 +70,7 @@ class CameraFrames:
             return None
         with self.lock:
             entry = self.frames.get(key)
-            return entry[0] if entry and time.monotonic()-entry[1] <= 1 else None
+            return entry[0] if entry and time.monotonic()-entry[1] <= 3.0 else None
 
     def close(self):
         self.stopped.set()

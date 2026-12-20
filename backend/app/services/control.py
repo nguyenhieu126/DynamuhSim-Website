@@ -90,7 +90,7 @@ class OperatorControl:
                     raise HTTPException(409, 'Ownership changed during claim')
                 self.owner, self.lease, self.source = session, result['lease'], source
                 received = self.clock()
-                lease_ms = self.settings.control_lease_ms
+                lease_ms = self.settings.auto_lease_ms if source == 'autonomous' else self.settings.control_lease_ms
                 self.deadline = received + lease_ms / 1000
                 self.record_jetson_clock(result, received)
                 reply = {'acquired': True, 'source': source, 'validForMs': lease_ms,
@@ -140,7 +140,7 @@ class OperatorControl:
                 return {'accepted': False, 'superseded': True}
             generation = self.generation
             age_ms = now - body.issuedAtMs
-            lease_ms = self.settings.control_lease_ms
+            lease_ms = self.settings.auto_lease_ms if self.source == 'autonomous' else self.settings.control_lease_ms
             if not 0 <= age_ms < lease_ms:
                 self.deadline = self.clock()
                 raise HTTPException(422,'Stale/future browser command timestamp')

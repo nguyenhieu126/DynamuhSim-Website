@@ -65,7 +65,7 @@ export function LiveCameraImage({ channel, onFps }: { channel: "rgb" | "depth"; 
           if (image.current) image.current.src = frame;
           if (old) URL.revokeObjectURL(old);
           connection.send("next");
-          expiry = window.setTimeout(clear, 1500);
+          expiry = window.setTimeout(clear, 3500);
         } catch { connection.close(); }
         finally {
           if (displayed !== frame) {
