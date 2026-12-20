@@ -5,3 +5,8 @@ tests
 data
 .env*
 *.pyc
+models
+../models
+*.onnx
+*.bin
+*.safetensors

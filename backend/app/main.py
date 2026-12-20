@@ -17,6 +17,10 @@ from app.api.registration import router as registration_router
 from app.api.password_reset import router as password_reset_router
 from app.api.control import router as control_router
 from app.api.notifications import router as notification_router
+from app.api.room_captures import router as room_capture_router
+from app.services.notifications import record_room_capture
+from app.services.room_captures import CaptureStore, RoomCaptureWorker
+from app.services.room_recognition import SubprocessRunner
 from app.services.notification_runtime import NotificationRuntime
 from contextlib import suppress
 from app.core.config import Settings
@@ -28,9 +32,11 @@ from app.services.settings_store import SettingsStore
 from app.websocket.telemetry import router as ws_router
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
+    """``room_runner`` replaces the OCR child process (tests inject a fake engine)."""
     config = settings or Settings()
     database = Database(config)
+    room_store = CaptureStore(config.room_capture_dir)
     robot = RobotService(config)
     control = OperatorControl(config, robot.bridge)
 
@@ -67,9 +73,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 asyncio.create_task(notifications.run_ingestion()),
                 asyncio.create_task(notifications.run_email()),
             ]
+        room_worker = None
+        if config.database_url is not None or room_runner is not None:
+            runner = room_runner or SubprocessRunner(config.room_ocr_model_dir, config.room_ocr_device)
+            room_worker = RoomCaptureWorker(
+                database, config, room_store, runner,
+                notifier=lambda row: record_room_capture(database, row, config.room_notification_email))
+            await asyncio.to_thread(room_worker.start)
+        app.state.room_worker = room_worker
         try:
             yield
         finally:
+            if room_worker is not None:
+                await asyncio.to_thread(room_worker.stop)
             notifications.stop.set()
             task.cancel()
             watchdog_task.cancel()
@@ -95,8 +111,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.camera_relay = CameraRelay(robot.bridge)
     app.state.control = control
     app.state.store = SettingsStore(config.settings_file)
+    app.state.room_store = room_store
+    app.state.room_worker = None
     app.add_middleware(CORSMiddleware, allow_origins=config.cors_origins,
-                       allow_methods=["GET", "POST", "PUT"], allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"], allow_credentials=True)
+                       allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"], allow_credentials=True)
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, error: RequestValidationError):
         if request.url.path.startswith(("/api/auth/", "/api/admin/")):
@@ -110,7 +128,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if request.url.path.startswith("/api/auth/"):
             response.headers["Server-Timing"] = f"app;dur={(perf_counter() - started) * 1000:.1f}"
         if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
+            # Endpoints may opt into private caching (room-capture JPEGs); default is no-store.
+            if "cache-control" not in response.headers or not request.url.path.startswith("/api/robot/room-captures/"):
+                response.headers["Cache-Control"] = "no-store"
         return response
 
     app.include_router(auth_router)
@@ -121,6 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(control_router)
     app.include_router(ws_router)
     app.include_router(notification_router)
+    app.include_router(room_capture_router)
     return app
 
 

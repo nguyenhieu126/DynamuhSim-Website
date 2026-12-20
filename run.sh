@@ -124,7 +124,7 @@ backend_dev() {
   (
     cd -- "$ROOT/backend" || exit 1
     [[ -x "$ROOT/.venv/bin/python" ]] || python3 -m venv "$ROOT/.venv" || exit 1
-    env -u PYTHONPATH "$ROOT/.venv/bin/python" -c 'import fastapi, uvicorn, pydantic_settings, sqlalchemy, psycopg, alembic, argon2' >/dev/null 2>&1 || env -u PYTHONPATH "$ROOT/.venv/bin/python" -m pip install -r requirements.txt || exit 1
+    env -u PYTHONPATH "$ROOT/.venv/bin/python" -c 'import fastapi, uvicorn, pydantic_settings, sqlalchemy, psycopg, alembic, argon2, multipart, PIL' >/dev/null 2>&1 || env -u PYTHONPATH "$ROOT/.venv/bin/python" -m pip install -r requirements-server.txt || exit 1
     printf 'Starting FastAPI with root .env and auto-reload. API docs host: %s:%s/docs\n' "$host" "$port"
     local -a backend_env_args=()
     [[ ! -f "$ROOT/.env" ]] || backend_env_args=(--env-file "$ROOT/.env")

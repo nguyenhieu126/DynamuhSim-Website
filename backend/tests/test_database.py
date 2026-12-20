@@ -99,7 +99,7 @@ def test_offline_migration_never_connects():
     with patch("app.db.database.create_database_engine", side_effect=AssertionError("offline must not connect")):
         command.upgrade(config, "head", sql=True)
     sql = output.getvalue()
-    for table in ["users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications"]:
+    for table in ["users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications", "room_captures"]:
         assert f"CREATE TABLE {table}" in sql
     assert "DEFAULT 'VIEWER'" in sql
 
@@ -136,7 +136,7 @@ def user(**overrides):
 
 def test_postgresql_connectivity_migration_roundtrip_and_metadata(pg_engine):
     assert connection_status(pg_engine) == "ok"
-    assert set(inspect(pg_engine).get_table_names()) == {"alembic_version", "users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications"}
+    assert set(inspect(pg_engine).get_table_names()) == {"alembic_version", "users", "auth_sessions", "auth_challenges", "auth_audit_logs", "notifications", "room_captures"}
     with pg_engine.connect() as connection:
         assert compare_metadata(MigrationContext.configure(connection, opts={"compare_type": True, "compare_server_default": True}), Base.metadata) == []
     with pg_engine.begin() as connection:
@@ -301,3 +301,44 @@ def test_notification_migration_preserves_existing_accounts(pg_engine):
         assert compare_metadata(MigrationContext.configure(
             connection, opts={"compare_type": True, "compare_server_default": True}),
             Base.metadata) == []
+
+
+def test_room_capture_migration_roundtrip_keeps_existing_notifications(pg_engine):
+    with pg_engine.begin() as connection:
+        config = migration_config(connection)
+        command.downgrade(config, "20261219_0002")
+        assert "room_captures" not in inspect(connection).get_table_names()
+        user_id = uuid.uuid4()
+        connection.execute(text(
+            "INSERT INTO users (id, email, full_name, password_hash) "
+            "VALUES (:id, 'keep@example.com', 'Keep', 'test-hash')"), {"id": user_id})
+        connection.execute(text(
+            "INSERT INTO notifications (id, user_id, event_id, type, severity, title, message, recipient_email) "
+            "VALUES (:id, :user, 'GOAL_REACHED:x', 'GOAL_REACHED', 'SUCCESS', 't', 'm', 'keep@example.com')"),
+            {"id": uuid.uuid4(), "user": user_id})
+        with pytest.raises(Exception):
+            with connection.begin_nested():
+                connection.execute(text(
+                    "INSERT INTO notifications (id, user_id, event_id, type, severity, title, message, recipient_email) "
+                    "VALUES (:id, :user, 'ROOM_CAPTURE:x', 'ROOM_RECOGNIZED', 'SUCCESS', 't', 'm', 'keep@example.com')"),
+                    {"id": uuid.uuid4(), "user": user_id})
+        command.upgrade(config, "head")
+        connection.execute(text(
+            "INSERT INTO notifications (id, user_id, event_id, type, severity, title, message, recipient_email) "
+            "VALUES (:id, :user, 'ROOM_CAPTURE:y', 'ROOM_UNVERIFIED', 'WARNING', 't', 'm', 'keep@example.com')"),
+            {"id": uuid.uuid4(), "user": user_id})
+        connection.execute(text(
+            "INSERT INTO room_captures (id, \"trigger\", robot_name, captured_at, image_path, image_width, image_height, image_bytes) "
+            "VALUES (:id, 'manual', 'PBL6-01', now(), 'x.jpg', 640, 480, 100)"), {"id": "manual-" + "a" * 32})
+        with pytest.raises(Exception):
+            with connection.begin_nested():
+                connection.execute(text(
+                    "INSERT INTO room_captures (id, \"trigger\", goal_id, robot_name, captured_at, image_path, image_width, image_height, image_bytes) "
+                    "VALUES (:id, 'manual', :id, 'PBL6-01', now(), 'x.jpg', 640, 480, 100)"), {"id": "b" * 32})
+        assert compare_metadata(MigrationContext.configure(
+            connection, opts={"compare_type": True, "compare_server_default": True}), Base.metadata) == []
+        # Downgrade removes only ROOM_* notifications and the capture table.
+        command.downgrade(config, "20261219_0002")
+        assert connection.scalar(text("SELECT count(*) FROM notifications")) == 1
+        assert "room_captures" not in inspect(connection).get_table_names()
+        command.upgrade(config, "head")

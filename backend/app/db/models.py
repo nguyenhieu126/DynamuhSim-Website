@@ -3,7 +3,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Enum, ForeignKey,
+from sqlalchemy import (JSON, Boolean, CheckConstraint, DateTime, Enum, Float, ForeignKey,
                         Index, Integer, MetaData, String, Text, UniqueConstraint, Uuid, func, text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, validates
@@ -128,11 +128,18 @@ class AuthAuditLog(Base):
     context: Mapped[dict] = mapped_column(JSON().with_variant(JSONB(), "postgresql"), default=dict, server_default=text("'{}'"))
 
 
+NOTIFICATION_TYPES = (
+    "GOAL_REACHED", "NAVIGATION_FAILED", "ROBOT_DISCONNECTED", "COLLISION_WARNING",
+    "LOW_BATTERY", "EMERGENCY_STOP", "SYSTEM_INFO", "ROOM_RECOGNIZED", "ROOM_UNVERIFIED",
+)
+NOTIFICATION_TYPES_SQL = ", ".join(f"'{value}'" for value in NOTIFICATION_TYPES)
+
+
 class Notification(Base):
     __tablename__ = "notifications"
     __table_args__ = (
         UniqueConstraint("event_id", "user_id", name="uq_notifications_event_id_user_id"),
-        CheckConstraint("type IN ('GOAL_REACHED', 'NAVIGATION_FAILED', 'ROBOT_DISCONNECTED', 'COLLISION_WARNING', 'LOW_BATTERY', 'EMERGENCY_STOP', 'SYSTEM_INFO')", name="type_values"),
+        CheckConstraint(f"type IN ({NOTIFICATION_TYPES_SQL})", name="type_values"),
         CheckConstraint("severity IN ('SUCCESS', 'INFO', 'WARNING', 'ERROR', 'CRITICAL')", name="severity_values"),
         CheckConstraint("email_status IN ('NOT_REQUIRED', 'PENDING', 'PROCESSING', 'SENT', 'FAILED', 'UNKNOWN')", name="email_status_values"),
         CheckConstraint("retry_count >= 0", name="nonnegative_retry_count"),
@@ -161,3 +168,59 @@ class Notification(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+ROOM_CAPTURE_TRIGGERS = ("nav_goal_succeeded", "manual")
+ROOM_CAPTURE_STATUSES = ("queued", "processing", "done", "error")
+ROOM_CAPTURE_RESULTS = ("recognized", "uncertain", "not_found")
+ROOM_CAPTURE_MATCHES = ("match", "mismatch", "no_expected")
+
+
+def _sql_values(values):
+    return ", ".join(f"'{value}'" for value in values)
+
+
+class RoomCapture(Base):
+    """One Jetson RGB capture and its server-side room-number recognition.
+
+    The JPEG lives on a volume (image_path, relative to PBL6_ROOM_CAPTURE_DIR); never in the DB.
+    """
+    __tablename__ = "room_captures"
+    __table_args__ = (
+        CheckConstraint("length(id) >= 32 AND length(id) <= 39", name="id_length"),
+        CheckConstraint(f"\"trigger\" IN ({_sql_values(ROOM_CAPTURE_TRIGGERS)})", name="trigger_values"),
+        CheckConstraint("\"trigger\" != 'manual' OR goal_id IS NULL", name="manual_without_goal"),
+        CheckConstraint(f"status IN ({_sql_values(ROOM_CAPTURE_STATUSES)})", name="status_values"),
+        CheckConstraint(f"result IS NULL OR result IN ({_sql_values(ROOM_CAPTURE_RESULTS)})", name="result_values"),
+        CheckConstraint(f"\"match\" IS NULL OR \"match\" IN ({_sql_values(ROOM_CAPTURE_MATCHES)})", name="match_values"),
+        CheckConstraint("confidence IS NULL OR (confidence >= 0 AND confidence <= 1)", name="confidence_range"),
+        CheckConstraint("image_width > 0 AND image_height > 0 AND image_bytes > 0", name="image_dimensions"),
+        Index("ix_room_captures_received_at", "received_at"),
+        Index("ix_room_captures_status", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(39), primary_key=True)
+    goal_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    trigger: Mapped[str] = mapped_column(String(24))
+    robot_name: Mapped[str] = mapped_column(String(64))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    goal_succeeded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    robot_pose: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    map_name: Mapped[str | None] = mapped_column(String(255))
+    expected_room: Mapped[str | None] = mapped_column(String(32))
+    expected_room_distance_m: Mapped[float | None] = mapped_column(Float)
+    image_path: Mapped[str] = mapped_column(String(255))
+    image_width: Mapped[int] = mapped_column(Integer)
+    image_height: Mapped[int] = mapped_column(Integer)
+    image_bytes: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
+    result: Mapped[str | None] = mapped_column(String(16))
+    room_id: Mapped[str | None] = mapped_column(String(32))
+    confidence: Mapped[float | None] = mapped_column(Float)
+    match: Mapped[str | None] = mapped_column(String(16))
+    reads: Mapped[list | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    timings_ms: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    model_version: Mapped[str | None] = mapped_column(String(128))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

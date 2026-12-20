@@ -1,7 +1,11 @@
 name: pbl6-console
 services:
   backend:
-    build: ./backend
+    build:
+      context: ./backend
+      args:
+        # true = CPU OCR stack in the image (several GB). See docs/room-recognition.md.
+        INSTALL_OCR: ${PBL6_BACKEND_INSTALL_OCR:-false}
     image: pbl6-console-backend:local
     environment:
       PBL6_DATA_MODE: ${PBL6_DATA_MODE:-demo}
@@ -31,10 +35,28 @@ services:
       PBL6_EMAIL_FROM_NAME: ${PBL6_EMAIL_FROM_NAME:-PBL6}
       PBL6_OTP_PEPPER: ${PBL6_OTP_PEPPER:-}
       PBL6_SETTINGS_FILE: /app/data/demo-settings.json
+      # Room-number recognition: Jetson pushes one JPEG per reached goal (docs/room-recognition.md).
+      PBL6_ROOM_CAPTURE_TOKEN: ${PBL6_ROOM_CAPTURE_TOKEN:-}
+      PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS: ${PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS:-127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7}
+      PBL6_ROOM_CAPTURE_TRUSTED_PROXIES: ${PBL6_ROOM_CAPTURE_TRUSTED_PROXIES:-}
+      PBL6_ROOM_CAPTURE_MAX_BYTES: ${PBL6_ROOM_CAPTURE_MAX_BYTES:-8388608}
+      PBL6_ROOM_CAPTURE_DIR: /app/data/room_captures
+      PBL6_ROOM_CAPTURE_RETENTION_DAYS: ${PBL6_ROOM_CAPTURE_RETENTION_DAYS:-30}
+      PBL6_ROOM_OCR_MODEL_DIR: /models/room_ocr
+      PBL6_ROOM_OCR_PRELOAD: ${PBL6_ROOM_OCR_PRELOAD:-false}
+      PBL6_ROOM_OCR_TIMEOUT_S: ${PBL6_ROOM_OCR_TIMEOUT_S:-120}
+      PBL6_ROOM_OCR_DEVICE: ${PBL6_ROOM_OCR_DEVICE:-auto}
+      # Empty = backend default ^E2\.[0-9]{3}$ (avoids Compose '$' interpolation pitfalls).
+      PBL6_ROOM_PATTERN: ${PBL6_ROOM_PATTERN:-}
+      PBL6_ROOM_ALLOWED: ${PBL6_ROOM_ALLOWED:-}
+      PBL6_ROOM_MIN_CONFIDENCE: ${PBL6_ROOM_MIN_CONFIDENCE:-0.7}
+      PBL6_ROOM_NOTIFICATION_EMAIL: ${PBL6_ROOM_NOTIFICATION_EMAIL:-none}
     ports:
       - "${BACKEND_BIND_HOST:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
     volumes:
       - demo-settings:/app/data
+      - room-captures:/app/data/room_captures
+      - ./models/room_ocr:/models/room_ocr:ro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -54,3 +76,4 @@ services:
       - no-new-privileges:true
 volumes:
   demo-settings:
+  room-captures:

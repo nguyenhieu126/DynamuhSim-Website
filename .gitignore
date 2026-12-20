@@ -12,6 +12,8 @@ backend/data/
 playwright-report/
 test-results/
 UI_Reference/
+# OCR models are mounted read-only at runtime, never committed or baked into images.
+models/
 
 .env.*
 !.env.example

@@ -28,6 +28,8 @@ EVENT_SEVERITY = {
     "LOW_BATTERY": "WARNING",
     "EMERGENCY_STOP": "CRITICAL",
     "SYSTEM_INFO": "INFO",
+    "ROOM_RECOGNIZED": "SUCCESS",
+    "ROOM_UNVERIFIED": "WARNING",
 }
 SEVERITY_COLOR = {
     "SUCCESS": "#15803d", "INFO": "#1d4ed8", "WARNING": "#b45309",
@@ -100,15 +102,57 @@ def record_goal_reached(database, robot_name, completion):
     )
 
 
+RESULT_LABEL = {"uncertain": "không chắc chắn", "not_found": "không thấy biển số phòng"}
+
+
+def room_notification(capture):
+    """Classify a finished capture. Returns (event_type, title, message) or None."""
+    if capture.status != "done" or capture.result is None:
+        return None
+    expected = capture.expected_room
+    expected_text = f" Phòng kỳ vọng: {expected}." if expected else ""
+    if capture.result == "recognized" and capture.match in ("match", "no_expected"):
+        return ("ROOM_RECOGNIZED", f"Robot đã tới phòng {capture.room_id}",
+                f"Nhận diện biển số phòng {capture.room_id} (độ tin cậy {capture.confidence:.0%}).{expected_text}")
+    if capture.result == "recognized":
+        return ("ROOM_UNVERIFIED", f"Phòng không khớp: đọc được {capture.room_id}",
+                f"Ảnh tại mục tiêu cho thấy phòng {capture.room_id}, khác phòng kỳ vọng {expected}.")
+    seen = f" Đọc được {capture.room_id} (độ tin cậy {capture.confidence:.0%})." if capture.room_id else ""
+    return ("ROOM_UNVERIFIED", "Chưa xác nhận được phòng",
+            f"Kết quả nhận diện {RESULT_LABEL[capture.result]}.{seen}{expected_text}")
+
+
+def record_room_capture(database, capture, email_policy="none"):
+    """Called by the recognition worker after a capture authenticated by the room-capture token."""
+    classified = room_notification(capture)
+    if classified is None:
+        return 0
+    event_type, title, message = classified
+    metadata = {
+        "robot": capture.robot_name, "capture_id": capture.id, "goal_id": capture.goal_id,
+        "room_id": capture.room_id, "expected_room": capture.expected_room,
+        "confidence": capture.confidence, "result": capture.result, "match": capture.match,
+        "trigger": capture.trigger,
+        "captured_at": capture.captured_at.astimezone(timezone.utc).isoformat(),
+    }
+    email = email_policy == "all" or (email_policy == "unverified" and event_type == "ROOM_UNVERIFIED")
+    return record_event(database, event_id=f"ROOM_CAPTURE:{capture.id}", event_type=event_type,
+                        title=title, message=message, metadata=metadata, email_required=email,
+                        occurred_at=capture.captured_at)
+
+
 def mail_content(notification):
     data = notification.event_metadata
     rows = []
-    for label, key in (("Robot", "robot"), ("ID nhiệm vụ", "goal_id")):
+    for label, key in (("Robot", "robot"), ("ID nhiệm vụ", "goal_id"), ("Phòng nhận diện", "room_id"),
+                       ("Phòng kỳ vọng", "expected_room")):
         if data.get(key) is not None:
             rows.append((label, str(data[key])))
     if goal := data.get("goal"):
         rows.append(("Mục tiêu", f"x={goal['x']:.2f} m, y={goal['y']:.2f} m, yaw={goal['yaw']:.2f}°"))
-    for label, key in (("Bắt đầu", "started_at"), ("Hoàn thành", "completed_at")):
+    if data.get("confidence") is not None:
+        rows.append(("Độ tin cậy", f"{float(data['confidence']):.0%}"))
+    for label, key in (("Bắt đầu", "started_at"), ("Hoàn thành", "completed_at"), ("Thời điểm chụp", "captured_at")):
         if data.get(key):
             local = datetime.fromisoformat(data[key]).astimezone(LOCAL_TIMEZONE)
             rows.append((label, local.strftime("%d/%m/%Y %H:%M:%S (UTC+7)")))

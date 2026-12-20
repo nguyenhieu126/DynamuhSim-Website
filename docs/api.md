@@ -67,6 +67,21 @@ curl -X PUT http://localhost:8000/api/settings \
 
 PUT thành công: `{"saved":true,"scope":"demo_only","hardware_changed":false}`. Lỗi validation trả 422, mode live hoặc motion không chắc stopped trả 423, lỗi lưu/đọc file trả 503. Named volume giữ dữ liệu khi recreate/down thông thường. UI demo không tự gọi API settings; nó lưu độc lập trong browser.
 
+## Nhận diện số phòng
+
+Jetson đẩy một ảnh RGB khi robot tới goal Nav2; OCR chạy trên server. Hợp đồng, mã lỗi và lệnh `curl`: [room-recognition.md](room-recognition.md).
+
+| Method | Endpoint | Xác thực / quyền |
+| --- | --- | --- |
+| POST | `/api/robot/room-captures` | Bearer `PBL6_ROOM_CAPTURE_TOKEN` + IP thuộc `PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS`; multipart `image` + `metadata`; `Idempotency-Key`. 202 / 409 / 400 / 401 / 403 / 413 / 415 / 422 / 503 |
+| GET | `/api/robot/room-captures?limit=&before=&goal_id=` | Cookie, `VIEW_DATA`; `{items, next_before, as_of}` |
+| GET | `/api/robot/room-captures/{capture_id}` | Cookie, `VIEW_DATA`; thêm `reads` |
+| GET | `/api/robot/room-captures/{capture_id}/image?annotated=` | Cookie, `VIEW_DATA`; `image/jpeg`, `Cache-Control: private` |
+| POST | `/api/robot/room-captures/{capture_id}/reprocess` | Cookie + Origin, `OPERATE_ROBOT`; 202 |
+| DELETE | `/api/robot/room-captures/{capture_id}` | Cookie + Origin, `MANAGE_USERS`; 204 |
+
+Bản ghi: `capture_id`, `goal_id`, `trigger`, `captured_at`, `received_at`, `robot_pose`, `map_name`, `expected_room`, `image{width,height,bytes}`, `status` (queued/processing/done/error), `result` (recognized/uncertain/not_found), `room_id`, `confidence` 0..1, `match` (match/mismatch/no_expected/null), `model_version`, `timings_ms`, `error_message`, `processed_at`. Không trả đường dẫn file trên server.
+
 ## Điều khiển chưa triển khai
 
 POST `/api/robot/move`, `/api/robot/stop`, `/api/cmd_vel`, `/api/navigation/goal` trả 404. Không có physical STOP acknowledgment. Không tích hợp ESP32, micro-ROS, SLAM, Nav2 hay AI inference. Bổ sung endpoint điều khiển cần review giao thức an toàn riêng và test hardware; không nối trực tiếp browser vào motor driver.

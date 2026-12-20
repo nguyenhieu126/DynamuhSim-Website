@@ -72,6 +72,27 @@ Nếu đồng thời đổi `VITE_DATA_MODE` hoặc code frontend:
 
 Backend local: dừng rồi chạy lại `./run.sh --backend` sau khi sửa `.env`; auto-reload code không đảm bảo nạp lại file môi trường.
 
+## 3b. Jetson đẩy ảnh nhận diện phòng lên backend
+
+Ngược với bridge (backend kéo dữ liệu từ Jetson), khi tới goal Jetson **gọi vào** backend
+`POST /api/robot/room-captures`. Cách được chọn: bind backend lên IP LAN của PC và chỉ mở firewall cho Jetson.
+Mặc định trong `compose.yaml` vẫn là loopback; chỉ đổi trong `.env` riêng:
+
+```dotenv
+BACKEND_BIND_HOST=192.168.1.10
+PBL6_ROOM_CAPTURE_TOKEN=<token ngẫu nhiên >= 32 ký tự, khác PBL6_JETSON_BRIDGE_TOKEN>
+PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS=192.168.1.20/32
+```
+
+```bash
+sudo ufw allow from 192.168.1.20 to any port 8000 proto tcp
+./run.sh --recreate
+```
+
+Trên Jetson: URL `http://192.168.1.10:8000/api/robot/room-captures`, token trong
+`~/.dynamuhsim/room_capture.token` (chmod 600). Cách đi qua Nginx (cổng 8080) và lệnh `curl` thử:
+[room-recognition.md](room-recognition.md#6-mạng-jetson-gọi-tới-backend).
+
 ## 4. Truy cập bằng điện thoại / khi máy backend đổi IP
 
 Mặc định web/API chỉ bind localhost. Để dùng qua Wi-Fi trong mạng tin cậy, sửa `.env` gốc:

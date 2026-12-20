@@ -1,0 +1,17 @@
+# Optional server-side room-number OCR (DBNet ONNX + TrOCR). Not part of the default image.
+# Without these packages the backend still accepts and stores captures; each one ends in
+# status=error with "OCR dependencies are not installed".
+#
+# CPU-only server (no GPU): install torch from the PyTorch CPU index first, e.g.
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0
+#   pip install -r requirements-ocr.txt
+# torch >= 2.6 is required to load trocr-base-str/pytorch_model.bin; with an older torch run
+#   python -m app.services.room_recognition convert-safetensors
+torch==2.16.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+transformers==4.57.6
+tokenizers==0.22.2
+safetensors==0.8.0
+pillow==13.0.0

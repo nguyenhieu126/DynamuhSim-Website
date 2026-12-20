@@ -56,7 +56,7 @@ Thời gian REST dùng ISO 8601. Snapshot lịch sử và phản hồi đọc g�
 
 ## Loại sự kiện
 
-GOAL_REACHED (SUCCESS) đã nối vào kết quả Nav2. Các loại NAVIGATION_FAILED, ROBOT_DISCONNECTED, COLLISION_WARNING, LOW_BATTERY, EMERGENCY_STOP và SYSTEM_INFO có sẵn schema, mức độ và service để mở rộng. Chưa kích hoạt nguồn cảnh báo email tự động của các loại này. Các cảnh báo an toàn telemetry đã có vẫn hiển thị trong hệ thống.
+GOAL_REACHED (SUCCESS) đã nối vào kết quả Nav2. ROOM_RECOGNIZED (SUCCESS) và ROOM_UNVERIFIED (WARNING) đến từ nhận diện số phòng trên ảnh Jetson đẩy lên (migration `20261220_0003` mở rộng CHECK `type_values`); `event_id = ROOM_CAPTURE:<capture_id>`, metadata có `goal_id` để UI gắn với GOAL_REACHED cùng goal; email theo `PBL6_ROOM_NOTIFICATION_EMAIL` (mặc định none). Xem [room-recognition.md](room-recognition.md). Các loại NAVIGATION_FAILED, ROBOT_DISCONNECTED, COLLISION_WARNING, LOW_BATTERY, EMERGENCY_STOP và SYSTEM_INFO có sẵn schema, mức độ và service để mở rộng. Chưa kích hoạt nguồn cảnh báo email tự động của các loại này. Các cảnh báo an toàn telemetry đã có vẫn hiển thị trong hệ thống.
 
 ## Cấu hình
 

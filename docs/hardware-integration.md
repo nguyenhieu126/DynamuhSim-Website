@@ -178,6 +178,17 @@ fresh native graph heartbeat, and `hardwareConnected` requires fresh ESP32
 Backend retries use exponential backoff 0.5–8 s; its snapshot cache expires at
 2 s. Browser WS reconnect backs off to 8 s and transport expires at 5 s.
 
+## Room-number capture push (Jetson → backend)
+
+Separate from the pull-based bridge: after a Nav2 goal SUCCEEDED the Jetson pushes one RGB
+JPEG plus JSON metadata to `POST /api/robot/room-captures` with its own bearer token
+(`PBL6_ROOM_CAPTURE_TOKEN`, ≥ 32 characters, different from the bridge token, stored on the
+Jetson in `~/.dynamuhsim/room_capture.token`). The backend answers 202 before OCR; 409 means
+already stored; 408/429/5xx are retried by the Jetson outbox; other 4xx are dropped to
+`failed/`. Recognition (DBNet ONNX + TrOCR) runs only on the PC backend. The bridge, control
+gates and firmware are unchanged. Network setup, contract and tests:
+[room-recognition.md](room-recognition.md). Not yet verified with the physical robot/camera.
+
 ## Operator authentication and control flow
 
 Default gates are off at backend and Jetson. CORS alone is not authorization.

@@ -6,6 +6,33 @@ This change originally added storage infrastructure, not authentication APIs. Ex
 REST responses and status-only WebSocket remain unchanged. No login/session/email delivery,
 public registration or authorization behavior is enabled. Brevo belongs to Task 2.
 
+## Room captures — revision `20261220_0003`
+
+Parent `20261219_0002`. Creates `room_captures` (one row per Jetson RGB capture; the JPEG
+itself stays on the `PBL6_ROOM_CAPTURE_DIR` volume, `image_path` is a file name relative to it)
+and widens `ck_notifications_type_values` with `ROOM_RECOGNIZED` and `ROOM_UNVERIFIED`.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | VARCHAR(39) PK | `capture_id`, `^(manual-)?[0-9a-f]{32}$`, CHECK length 32..39 |
+| goal_id | VARCHAR(32), indexed | Nav2 goal id; NULL for `manual` (CHECK) |
+| trigger | VARCHAR(24) | CHECK `nav_goal_succeeded` / `manual` |
+| robot_name, captured_at, goal_succeeded_at, received_at | VARCHAR(64), TIMESTAMPTZ | `received_at` server default now, indexed |
+| robot_pose | JSONB | `{frame_id,x,y,yaw}` or NULL |
+| map_name, expected_room, expected_room_distance_m | VARCHAR, VARCHAR(32), FLOAT | Jetson hint only |
+| image_path, image_width, image_height, image_bytes | VARCHAR(255), INTEGER | CHECK all > 0 |
+| status | VARCHAR(16), indexed | CHECK `queued` / `processing` / `done` / `error`, default queued |
+| result | VARCHAR(16) | CHECK NULL or `recognized` / `uncertain` / `not_found` |
+| room_id, confidence | VARCHAR(32), FLOAT | CHECK confidence NULL or 0..1 |
+| match | VARCHAR(16) | CHECK NULL or `match` / `mismatch` / `no_expected` |
+| reads, timings_ms | JSONB | every text region (box, raw text, filter outcome, confidence); det/rec/total ms |
+| model_version, error_message, processed_at | VARCHAR(128), TEXT, TIMESTAMPTZ | |
+
+Downgrade drops `room_captures` and deletes only `ROOM_*` notifications before restoring the
+old CHECK. Tested upgrade/downgrade/upgrade with metadata drift check on PostgreSQL 16
+(`tests/test_database.py::test_room_capture_migration_roundtrip_keeps_existing_notifications`).
+Flow and API: [docs/room-recognition.md](../docs/room-recognition.md).
+
 ## Configuration and connection ownership
 
 - `PBL6_DATABASE_URL`: runtime **pooled** Neon PostgreSQL URL.

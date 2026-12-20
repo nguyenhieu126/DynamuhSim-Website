@@ -15,6 +15,7 @@ import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
+import { RoomRecognitionPanel } from "../components/room/RoomRecognition";
 import type { RobotPose } from "../types/robot";
 export default function MappingNavigation() {
   const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
@@ -335,6 +336,7 @@ export default function MappingNavigation() {
               </Notice>
             )}
           </Card>
+          <RoomRecognitionPanel />
           <Card title="Map Management" icon={Layers}>
             <div className="button-row">
               <Button

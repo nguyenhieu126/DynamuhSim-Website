@@ -2,7 +2,7 @@ import { API_BASE } from "./providers";
 
 export const notificationTypes = [
   "GOAL_REACHED", "NAVIGATION_FAILED", "ROBOT_DISCONNECTED", "COLLISION_WARNING",
-  "LOW_BATTERY", "EMERGENCY_STOP", "SYSTEM_INFO",
+  "LOW_BATTERY", "EMERGENCY_STOP", "SYSTEM_INFO", "ROOM_RECOGNIZED", "ROOM_UNVERIFIED",
 ] as const;
 export const notificationSeverities = ["SUCCESS", "INFO", "WARNING", "ERROR", "CRITICAL"] as const;
 

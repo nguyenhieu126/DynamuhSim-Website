@@ -199,6 +199,14 @@ Vite proxy `/api` và `/ws` đến backend local; `./run.sh --frontend` tự đ�
 | `PBL6_ROBOT_NAME` | PBL6-01 | ID hiển thị trong status backend |
 | `PBL6_CORS_ORIGINS` | JSON danh sách localhost | HTTP CORS và kiểm tra Origin WebSocket |
 | `PBL6_SETTINGS_FILE` | data/demo-settings.json | File demo settings; Compose đặt trong volume |
+| `PBL6_ROOM_CAPTURE_TOKEN` | rỗng (tắt, 503) | Bearer riêng cho Jetson đẩy ảnh tại goal, ≥ 32 ký tự, khác token bridge |
+| `PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS` | loopback + dải LAN riêng | IP được phép upload ảnh phòng |
+| `PBL6_ROOM_CAPTURE_TRUSTED_PROXIES` | rỗng | Proxy được tin `X-Forwarded-For` (chỉ khi upload qua Nginx) |
+| `PBL6_ROOM_CAPTURE_MAX_BYTES` / `_RETENTION_DAYS` | 8 MiB / 30 | Giới hạn request và thời gian lưu ảnh |
+| `PBL6_ROOM_OCR_MODEL_DIR` / `_PRELOAD` / `_TIMEOUT_S` | `../models/room_ocr` / false / 120 | Model OCR (mount read-only), nạp sớm, timeout mỗi ảnh |
+| `PBL6_ROOM_PATTERN` / `PBL6_ROOM_ALLOWED` / `PBL6_ROOM_MIN_CONFIDENCE` | `^E2\.[0-9]{3}$` / rỗng / 0.7 | Lọc tên phòng và ngưỡng `recognized` |
+| `PBL6_ROOM_NOTIFICATION_EMAIL` | none | Email cho thông báo phòng: none / unverified / all |
+| `PBL6_BACKEND_INSTALL_OCR` | false | Docker build: thêm stack OCR CPU (vài GB) vào image backend |
 
 Thay cổng browser phải thêm origin tương ứng vào `PBL6_CORS_ORIGINS`. Không đặt secret vào biến `VITE_` vì nội dung có trong bundle. Không có thông tin đăng nhập hoặc IP thiết bị được hardcode.
 
@@ -218,8 +226,10 @@ Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã g
 | `WS /ws/telemetry` | Snapshot cùng schema, khoảng 2 Hz; read-only |
 | `GET /api/settings` | Demo settings đã lưu hoặc mặc định |
 | `PUT /api/settings` | Validate và lưu demo-only; live hoặc motion unknown trả 423 |
+| `POST /api/robot/room-captures` | Jetson đẩy ảnh RGB tại goal (bearer riêng, LAN tin cậy), trả 202 trước khi OCR |
+| `GET /api/robot/room-captures[/{id}[/image]]` | Kết quả nhận diện số phòng, ảnh gốc/annotate (`VIEW_DATA`) |
 
-Không có `/api/robot/move`, `/api/robot/stop` hay publisher `/cmd_vel`. Xem [docs/api.md](docs/api.md) và Swagger để biết schema.
+Không có `/api/robot/move`, `/api/robot/stop` hay publisher `/cmd_vel`. Xem [docs/api.md](docs/api.md) và Swagger để biết schema. Nhận diện số phòng (Jetson chụp ảnh tại goal, OCR chạy trên server): [docs/room-recognition.md](docs/room-recognition.md).
 
 ## 12. An toàn
 
@@ -282,6 +292,7 @@ URL ảnh manual trong HTML thực tế trả về một screenshot của toàn 
 - [x] Docker, Nginx proxy, launcher local và Android QR/USB.
 - [ ] Nghiệm thu end-to-end Manual trên phần cứng thật: chuyển động, STOP, mất mạng và timeout.
 - [ ] Hoàn tất tích hợp mapping/navigation, bản đồ lớn, đồng bộ thời gian và các nguồn sensor còn thiếu.
+- [x] Nhận diện số phòng trên server từ ảnh Jetson đẩy lên tại goal (code/test; chưa nghiệm thu với camera và biển phòng thật).
 - [ ] AI inference thật và adapter ghi cấu hình phần cứng.
 - [ ] Nghiệm thu vận hành ngoài localhost/TLS và bảo mật mạng thực tế.
 

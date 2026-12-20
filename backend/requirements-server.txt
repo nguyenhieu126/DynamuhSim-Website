@@ -1,0 +1,6 @@
+# PC web backend runtime. requirements.txt is shared byte-for-byte with the Jetson bridge
+# package (pbl6-web-bridge/backend/requirements.txt), so web-only packages live here.
+-r requirements.txt
+# Room-capture upload: multipart parsing and JPEG validation / annotation.
+python-multipart==0.0.37
+pillow==13.0.0
