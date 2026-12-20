@@ -14,6 +14,7 @@ export function MapViewer({
   showKeepout = true,
   showCostmap = false,
   showAiHumans = true,
+  showFusedObjects = true,
 }: {
   compact?: boolean;
   goal?: RobotPose | null;
@@ -22,6 +23,7 @@ export function MapViewer({
   showKeepout?: boolean;
   showCostmap?: boolean;
   showAiHumans?: boolean;
+  showFusedObjects?: boolean;
 }) {
   const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
@@ -33,9 +35,11 @@ export function MapViewer({
         keepoutMap={telemetry.keepoutMap}
         costmap={telemetry.costmap}
         socialTracks={telemetry.socialTracks}
+        fusedObjects={telemetry.fusedObjects}
         showKeepout={showKeepout}
         showCostmap={showCostmap}
         showAiHumans={showAiHumans}
+        showFusedObjects={showFusedObjects}
         pose={telemetry.pose}
         lidar={telemetry.lidar}
         path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined}

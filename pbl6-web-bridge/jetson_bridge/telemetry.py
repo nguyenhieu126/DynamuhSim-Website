@@ -1,14 +1,15 @@
 """Bounded latest-value cache and ROS message conversion, testable without ROS."""
 import math
 import os
+import re
 import time
 from collections import deque
 from datetime import datetime, timezone
 from threading import RLock
 
 from backend.app.schemas.robot import (
-    BridgeInfo, ControlStatus, Camera, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose, RobotEvent,
-    RobotStatus, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
+    BridgeInfo, ControlStatus, Camera, FusedObject, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose,
+    RobotEvent, RobotStatus, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
 )
 
 _CONTROL_TTL_SEC = min(5.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
@@ -23,6 +24,7 @@ TOPICS = {
     "keepout": ("/safety/keepout_mask", "nav_msgs/msg/OccupancyGrid", 86400.0),
     "costmap": ("/global_costmap/costmap", "nav_msgs/msg/OccupancyGrid", 5.0),
     "social_paths": ("/social/paths", "visualization_msgs/msg/MarkerArray", 2.0),
+    "fused_markers": ("/perception/fused_markers", "visualization_msgs/msg/MarkerArray", 2.0),
     "tf": ("/tf", "tf2_msgs/msg/TFMessage", 4.0),
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
     "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
@@ -33,7 +35,7 @@ TOPICS = {
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
 }
 ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
-OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths"))
+OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "fused_markers"))
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
@@ -170,6 +172,72 @@ class TelemetryCache:
                 break
         return tracks
 
+    def _parse_fused_markers(self, msg):
+        grouped = {}
+        for m in getattr(msg, "markers", []):
+            if getattr(m, "action", 0) == 3:  # DELETEALL
+                continue
+            ns = getattr(m, "ns", "")
+            if ns not in ("fused_body", "fused_velocity", "fused_label"):
+                continue
+            frame = getattr(getattr(m, "header", None), "frame_id", "") or "odom"
+            tid = int(getattr(m, "id", 0))
+            if tid < 0:
+                continue
+            row = grouped.setdefault(tid, {
+                "id": tid, "label": "object", "motion": "unknown", "sources": "",
+                "position": None, "radius": 0.25, "speed": 0.0, "heading": None, "confidence": None,
+            })
+            if ns == "fused_body":
+                pt = self._transform_to_map(frame, float(m.pose.position.x), float(m.pose.position.y))
+                if pt is not None:
+                    row["position"] = pt
+                sx = float(getattr(getattr(m, "scale", None), "x", 0.5))
+                if math.isfinite(sx) and sx > 0:
+                    row["radius"] = round(max(0.05, min(5.0, sx * 0.5)), 3)
+            elif ns == "fused_velocity":
+                pts = getattr(m, "points", [])
+                if len(pts) >= 2:
+                    p0 = self._transform_to_map(frame, float(pts[0].x), float(pts[0].y))
+                    p1 = self._transform_to_map(frame, float(pts[1].x), float(pts[1].y))
+                    if p0 is not None and p1 is not None:
+                        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+                        spd = math.hypot(dx, dy)
+                        if spd >= 0.03:
+                            row["speed"] = round(min(20.0, spd), 2)
+                            row["heading"] = round(math.degrees(math.atan2(dy, dx)), 1)
+            elif ns == "fused_label":
+                txt = str(getattr(m, "text", ""))
+                if "PERSON" in txt:
+                    row["label"] = "person"
+                elif "OBJ" in txt:
+                    row["label"] = "object"
+                if "DYNAMIC" in txt:
+                    row["motion"] = "dynamic"
+                elif "STATIC" in txt:
+                    row["motion"] = "static"
+                spd_m = re.search(r"(\d+(?:\.\d+)?)m/s", txt)
+                if spd_m:
+                    row["speed"] = round(min(20.0, float(spd_m.group(1))), 2)
+                br = re.search(r"\[([^\]]+)\]", txt)
+                if br:
+                    inner = br.group(1).strip()
+                    pct = re.search(r"(\d+)%", inner)
+                    if pct:
+                        row["confidence"] = max(0, min(100, int(pct.group(1))))
+                    src = inner.split()[0] if inner else ""
+                    if src != "-":
+                        row["sources"] = src[:16]
+        objects = []
+        for tid in sorted(grouped):
+            row = grouped[tid]
+            if row["position"] is None:
+                continue
+            objects.append(FusedObject(**row))
+            if len(objects) >= 128:
+                break
+        return objects
+
     def _estimate_orientation(self, accel, angular):
         ax, ay, az = accel
         gx, gy, gz = angular
@@ -270,6 +338,8 @@ class TelemetryCache:
                                      origin=pose(info.origin), frame=msg.header.frame_id, cells=cells)
             elif key == "social_paths":
                 data = self._parse_social_markers(msg)
+            elif key == "fused_markers":
+                data = self._parse_fused_markers(msg)
             elif key in ("localization", "slam_pose"):
                 covariance = msg.pose.covariance
                 if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
@@ -296,7 +366,7 @@ class TelemetryCache:
                         "cancellation": "Observed canceled" if current and current.status == 5 else "Not confirmed"}
             else:
                 return
-            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback", "keepout", "costmap", "social_paths"))
+            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback", "keepout", "costmap", "social_paths", "fused_markers"))
             with self.lock:
                 self.discovery[key] = ""
         except (ValueError, TypeError, AttributeError, IndexError, OverflowError) as error:
@@ -407,7 +477,8 @@ class TelemetryCache:
             camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []),
             map=data.get("map"), keepoutMap=data.get("keepout"), costmap=data.get("costmap"),
             socialTracks=data.get("social_paths", []),
-            aiAvailable="social_paths" in data or "social_stgcnn" in nodes_snap or "human_detector_node" in nodes_snap,
+            fusedObjects=data.get("fused_markers", []),
+            aiAvailable="social_paths" in data or "fused_markers" in data or "social_stgcnn" in nodes_snap or "human_detector_node" in nodes_snap or "sensor_fusion_node" in nodes_snap,
             navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
                 nav2=ros_ok and nav2_ready, **nav))
         errors = [RobotEvent(id=key, time=iso(wall_now), level="warning", title=f"{key}: unavailable",

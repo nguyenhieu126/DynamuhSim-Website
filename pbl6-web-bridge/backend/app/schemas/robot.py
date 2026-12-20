@@ -104,6 +104,18 @@ class SocialTrack(Model):
     held: bool = False
 
 
+class FusedObject(Model):
+    id: int = Field(ge=0)
+    label: Literal["person", "object"] = "object"
+    motion: Literal["static", "dynamic", "unknown"] = "unknown"
+    sources: str = Field(default="", max_length=16)
+    position: tuple[float, float]
+    radius: float = Field(ge=0.0, le=5.0, default=0.25)
+    speed: float = Field(ge=0.0, le=20.0, default=0.0)
+    heading: float | None = None  # degrees in map frame
+    confidence: int | None = Field(default=None, ge=0, le=100)
+
+
 class Navigation(Model):
     mapping: bool = False
     localized: bool = False
@@ -161,6 +173,7 @@ class Telemetry(Model):
     camera: Camera = Field(default_factory=Camera)
     tracks: list[TrackedObject] = Field(default_factory=list)
     socialTracks: list[SocialTrack] = Field(default_factory=list, max_length=64)
+    fusedObjects: list[FusedObject] = Field(default_factory=list, max_length=128)
     aiAvailable: bool = False
     navigation: Navigation = Field(default_factory=Navigation)
 

@@ -58,6 +58,7 @@ export default function MappingNavigation() {
   const [showKeepout, setShowKeepout] = useState(true);
   const [showCostmap, setShowCostmap] = useState(false);
   const [showAiHumans, setShowAiHumans] = useState(true);
+  const [showFusedObjects, setShowFusedObjects] = useState(true);
   const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
   const [initialPose, setInitialPose] = useState<RobotPose>(loadSavedPose);
   const [editingInit, setEditingInit] = useState(false);
@@ -219,6 +220,13 @@ export default function MappingNavigation() {
                     >
                       AI Humans{t?.socialTracks?.length ? ` (${t.socialTracks.length})` : ""}
                     </button>
+                    <button
+                      className={showFusedObjects ? "active" : ""}
+                      onClick={() => setShowFusedObjects((v) => !v)}
+                      title="Toggle E09.4 LiDAR + RGB-D Fused Static/Dynamic Objects"
+                    >
+                      Fused{t?.fusedObjects?.length ? ` (${t.fusedObjects.length})` : ""}
+                    </button>
                   </div>
                 )}
                 <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
@@ -232,6 +240,7 @@ export default function MappingNavigation() {
                 showKeepout={showKeepout}
                 showCostmap={showCostmap}
                 showAiHumans={showAiHumans}
+                showFusedObjects={showFusedObjects}
                 onSelectPose={
                   mode === "live"
                     ? (picked) => {
@@ -277,6 +286,8 @@ export default function MappingNavigation() {
                 </span>
               )}
               {mode === "live" && showAiHumans && <span style={{ color: "#ea580c" }}>➔ AI Forecast</span>}
+              {mode === "live" && showFusedObjects && <span style={{ color: "#0284c7" }}>◌ Static Obj</span>}
+              {mode === "live" && showFusedObjects && <span style={{ color: "#e11d48" }}>● Dynamic Obj</span>}
               {mode === "live" && <span>➔ Purple: Goal (click &amp; drag for Yaw)</span>}
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
               {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import type { LidarScan, OccupancyGrid, RobotPose, SocialTrack } from "../../types/robot";
+import type { FusedObject, LidarScan, OccupancyGrid, RobotPose, SocialTrack } from "../../types/robot";
 import { Badge } from "../common/UI";
 
 export function LiveMap({
@@ -7,9 +7,11 @@ export function LiveMap({
   keepoutMap,
   costmap,
   socialTracks,
+  fusedObjects,
   showKeepout = false,
   showCostmap = false,
   showAiHumans = true,
+  showFusedObjects = true,
   pose,
   lidar,
   path,
@@ -22,9 +24,11 @@ export function LiveMap({
   keepoutMap?: OccupancyGrid | null;
   costmap?: OccupancyGrid | null;
   socialTracks?: SocialTrack[];
+  fusedObjects?: FusedObject[];
   showKeepout?: boolean;
   showCostmap?: boolean;
   showAiHumans?: boolean;
+  showFusedObjects?: boolean;
   pose: RobotPose | null;
   lidar?: LidarScan | null;
   path?: RobotPose[];
@@ -197,6 +201,73 @@ export function LiveMap({
         }
       }
     }
+    if (showFusedObjects && fusedObjects?.length) {
+      const lineW = Math.max(1.4, 0.04 / grid.resolution);
+      const drawArrow = (x: number, y: number, angRad: number, color: string, len: number) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angRad);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(len, 0);
+        ctx.lineTo(-len * 0.7, len * 0.55);
+        ctx.lineTo(-len * 0.7, -len * 0.55);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      for (const obj of fusedObjects) {
+        const cur = toCanvasPoint({ x: obj.position[0], y: obj.position[1] });
+        const radPx = Math.max(4.0, (obj.radius || 0.22) / grid.resolution);
+        const isPerson = obj.label === "person";
+        const isDyn = obj.motion === "dynamic";
+        const isStatic = obj.motion === "static";
+        const stroke = isPerson ? "#0d9488" : isDyn ? "#e11d48" : isStatic ? "#0284c7" : "#ca8a04";
+        const fill = isPerson
+          ? "rgba(13, 148, 136, 0.22)"
+          : isDyn
+            ? "rgba(225, 29, 72, 0.28)"
+            : isStatic
+              ? "rgba(2, 132, 199, 0.24)"
+              : "rgba(202, 138, 4, 0.22)";
+        ctx.save();
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = Math.max(1.5, lineW);
+        if (isStatic && !isPerson) ctx.setLineDash([3, 2]);
+        ctx.beginPath();
+        ctx.arc(cur.x, cur.y, radPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+        if (isDyn && obj.heading !== null && Number.isFinite(obj.heading) && obj.speed >= 0.08) {
+          const dirRad = -((obj.heading - grid.origin.yaw) * Math.PI) / 180;
+          const vecLen = Math.max(radPx * 1.5, Math.min(radPx * 3.5, (obj.speed * 0.8) / grid.resolution));
+          const tipX = cur.x + Math.cos(dirRad) * vecLen;
+          const tipY = cur.y + Math.sin(dirRad) * vecLen;
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = Math.max(1.6, lineW * 1.1);
+          ctx.beginPath();
+          ctx.moveTo(cur.x, cur.y);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+          drawArrow(tipX, tipY, dirRad, stroke, Math.max(4, radPx * 0.65));
+        }
+        const kind = isPerson ? "P" : isDyn ? "D" : isStatic ? "S" : "?";
+        const src = obj.sources ? ` ${obj.sources}` : "";
+        const tag = `#${obj.id} ${kind}${src}`;
+        const fs = Math.max(7, Math.round(Math.min(11, radPx * 1.1)));
+        ctx.font = `bold ${fs}px sans-serif`;
+        const tw = ctx.measureText(tag).width;
+        const tx = cur.x - tw / 2;
+        const ty = cur.y + radPx + fs + 1;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+        ctx.fillRect(tx - 2, ty - fs + 1, tw + 4, fs + 2);
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(tag, tx, ty);
+      }
+    }
     if (showAiHumans && socialTracks?.length) {
       const lineW = Math.max(1.8, 0.05 / grid.resolution);
       const humanR = Math.max(4.5, 0.16 / grid.resolution);
@@ -312,7 +383,7 @@ export function LiveMap({
     ctx.fillStyle = "#1769e0";
     ctx.beginPath(); ctx.moveTo(size*2, 0); ctx.lineTo(-size, size); ctx.lineTo(-size, -size); ctx.closePath(); ctx.fill();
     ctx.restore();
-  }, [grid, keepoutMap, costmap, socialTracks, showKeepout, showCostmap, showAiHumans, pose, lidar, path, goal, initialPose, dragYaw]);
+  }, [grid, keepoutMap, costmap, socialTracks, fusedObjects, showKeepout, showCostmap, showAiHumans, showFusedObjects, pose, lidar, path, goal, initialPose, dragYaw]);
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!onSelectPose || event.button !== 0) return;
     const world = clientToWorld(event.clientX, event.clientY, false);

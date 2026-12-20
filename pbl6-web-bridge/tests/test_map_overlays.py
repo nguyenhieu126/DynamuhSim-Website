@@ -83,8 +83,58 @@ def test_keepout_costmap_and_social_tracks_odom_to_map():
     assert t9.position == pytest.approx((0.0, 2.0), abs=1e-2)
 
 
+def test_fused_markers_odom_to_map_and_metadata():
+    now = [100.0]
+    wall = [1700000000.0]
+    cache = TelemetryCache(clock=lambda: now[0], wall=lambda: wall[0])
+    cache.ros_ok = True
+    cache.graph_at = now[0]
+    # map -> odom: translate (+1.0, +2.0), rotate +90 deg CCW
+    cache.set_map_from_odom(1.0, 2.0, math.pi / 2.0)
+
+    def pt(x, y):
+        return SimpleNamespace(x=x, y=y, z=0.0)
+
+    def mk(mid, ns, action=0, x=0.0, y=0.0, sx=0.5, points=(), text="", frame="odom"):
+        return SimpleNamespace(
+            header=SimpleNamespace(frame_id=frame),
+            id=mid,
+            ns=ns,
+            action=action,
+            pose=SimpleNamespace(position=pt(x, y)),
+            scale=SimpleNamespace(x=sx, y=sx, z=0.5),
+            points=[pt(px, py) for px, py in points],
+            text=text,
+        )
+
+    msg = SimpleNamespace(markers=[
+        mk(0, "", action=3),
+        mk(5, "fused_body", x=1.0, y=0.0, sx=0.60),
+        mk(5, "fused_velocity", points=[(1.0, 0.0), (1.8, 0.0)]),
+        mk(5, "fused_label", text="#5 PERSON DYNAMIC 0.80m/s [L+C 92%]"),
+        mk(2, "fused_body", x=0.0, y=1.0, sx=0.40),
+        mk(2, "fused_label", text="#2 OBJ STATIC [L]"),
+    ])
+    cache.receive("fused_markers", msg)
+    snap = cache.snapshot()
+    assert snap.telemetry.aiAvailable is True
+    assert len(snap.telemetry.fusedObjects) == 2
+
+    o2 = snap.telemetry.fusedObjects[0]
+    assert o2.id == 2 and o2.label == "object" and o2.motion == "static" and o2.sources == "L"
+    assert o2.position == pytest.approx((0.0, 2.0), abs=1e-2)
+    assert o2.radius == pytest.approx(0.20, abs=1e-2)
+
+    o5 = snap.telemetry.fusedObjects[1]
+    assert o5.id == 5 and o5.label == "person" and o5.motion == "dynamic"
+    assert o5.sources == "L+C" and o5.confidence == 92
+    assert o5.position == pytest.approx((1.0, 3.0), abs=1e-2)
+    assert o5.speed == pytest.approx(0.80, abs=1e-2)
+    assert o5.heading == pytest.approx(90.0, abs=0.5)
+
+
 def test_missing_optional_overlays_do_not_emit_warning_events():
     cache = TelemetryCache()
     snap = cache.snapshot()
     event_ids = {ev.id for ev in snap.events}
-    assert not ({"keepout", "costmap", "social_paths"} & event_ids)
+    assert not ({"keepout", "costmap", "social_paths", "fused_markers"} & event_ids)

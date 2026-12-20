@@ -68,6 +68,17 @@ export interface SocialTrack {
   warming: boolean;
   held: boolean;
 }
+export interface FusedObject {
+  id: number;
+  label: "person" | "object";
+  motion: "static" | "dynamic" | "unknown";
+  sources: string;
+  position: [number, number];
+  radius: number;
+  speed: number;
+  heading: number | null;
+  confidence: number | null;
+}
 export interface NavigationStatus {
   mapping: boolean;
   localized: boolean;
@@ -119,6 +130,7 @@ export interface Telemetry {
   camera: CameraStatus;
   tracks: TrackedObject[];
   socialTracks?: SocialTrack[];
+  fusedObjects?: FusedObject[];
   aiAvailable?: boolean;
   navigation: NavigationStatus;
 }
