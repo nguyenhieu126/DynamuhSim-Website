@@ -81,18 +81,30 @@ export function LiveMap({
     ];
     const costCells = showCostmap && sameGrid(costmap) ? costmap!.cells : null;
     const keepoutCells = showKeepout && sameGrid(keepoutMap) ? keepoutMap!.cells : null;
+    const costmapColor = (c: number, isUnknownMap: boolean): [number, number, number, number] | null => {
+      if (c <= 0) return null;
+      // Match RViz official "costmap" color scheme:
+      // 1..98: blue -> violet -> red inflation gradient; 99: cyan (inscribed); 100: magenta (lethal).
+      if (isUnknownMap) {
+        return c >= 100 ? [255, 0, 255, 0.22] : null;
+      }
+      if (c >= 100) return [255, 0, 255, 0.55];
+      if (c === 99) return [0, 225, 255, 0.45];
+      const v = Math.round((255 * c) / 100);
+      return [v, 0, 255 - v, 0.36];
+    };
     grid.cells.forEach((cell, index) => {
       const x = index % grid.width, y = grid.height - 1 - Math.floor(index / grid.width);
       const offset = (y * grid.width + x) * 4;
       const gray = cell < 0 ? 145 : Math.round(255 * (1 - cell / 100));
       let rgb: [number, number, number] = [gray, gray, gray];
       if (costCells) {
-        const c = costCells[index];
-        if (c >= 99) rgb = blend(rgb, 219, 39, 119, 0.55);
-        else if (c > 0) rgb = blend(rgb, 59, 130, 246, Math.min(0.50, 0.14 + (c / 100) * 0.36));
+        const cm = costmapColor(costCells[index], cell < 0);
+        if (cm) rgb = blend(rgb, cm[0], cm[1], cm[2], cm[3]);
       }
       if (keepoutCells && keepoutCells[index] >= 50) {
-        rgb = blend(rgb, 239, 68, 68, 0.55);
+        const hatch = (x + y) % 6 < 2 ? 0.62 : 0.30;
+        rgb = blend(rgb, 239, 68, 68, hatch);
       }
       image.data.set([rgb[0], rgb[1], rgb[2], 255], offset);
     });
@@ -111,12 +123,13 @@ export function LiveMap({
         const wx = overlay.origin.x + cosO * gx - sinO * gy;
         const wy = overlay.origin.y + sinO * gx + cosO * gy;
         const pt = toCanvasPoint({ x: wx, y: wy });
-        ctx.fillStyle =
-          modeKind === "keepout"
-            ? "rgba(239, 68, 68, 0.55)"
-            : c >= 99
-              ? "rgba(219, 39, 119, 0.55)"
-              : `rgba(59, 130, 246, ${Math.min(0.50, 0.14 + (c / 100) * 0.36).toFixed(2)})`;
+        if (modeKind === "keepout") {
+          ctx.fillStyle = "rgba(239, 68, 68, 0.45)";
+        } else {
+          const cm = costmapColor(c, false);
+          if (!cm) continue;
+          ctx.fillStyle = `rgba(${cm[0]}, ${cm[1]}, ${cm[2]}, ${cm[3]})`;
+        }
         ctx.fillRect(pt.x - stepPx / 2, pt.y - stepPx / 2, stepPx, stepPx);
       }
     };
@@ -185,9 +198,9 @@ export function LiveMap({
       }
     }
     if (showAiHumans && socialTracks?.length) {
-      const lineW = Math.max(1.5, 0.04 / grid.resolution);
-      const humanR = Math.max(3.5, 0.14 / grid.resolution);
-      const discR = Math.max(5.5, 0.28 / grid.resolution);
+      const lineW = Math.max(1.8, 0.05 / grid.resolution);
+      const humanR = Math.max(4.5, 0.16 / grid.resolution);
+      const discR = Math.max(7.0, 0.28 / grid.resolution);
       const drawArrowHead = (x: number, y: number, angRad: number, color: string, len: number) => {
         ctx.save();
         ctx.translate(x, y);
@@ -203,8 +216,8 @@ export function LiveMap({
       };
       for (const tr of socialTracks) {
         if (tr.history.length >= 2) {
-          ctx.strokeStyle = "#94a3b8";
-          ctx.lineWidth = Math.max(1.2, lineW * 0.8);
+          ctx.strokeStyle = "#475569";
+          ctx.lineWidth = Math.max(1.5, lineW * 0.85);
           ctx.beginPath();
           tr.history.forEach(([hx, hy], idx) => {
             const p = toCanvasPoint({ x: hx, y: hy });
@@ -215,53 +228,77 @@ export function LiveMap({
         }
         if (!tr.held && tr.predicted.length >= 2) {
           const pts = tr.predicted.map(([px, py]) => toCanvasPoint({ x: px, y: py }));
+          const midPt = pts[Math.floor(pts.length / 2)];
           const endPt = pts[pts.length - 1];
-          ctx.fillStyle = "rgba(249, 115, 22, 0.18)";
-          ctx.beginPath();
-          ctx.arc(endPt.x, endPt.y, discR, 0, Math.PI * 2);
-          ctx.fill();
+          // Intermediate + final predicted occupancy discs (matches RViz mask_6 / mask_12)
+          for (const discPt of [midPt, endPt]) {
+            ctx.fillStyle = "rgba(249, 115, 22, 0.20)";
+            ctx.strokeStyle = "rgba(234, 88, 12, 0.45)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(discPt.x, discPt.y, discR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
           ctx.strokeStyle = "#f97316";
-          ctx.lineWidth = lineW * 1.15;
+          ctx.lineWidth = lineW * 1.25;
           ctx.beginPath();
           pts.forEach((p, idx) => {
             if (idx === 0) ctx.moveTo(p.x, p.y);
             else ctx.lineTo(p.x, p.y);
           });
           ctx.stroke();
+          // Future sample dots along trajectory
+          ctx.fillStyle = "#ea580c";
+          for (let i = 1; i < pts.length; i += 2) {
+            ctx.beginPath();
+            ctx.arc(pts[i].x, pts[i].y, Math.max(1.4, lineW * 0.55), 0, Math.PI * 2);
+            ctx.fill();
+          }
           const prevPt = pts[pts.length - 2];
           const ang = Math.atan2(endPt.y - prevPt.y, endPt.x - prevPt.x);
           if (Math.hypot(endPt.x - prevPt.x, endPt.y - prevPt.y) > 0.5) {
-            drawArrowHead(endPt.x, endPt.y, ang, "#ea580c", Math.max(4, humanR * 1.1));
+            drawArrowHead(endPt.x, endPt.y, ang, "#ea580c", Math.max(5, humanR * 1.15));
           }
         }
         const cur = toCanvasPoint({ x: tr.position[0], y: tr.position[1] });
         const fill = tr.warming ? "#f59e0b" : "#10b981";
-        ctx.fillStyle = tr.warming ? "rgba(245, 158, 11, 0.22)" : "rgba(16, 185, 129, 0.22)";
+        ctx.fillStyle = tr.warming ? "rgba(245, 158, 11, 0.28)" : "rgba(16, 185, 129, 0.28)";
+        ctx.strokeStyle = tr.warming ? "rgba(217, 119, 6, 0.7)" : "rgba(5, 150, 105, 0.7)";
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(cur.x, cur.y, discR * 0.85, 0, Math.PI * 2);
+        ctx.arc(cur.x, cur.y, discR, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
         ctx.fillStyle = fill;
         ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = Math.max(1.2, 0.03 / grid.resolution);
+        ctx.lineWidth = Math.max(1.5, 0.04 / grid.resolution);
         ctx.beginPath();
         ctx.arc(cur.x, cur.y, humanR, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
         if (tr.heading !== null && Number.isFinite(tr.heading)) {
           const dirRad = -((tr.heading - grid.origin.yaw) * Math.PI) / 180;
-          const tipX = cur.x + Math.cos(dirRad) * humanR * 2.1;
-          const tipY = cur.y + Math.sin(dirRad) * humanR * 2.1;
-          ctx.strokeStyle = "#047857";
-          ctx.lineWidth = Math.max(1.4, lineW * 0.9);
+          const tipX = cur.x + Math.cos(dirRad) * humanR * 2.4;
+          const tipY = cur.y + Math.sin(dirRad) * humanR * 2.4;
+          ctx.strokeStyle = "#065f46";
+          ctx.lineWidth = Math.max(1.8, lineW);
           ctx.beginPath();
           ctx.moveTo(cur.x, cur.y);
           ctx.lineTo(tipX, tipY);
           ctx.stroke();
-          drawArrowHead(tipX, tipY, dirRad, "#047857", Math.max(3.2, humanR * 0.85));
+          drawArrowHead(tipX, tipY, dirRad, "#065f46", Math.max(4, humanR * 0.95));
         }
-        ctx.font = `bold ${Math.max(8, Math.round(humanR * 2.1))}px sans-serif`;
-        ctx.fillStyle = "#0f172a";
-        ctx.fillText(`#${tr.id}`, cur.x + humanR + 2, cur.y - humanR);
+        const tag = `#${tr.id}${tr.warming ? " WARM" : tr.held ? " STILL" : " AI"}`;
+        const fontSize = Math.max(8, Math.round(humanR * 1.7));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        const tw = ctx.measureText(tag).width;
+        const tx = cur.x + humanR + 2;
+        const ty = cur.y - humanR - 1;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
+        ctx.fillRect(tx - 2, ty - fontSize + 1, tw + 4, fontSize + 3);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(tag, tx, ty);
       }
     }
     if (goal) drawMarker(goal, "#9333ea");

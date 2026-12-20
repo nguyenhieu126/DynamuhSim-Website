@@ -268,9 +268,14 @@ export default function MappingNavigation() {
               <span>▧ Unknown</span>
               <span className="red-text">• LiDAR points</span>
               <span className="blue-text">▲ Robot pose</span>
-              {mode === "live" && showKeepout && <span style={{ color: "#dc2626" }}>■ Keepout</span>}
-              {mode === "live" && showCostmap && <span style={{ color: "#2563eb" }}>■ Costmap</span>}
-              {mode === "live" && showAiHumans && <span style={{ color: "#059669" }}>● Human</span>}
+              {mode === "live" && showKeepout && <span style={{ color: "#dc2626" }}>▧ Keepout</span>}
+              {mode === "live" && showCostmap && <span style={{ color: "#0891b2" }}>■ Inscribed</span>}
+              {mode === "live" && showCostmap && <span style={{ color: "#c026d3" }}>■ Lethal</span>}
+              {mode === "live" && showAiHumans && (
+                <span style={{ color: "#059669" }}>
+                  ● AI {t?.aiAvailable ? `LIVE (${t.socialTracks?.length ?? 0} in FOV)` : "OFF"}
+                </span>
+              )}
               {mode === "live" && showAiHumans && <span style={{ color: "#ea580c" }}>➔ AI Forecast</span>}
               {mode === "live" && <span>➔ Purple: Goal (click &amp; drag for Yaw)</span>}
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
