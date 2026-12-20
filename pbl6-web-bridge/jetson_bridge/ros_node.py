@@ -1,11 +1,13 @@
 """ROS imports are isolated to native Jetson execution; no ROS publishers are created."""
 import importlib
+import math
 import os
 
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy, HistoryPolicy
+from rclpy.serialization import deserialize_message
 from rclpy.time import Time
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
@@ -13,6 +15,17 @@ from tf2_ros import Buffer, TransformListener, TransformException
 
 from backend.app.schemas.robot import Pose
 from .telemetry import ODOM_TOPICS, TOPICS, euler
+
+_THROTTLE_PERIOD_S = {
+    "imu": 0.10,
+    "encoders": 0.10,
+    "odom": 0.10,
+    "lidar": 0.20,
+    "path": 0.50,
+    "feedback": 0.25,
+    "costmap": 1.0,
+    "social_paths": 0.25,
+}
 
 
 class RosTelemetryNode(Node):
@@ -28,22 +41,33 @@ class RosTelemetryNode(Node):
         self.nav_client = None
         self._status_group = ReentrantCallbackGroup()
         self._camera_group = MutuallyExclusiveCallbackGroup()
-        self.monitor_client = self.create_client(GetState, '/collision_monitor/get_state', callback_group=self._status_group)
+        self._use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
+        self.monitor_client = (
+            self.create_client(GetState, '/collision_monitor/get_state', callback_group=self._status_group)
+            if self._use_supervisor else None
+        )
         self.monitor_probe = None
         self.monitor_active_at = None
         self._nav_clients_checked_at = 0.0
         self._nav_clients_clear = False
+        self._route_checked_at = 0.0
+        self._route_ready = False
+        self._full_discover_at = 0.0
+        self._last_rx = {}
         try:
             from rclpy.action import ActionClient
             from nav2_msgs.action import NavigateToPose
             self.nav_client = ActionClient(self, NavigateToPose, "/navigate_to_pose", callback_group=self._status_group)
         except ImportError:
             pass  # Telemetry remains usable without Nav2 installed.
-        self.create_timer(1., self.discover, callback_group=self._status_group)
-        self.create_timer(.2, self.transform, callback_group=self._status_group)
-        self.create_timer(1.5, self.check_monitor, callback_group=self._status_group)
+        self.create_timer(1.5, self.discover, callback_group=self._status_group)
+        self.create_timer(.25, self.transform, callback_group=self._status_group)
+        if self._use_supervisor:
+            self.create_timer(4.0, self.check_monitor, callback_group=self._status_group)
 
     def check_monitor(self):
+        if self.monitor_client is None:
+            return
         if self.monitor_probe and not self.monitor_probe.done():
             if self.cache.clock() - self.monitor_probe_at <= 2.0:
                 return
@@ -75,47 +99,88 @@ class RosTelemetryNode(Node):
 
     def navigation_route_ready(self):
         from rclpy.action import get_action_client_names_and_types_by_node
-        use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
+        now_m = self.cache.clock()
+        if self._route_ready and now_m - self._route_checked_at < 3.0:
+            return True
+        use_supervisor = self._use_supervisor
         if use_supervisor and not self.collision_route_ready():
+            self._route_ready = False
             return False
         twist = 'geometry_msgs/msg/Twist'
         for topic, node in (('/cmd_vel_smoothed', 'velocity_smoother'), ('/cmd_vel_mux', 'command_multiplexer')):
             infos = self.get_publishers_info_by_topic(topic)
             if [(i.node_namespace, i.node_name, i.topic_type) for i in infos] != [('/', node, twist)]:
+                self._route_ready = False
                 return False
         allowed_cmd_vel = {('/', 'docking_server', twist)}
         if not use_supervisor:
             allowed_cmd_vel.add(('/', 'collision_monitor', twist))
         cmd_vel_pubs = [(i.node_namespace, i.node_name, i.topic_type) for i in self.get_publishers_info_by_topic('/cmd_vel')]
         if any(pub not in allowed_cmd_vel for pub in cmd_vel_pubs):
+            self._route_ready = False
             return False
         if any(self.get_publishers_info_by_topic(topic) for topic in ('/cmd_vel_teleop', '/cmd_vel_web')):
+            self._route_ready = False
             return False
-        now_m = self.cache.clock()
-        if now_m - self._nav_clients_checked_at < 3.0:
+        if now_m - self._nav_clients_checked_at < 4.5:
+            self._route_ready = self._nav_clients_clear
+            self._route_checked_at = now_m
             return self._nav_clients_clear
         nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/'), ('docking_server', '/')}
         try:
-            clear = not any(action == '/navigate_to_pose'
-                            for name, namespace in self.get_node_names_and_namespaces()
-                            if (name, namespace) not in nav_clients
-                            for action, _ in get_action_client_names_and_types_by_node(self, name, namespace))
+            clear = True
+            for name, namespace in self.get_node_names_and_namespaces():
+                if (name, namespace) in nav_clients:
+                    continue
+                try:
+                    actions = get_action_client_names_and_types_by_node(self, name, namespace)
+                except Exception:
+                    # A transient node (e.g. CLI tool or TF listener refresh) vanished mid-query.
+                    continue
+                if any(action == '/navigate_to_pose' for action, _ in actions):
+                    clear = False
+                    break
             self._nav_clients_checked_at = now_m
             self._nav_clients_clear = clear
+            self._route_ready = clear
+            self._route_checked_at = now_m
             return clear
         except Exception:
             self._nav_clients_clear = False
+            self._route_ready = False
             return False  # A changing graph must be rediscovered before authorizing Auto.
 
+    def _on_raw_throttled(self, key, cls, raw_bytes):
+        now = self.cache.clock()
+        min_period = _THROTTLE_PERIOD_S[key]
+        if now - self._last_rx.get(key, 0.0) < min_period:
+            return
+        self._last_rx[key] = now
+        try:
+            msg = deserialize_message(raw_bytes, cls)
+        except Exception as error:
+            self.cache.invalidate(key, f"Deserialization failed: {type(error).__name__}")
+            return
+        self.cache.receive(key, msg)
+
     def discover(self):
+        now = self.cache.clock()
+        full_sweep = (now - self._full_discover_at) >= 4.5
+        if full_sweep:
+            self._full_discover_at = now
         with self.cache.lock:
             self.cache.ros_ok = rclpy.ok()
-            self.cache.graph_at = self.cache.clock()
-            self.cache.nodes = sorted(self.get_node_names())[:256]
+            self.cache.graph_at = now
+            if full_sweep or not self.cache.nodes:
+                self.cache.nodes = sorted(self.get_node_names())[:256]
             self.cache.nav2 = bool(self.nav_client and self.nav_client.server_is_ready())
             self.cache.navigation_route_ready = self.cache.nav2 and self.cache.navigation_enabled and self.navigation_route_ready()
         for key, (topic, kind, _) in TOPICS.items():
+            if not full_sweep and key != "tf" and key in self.subs and self.cache.is_fresh(key):
+                continue
             if key == "tf":
+                if not full_sweep and self.tf_graph_valid and self.listener is not None and self.cache.is_fresh("tf"):
+                    continue
                 # Validate both TF topic types before the listener subscribes.
                 infos = self.get_publishers_info_by_topic(topic)
                 static = self.get_publishers_info_by_topic("/tf_static")
@@ -172,13 +237,22 @@ class RosTelemetryNode(Node):
                     cls = getattr(importlib.import_module(f"{package}.action"), "NavigateToPose").Impl.FeedbackMessage
                 else:
                     cls = getattr(importlib.import_module(f"{package}.msg"), name)
-                callback = (lambda msg, k=key: self.cameras.submit(k, msg)) if key in ("rgb", "depth") and self.cameras else (lambda msg, k=key: self.cache.receive(k, msg))
+                use_raw = False
+                if key in ("rgb", "depth") and self.cameras:
+                    use_raw = True
+                    callback = lambda raw, k=key: self.cameras.submit(k, raw)
+                elif key in _THROTTLE_PERIOD_S:
+                    use_raw = True
+                    callback = lambda raw, k=key, c=cls: self._on_raw_throttled(k, c, raw)
+                else:
+                    callback = lambda msg, k=key: self.cache.receive(k, msg)
                 sub = self.create_subscription(
                     cls,
                     target_topic,
                     callback,
                     qos,
                     callback_group=self._camera_group if key in ("rgb", "depth") else self._status_group,
+                    raw=use_raw,
                 )
                 self.subs[key] = (sub, signature)
                 with self.cache.lock:
@@ -189,6 +263,12 @@ class RosTelemetryNode(Node):
     def transform(self):
         if not self.tf_graph_valid:
             return
+        try:
+            map_odom = self.buffer.lookup_transform("map", "odom", Time())
+            mo = map_odom.transform
+            self.cache.set_map_from_odom(mo.translation.x, mo.translation.y, math.radians(euler(mo.rotation)[2]))
+        except (TransformException, ValueError):
+            pass
         try:
             transform = self.buffer.lookup_transform("map", "base_link", Time())
             tr = transform.transform

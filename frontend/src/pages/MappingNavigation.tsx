@@ -17,14 +17,62 @@ import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
 import { RoomRecognitionPanel } from "../components/room/RoomRecognition";
 import type { RobotPose } from "../types/robot";
+const LAST_POSE_KEY = "pbl6-last-robot-pose";
+const loadSavedPose = (): RobotPose => {
+  try {
+    const raw = localStorage.getItem(LAST_POSE_KEY);
+    if (!raw) return { x: 0.0, y: 0.0, yaw: 0 };
+    const v = JSON.parse(raw);
+    if ([v?.x, v?.y, v?.yaw].every(Number.isFinite)) {
+      return {
+        x: Number(Number(v.x).toFixed(2)),
+        y: Number(Number(v.y).toFixed(2)),
+        yaw: Number(Number(v.yaw).toFixed(0)),
+      };
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return { x: 0.0, y: 0.0, yaw: 0 };
+};
+const saveLastPose = (p: RobotPose) => {
+  if (![p.x, p.y, p.yaw].every(Number.isFinite)) return;
+  try {
+    localStorage.setItem(
+      LAST_POSE_KEY,
+      JSON.stringify({
+        x: Number(p.x.toFixed(2)),
+        y: Number(p.y.toFixed(2)),
+        yaw: Number(p.yaw.toFixed(0)),
+      }),
+    );
+  } catch {
+    // ignore storage failures
+  }
+};
+
 export default function MappingNavigation() {
   const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
   const [view, setView] = useState("map");
   const [clickTarget, setClickTarget] = useState<"goal" | "initialpose">("goal");
+  const [showKeepout, setShowKeepout] = useState(true);
+  const [showCostmap, setShowCostmap] = useState(false);
+  const [showAiHumans, setShowAiHumans] = useState(true);
   const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
-  const [initialPose, setInitialPose] = useState<RobotPose>({ x: 0.0, y: 0.0, yaw: 0 });
+  const [initialPose, setInitialPose] = useState<RobotPose>(loadSavedPose);
+  const [editingInit, setEditingInit] = useState(false);
   const [staged, setStaged] = useState<RobotPose | null>(null);
   const [feedback, setFeedback] = useState("");
+  useEffect(() => {
+    if (mode !== "live" || !t?.pose || !t.navigation.localized) return;
+    const live: RobotPose = {
+      x: Number(t.pose.x.toFixed(2)),
+      y: Number(t.pose.y.toFixed(2)),
+      yaw: Number(t.pose.yaw.toFixed(0)),
+    };
+    saveLastPose(live);
+    if (!editingInit) setInitialPose(live);
+  }, [mode, t?.pose?.x, t?.pose?.y, t?.pose?.yaw, t?.navigation.localized, editingInit]);
   useEffect(() => {
     if (!canOperate || mode !== "demo" || owner !== "autonomous") setStaged(null);
   }, [mode, owner, canOperate]);
@@ -148,6 +196,31 @@ export default function MappingNavigation() {
                     </button>
                   </div>
                 )}
+                {mode === "live" && view === "map" && (
+                  <div className="segmented">
+                    <button
+                      className={showKeepout ? "active" : ""}
+                      onClick={() => setShowKeepout((v) => !v)}
+                      title="Toggle Keepout Mask overlay"
+                    >
+                      Keepout
+                    </button>
+                    <button
+                      className={showCostmap ? "active" : ""}
+                      onClick={() => setShowCostmap((v) => !v)}
+                      title="Toggle Nav2 Global Costmap overlay"
+                    >
+                      Costmap
+                    </button>
+                    <button
+                      className={showAiHumans ? "active" : ""}
+                      onClick={() => setShowAiHumans((v) => !v)}
+                      title="Toggle AI Human Detection & Social-STGCNN trajectory"
+                    >
+                      AI Humans{t?.socialTracks?.length ? ` (${t.socialTracks.length})` : ""}
+                    </button>
+                  </div>
+                )}
                 <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
               </>
             }
@@ -155,13 +228,18 @@ export default function MappingNavigation() {
             {view === "map" ? (
               <MapViewer
                 goal={mode === "live" ? goal : null}
-                initialPose={mode === "live" ? initialPose : null}
+                initialPose={null}
+                showKeepout={showKeepout}
+                showCostmap={showCostmap}
+                showAiHumans={showAiHumans}
                 onSelectPose={
                   mode === "live"
                     ? (picked) => {
                         if (clickTarget === "initialpose") {
                           const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? initialPose.yaw };
                           setInitialPose(next);
+                          saveLastPose(next);
+                          setEditingInit(false);
                           if (canOperate && owner !== "autonomous") {
                             setFeedback(`Sending Initial Pose (${next.x}, ${next.y}, ${next.yaw}°)...`);
                             void operatorControl
@@ -190,7 +268,11 @@ export default function MappingNavigation() {
               <span>▧ Unknown</span>
               <span className="red-text">• LiDAR points</span>
               <span className="blue-text">▲ Robot pose</span>
-              {mode === "live" && <span>➔ Orange: Initial Pose · Purple: Goal (click &amp; drag for Yaw)</span>}
+              {mode === "live" && showKeepout && <span style={{ color: "#dc2626" }}>■ Keepout</span>}
+              {mode === "live" && showCostmap && <span style={{ color: "#2563eb" }}>■ Costmap</span>}
+              {mode === "live" && showAiHumans && <span style={{ color: "#059669" }}>● Human</span>}
+              {mode === "live" && showAiHumans && <span style={{ color: "#ea580c" }}>➔ AI Forecast</span>}
+              {mode === "live" && <span>➔ Purple: Goal (click &amp; drag for Yaw)</span>}
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
               {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
             </div>
@@ -272,9 +354,12 @@ export default function MappingNavigation() {
                       min={i === 2 ? -180 : -20}
                       max={i === 2 ? 180 : 20}
                       value={initialPose[k]}
-                      onChange={(e) =>
-                        setInitialPose({ ...initialPose, [k]: e.target.valueAsNumber })
-                      }
+                      onFocus={() => setEditingInit(true)}
+                      onBlur={() => setEditingInit(false)}
+                      onChange={(e) => {
+                        setEditingInit(true);
+                        setInitialPose({ ...initialPose, [k]: e.target.valueAsNumber });
+                      }}
                       disabled={!canOperate || owner === "autonomous"}
                     />
                   </label>
@@ -283,12 +368,14 @@ export default function MappingNavigation() {
               <div className="button-row">
                 <Button
                   disabled={!canOperate || owner === "autonomous" || !t?.navigation.nav2}
-                  onClick={() =>
+                  onClick={() => {
+                    saveLastPose(initialPose);
+                    setEditingInit(false);
                     void operatorControl
                       .initialPose(initialPose)
                       .then((r) => setFeedback(r.message))
-                      .catch((e) => setFeedback(String(e)))
-                  }
+                      .catch((e) => setFeedback(String(e)));
+                  }}
                 >
                   <LocateFixed size={16} />
                   Set Initial Pose

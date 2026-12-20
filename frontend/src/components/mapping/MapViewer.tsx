@@ -11,17 +11,40 @@ export function MapViewer({
   goal,
   initialPose,
   onSelectPose,
+  showKeepout = true,
+  showCostmap = false,
+  showAiHumans = true,
 }: {
   compact?: boolean;
   goal?: RobotPose | null;
   initialPose?: RobotPose | null;
   onSelectPose?: (pose: { x: number; y: number; yaw?: number }) => void;
+  showKeepout?: boolean;
+  showCostmap?: boolean;
+  showAiHumans?: boolean;
 }) {
   const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
   const root = useRef<HTMLDivElement>(null);
   if (mode !== "demo")
-    return telemetry?.map ? <LiveMap grid={telemetry.map} pose={telemetry.pose} lidar={telemetry.lidar} path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined} goal={goal} initialPose={initialPose} onSelectPose={onSelectPose} compact={compact} /> : (
+    return telemetry?.map ? (
+      <LiveMap
+        grid={telemetry.map}
+        keepoutMap={telemetry.keepoutMap}
+        costmap={telemetry.costmap}
+        socialTracks={telemetry.socialTracks}
+        showKeepout={showKeepout}
+        showCostmap={showCostmap}
+        showAiHumans={showAiHumans}
+        pose={telemetry.pose}
+        lidar={telemetry.lidar}
+        path={telemetry.navigation.pathFrame === telemetry.map.frame ? telemetry.navigation.plannedPath : undefined}
+        goal={goal}
+        initialPose={initialPose}
+        onSelectPose={onSelectPose}
+        compact={compact}
+      />
+    ) : (
       <Empty
         title="Occupancy grid unavailable"
         detail="No fresh ROS occupancy grid received."

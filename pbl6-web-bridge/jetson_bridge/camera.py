@@ -21,6 +21,13 @@ class CameraFrames:
         self.thread.start()
 
     def submit(self, key, msg):
+        if isinstance(msg, (bytes, bytearray)):
+            if not 0 < len(msg) <= 8_500_000:
+                self.cache.invalidate(key, 'Camera image exceeds preview bounds')
+                return
+            with self.lock:
+                self.pending[key] = msg  # overwrite, never append
+            return
         if not 0 < msg.width <= 1920 or not 0 < msg.height <= 1080 or len(msg.data) > 8_000_000:
             self.cache.invalidate(key, 'Camera image exceeds preview bounds')
             return
@@ -28,12 +35,23 @@ class CameraFrames:
             self.pending[key] = msg  # overwrite, never append
 
     def run(self):
+        deserialize = None
+        image_cls = None
         while not self.stopped.is_set():
             started = time.monotonic()
             with self.lock:
                 pending, self.pending = self.pending, {}
             for key, msg in pending.items():
                 try:
+                    if isinstance(msg, (bytes, bytearray)):
+                        if deserialize is None:
+                            from rclpy.serialization import deserialize_message
+                            from sensor_msgs.msg import Image
+                            deserialize, image_cls = deserialize_message, Image
+                        msg = deserialize(msg, image_cls)
+                        if not 0 < msg.width <= 1920 or not 0 < msg.height <= 1080 or len(msg.data) > 8_000_000:
+                            self.cache.invalidate(key, 'Camera image exceeds preview bounds')
+                            continue
                     jpeg = self.encode(msg, key)
                     if not jpeg or len(jpeg) > 2_000_000:
                         raise ValueError('Invalid preview size')
@@ -70,26 +88,29 @@ def encode_image(msg, key):
     if len(msg.data) != msg.height*msg.step:
         raise ValueError('Image stride/data mismatch')
     raw = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
+    ratio = min(1., 480/msg.width, 360/msg.height)
+    target_size = (round(msg.width*ratio), round(msg.height*ratio)) if ratio < 1 else None
     if key == 'rgb' and msg.encoding in ('rgb8', 'bgr8'):
         if msg.step < msg.width*3:
             raise ValueError('Invalid color stride')
         image = raw[:, :msg.width*3].reshape(msg.height, msg.width, 3)
+        if target_size is not None:
+            image = cv2.resize(image, target_size, interpolation=cv2.INTER_AREA)
         if msg.encoding == 'rgb8':
             image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
     elif key == 'depth' and msg.encoding in ('16UC1', 'mono16'):
         if msg.step < msg.width*2:
             raise ValueError('Invalid depth stride')
         dtype = '>u2' if msg.is_bigendian else '<u2'
-        depth = raw[:, :msg.width*2].copy().view(dtype).reshape(msg.height, msg.width)
+        depth = np.ascontiguousarray(raw[:, :msg.width*2]).view(dtype).reshape(msg.height, msg.width)
+        if target_size is not None:
+            depth = cv2.resize(depth, target_size, interpolation=cv2.INTER_NEAREST)
         # RealSense Z16: millimetres; fixed 0..5 m visual range, not inferred distance.
-        scaled = np.clip(depth.astype(np.float32)/5000*255, 0, 255).astype(np.uint8)
+        scaled = cv2.convertScaleAbs(depth, alpha=255.0 / 5000.0)
         image = cv2.applyColorMap(scaled, cv2.COLORMAP_TURBO)
         image[depth == 0] = 0
     else:
         raise ValueError('Unsupported raw image encoding')
-    ratio = min(1., 480/msg.width, 360/msg.height)
-    if ratio < 1:
-        image = cv2.resize(image, (round(msg.width*ratio), round(msg.height*ratio)))
     ok, encoded = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 70])
     if not ok:
         raise ValueError('JPEG encoding failed')

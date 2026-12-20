@@ -137,3 +137,84 @@ def test_unavailable_or_invalid_system_metrics_are_omitted(tmp_path):
     (zone / "type").write_text("cpu-therm")
     (zone / "temp").write_text("nan")
     assert SystemMetrics(proc=tmp_path, thermal=tmp_path).read() == {}
+
+
+def test_map_media_builds_compact_lidar_scan_and_camera_data_urls():
+    import cv2
+    import numpy as np
+    from jetson_bridge.thingsboard.telemetry_mapper import map_media
+
+    snapshot = make_snapshot()
+    snapshot.telemetry.lidar = Lidar(
+        ranges=[1.0, 2.0, None, 6.5, 1.5], min=0.1, max=10.0, nearest=1.0,
+        angleMin=0.0, angleIncrement=math.pi / 2,
+    )
+    ok, enc = cv2.imencode(".jpg", np.zeros((360, 480, 3), dtype=np.uint8))
+    assert ok
+    jpeg = enc.tobytes()
+
+    class FakeFrames:
+        def read(self, key):
+            return jpeg if key in ("rgb", "depth") else None
+
+    media = map_media(snapshot, FakeFrames())
+    assert set(media.keys()) == {"lidar_scan", "camera_rgb_frame", "camera_depth_frame"}
+    pts = json.loads(media["lidar_scan"])
+    assert pts == [[1.0, 0.0], [0.0, 2.0], [1.5, 0.0]]
+    assert media["camera_rgb_frame"].startswith("data:image/jpeg;base64,")
+    assert media["camera_depth_frame"].startswith("data:image/jpeg;base64,")
+    assert len(media["camera_rgb_frame"]) < 25000
+    assert len(media["camera_depth_frame"]) < 25000
+
+
+def test_map_media_omits_stale_camera_and_lidar():
+    from jetson_bridge.thingsboard.telemetry_mapper import map_media
+
+    snapshot = make_snapshot()
+    snapshot.sensors["lidar"].valid = False
+    snapshot.sensors["rgb"].state = "STALE"
+    snapshot.sensors["depth"].valid = False
+
+    class FakeFrames:
+        def read(self, key):
+            return b"\xff\xd8fake"
+
+    assert map_media(snapshot, FakeFrames()) == {}
+
+
+def test_imu_complementary_orientation_populates_snapshot_and_thingsboard():
+    from types import SimpleNamespace
+    from jetson_bridge.thingsboard.telemetry_mapper import map_snapshot
+
+    now = [100.0]
+    wall = [1700000000.0]
+    cache = TelemetryCache(clock=lambda: now[0], wall=lambda: wall[0], estimate_imu_orientation=True)
+    cache.ros_ok = True
+    cache.graph_at = now[0]
+
+    def make_imu_msg(ax, ay, az, gx, gy, gz):
+        return SimpleNamespace(
+            header=SimpleNamespace(stamp=SimpleNamespace(sec=int(wall[0]), nanosec=0)),
+            orientation_covariance=[-1.0] + [0.0] * 8,
+            linear_acceleration=SimpleNamespace(x=ax, y=ay, z=az),
+            angular_velocity=SimpleNamespace(x=gx, y=gy, z=gz),
+        )
+
+    # First sample tilted 30 deg roll (ay = g*sin(30), az = g*cos(30))
+    cache.receive("imu", make_imu_msg(0.0, 9.81 * 0.5, 9.81 * math.sqrt(3) / 2, 0.0, 0.0, 0.0))
+    snap1 = cache.snapshot()
+    assert snap1.telemetry.imu.orientation[0] == pytest.approx(30.0, abs=0.2)
+    assert snap1.telemetry.imu.orientation[1] == pytest.approx(0.0, abs=0.2)
+    assert snap1.telemetry.imu.orientation[2] == pytest.approx(0.0, abs=0.1)
+
+    # Second sample 0.5 s later rotating CCW at +1.0 rad/s (~28.65 deg)
+    now[0] += 0.5
+    wall[0] += 0.5
+    cache.receive("imu", make_imu_msg(0.0, 9.81 * 0.5, 9.81 * math.sqrt(3) / 2, 0.0, 0.0, 1.0))
+    snap2 = cache.snapshot()
+    mapped = map_snapshot(snap2)
+    assert mapped["imu_connected"] is True
+    assert mapped["imu_roll"] == pytest.approx(30.0, abs=0.5)
+    assert mapped["imu_pitch"] == pytest.approx(0.0, abs=0.5)
+    assert mapped["imu_yaw"] == pytest.approx(math.degrees(0.5), abs=0.5)
+

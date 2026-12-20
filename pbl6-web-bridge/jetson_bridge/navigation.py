@@ -43,7 +43,10 @@ class NavigationAdapter:
                 time.sleep(0.02)
             msg = PoseWithCovarianceStamped()
             msg.header.frame_id = 'map'
-            msg.header.stamp = self.pose_node.get_clock().now().to_msg()
+            # Zero stamp (matching RViz2 2D Pose Estimate) asks TF2 for the latest
+            # odom->base transform instead of failing future extrapolation against 5 Hz ICP odom.
+            msg.header.stamp.sec = 0
+            msg.header.stamp.nanosec = 0
             msg.pose.pose.position.x = float(x)
             msg.pose.pose.position.y = float(y)
             angle = math.radians(yaw) / 2.0
@@ -55,6 +58,8 @@ class NavigationAdapter:
             cov[35] = 0.06
             msg.pose.covariance = cov
             self._initialpose_pub.publish(msg)
+            logger.info("Published /initialpose (x=%.2f, y=%.2f, yaw=%.0f deg, subs=%d)",
+                        x, y, yaw, self._initialpose_pub.get_subscription_count())
             self.cache.navigation_result = None
             return {'accepted': True, 'message': f'Initial pose published ({x:.2f}, {y:.2f}, {yaw:.0f}°)'}
 

@@ -52,7 +52,7 @@ class MqttClient:
             raise ConnectionError("MQTT connection failed")
         self.connect_deadline = time.monotonic() + 5.0
 
-    def poll(self, timeout=0.1):
+    def poll(self, timeout=0.25):
         if self.client is None or self.failed:
             return False
         if self.client.loop(timeout=timeout) != 0:

@@ -11,6 +11,7 @@ class ControlRuntime:
     def __init__(self, cache):
         self.cache, self.node, self.navigation = cache, None, None
         self.stop_id, self.stop_at, self.stop_wall = None, None, None
+        self._nav_unhealthy_since = None
 
     def policy(self):
         if self.node is None:
@@ -30,11 +31,45 @@ class ControlRuntime:
                 handle = self.navigation.handle
                 active_goal = self.cache.active_goal_id()
                 foreign_goal = bool(handle and active_goal and active_goal != bytes(handle.goal_id.uuid).hex())
-                if state['source'] != 'autonomous' or foreign_goal or not (
-                        nav.localized and nav.poseAvailable and nav.nav2
-                        and self.cache.navigation_route_ready and snapshot.telemetry.map):
+                immediate_fail = state['source'] != 'autonomous' or foreign_goal
+                missing = []
+                if not nav.localized:
+                    missing.append('localized')
+                if not nav.poseAvailable:
+                    missing.append('poseAvailable')
+                if not nav.nav2:
+                    missing.append('nav2')
+                if not self.cache.navigation_route_ready:
+                    missing.append('route_ready')
+                if not snapshot.telemetry.map:
+                    missing.append('map')
+                should_cancel = False
+                cancel_detail = ''
+                if immediate_fail:
+                    should_cancel = True
+                    cancel_detail = f"source={state['source']} foreign={foreign_goal} reason={state['reason']}"
+                elif missing:
+                    now_m = self.cache.clock()
+                    if self._nav_unhealthy_since is None:
+                        self._nav_unhealthy_since = now_m
+                    if now_m - self._nav_unhealthy_since >= 1.5:
+                        should_cancel = True
+                        cancel_detail = f"unhealthy>1.5s missing={','.join(missing)}"
+                else:
+                    self._nav_unhealthy_since = None
+                if should_cancel:
+                    self._nav_unhealthy_since = None
+                    msg = f"{time.time():.3f} AUTO_CANCEL {cancel_detail}\n"
+                    logging.getLogger(__name__).warning(msg.strip())
+                    try:
+                        with open("/tmp/jetson_bridge_control.log", "a", encoding="utf-8") as fh:
+                            fh.write(msg)
+                    except OSError:
+                        pass
                     self.navigation.cancel()
                     state = policy.status()
+            else:
+                self._nav_unhealthy_since = None
             reason = state['reason']
             if policy.enabled and not state['ready']:
                 blocked = [f"{key}: {snapshot.sensors[key].reason}"
@@ -76,6 +111,12 @@ class ControlRuntime:
         return {'requested':True,'acknowledged':False,'simulated':False,'stopId':self.stop_id,
                 'message':'STOP requested; physical STOP unconfirmed. Use physical emergency stop when needed.'}
 
+    def _auto_lease_s(self):
+        raw = os.getenv('PBL6_AUTO_LEASE_MS', '').strip()
+        if not raw:
+            return 0.0
+        return min(5.0, max(0.0, float(raw) / 1000.0))
+
     def claim(self, source):
         if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
             raise PermissionError('Prior navigation goal must finish/cancel first')
@@ -85,6 +126,10 @@ class ControlRuntime:
         token = policy.claim(source)
         self.stop_id = self.stop_at = None
         lease_ms = int(min(1000.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
+        auto_lease_s = self._auto_lease_s() if source == 'autonomous' else 0.0
+        if auto_lease_s > 0.0:
+            with policy.lock:
+                policy.deadline = max(policy.deadline, policy.clock() + auto_lease_s)
         return {'lease': token, 'validForMs': lease_ms, 'source': source,
                 'jetsonMonotonicMs': policy.clock() * 1000, 'orderedFrames': True}
 
@@ -112,12 +157,17 @@ class ControlRuntime:
                 monotonic_deadline = getattr(body, 'expiresAtMonotonicMs', None)
                 now = policy.clock()
                 max_lease_s = min(1.0, max(0.05, float(os.getenv('PBL6_MAX_LEASE_MS', '200')) / 1000.0))
+                auto_lease_s = self._auto_lease_s() if (heartbeat and policy.source == 'autonomous') else 0.0
                 if monotonic_deadline is None:
                     remaining = body.expiresAtMs / 1000 - time.time()
                     max_remaining = max_lease_s + .05  # Legacy payload from an older backend.
                 else:
                     remaining = (monotonic_deadline - now * 1000) / 1000
-                    max_remaining = max_lease_s
+                    max_remaining = max_lease_s + .05  # Small cross-host monotonic drift slack.
+                if auto_lease_s > 0.0 and remaining <= 0:
+                    # Wi-Fi burst delay on an autonomous heartbeat while grace lease is still live:
+                    # drop the stale packet without aborting an active Nav2 goal.
+                    return {'accepted': False, 'superseded': True}
                 if not 0 < remaining <= max_remaining:
                     policy.stop('Stale/future command deadline')
                     raise ValueError('Stale/future command deadline')
@@ -127,8 +177,11 @@ class ControlRuntime:
                     policy.heartbeat(body.lease, body.sequence)
                 else:
                     policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
-                # Network age can only shorten the downstream lease.
-                policy.deadline = min(policy.deadline, now + remaining)
+                if auto_lease_s > 0.0:
+                    policy.deadline = max(policy.deadline, now + auto_lease_s)
+                else:
+                    # Network age can only shorten the downstream lease.
+                    policy.deadline = min(policy.deadline, now + min(remaining, max_lease_s))
                 return {'accepted': True, 'physicalMotionConfirmed': False,
                         'jetsonMonotonicMs': policy.clock() * 1000}
         logging.getLogger(__name__).warning(reject_line.strip())
@@ -142,7 +195,7 @@ class ControlRuntime:
         raise PermissionError('Invalid or expired ownership')
 
 
-def start_thingsboard(cache):
+def start_thingsboard(cache, frames=None):
     """Start the optional telemetry worker; leave native control ownership untouched."""
     if os.getenv("PBL6_THINGSBOARD_ENABLED", "false").strip().lower() != "true":
         return None
@@ -151,13 +204,16 @@ def start_thingsboard(cache):
         from .thingsboard.config import Config
         from .thingsboard.publisher import Adapter
         from .thingsboard.rpc_handler import RpcHandler
+        from .thingsboard.telemetry_mapper import map_media
 
         config = Config.from_env()
         if config.mode != "live":
             logger.warning("ThingsBoard native bridge requires live mode; run the DEMO simulator separately")
             return None
+        media_provider = (lambda snap: map_media(snap, frames)) if config.media_enabled else None
         adapter = Adapter(config, snapshot=cache.snapshot,
-                          rpc=RpcHandler(None, enabled=config.rpc_enabled))
+                          rpc=RpcHandler(None, enabled=config.rpc_enabled),
+                          media_provider=media_provider)
         adapter.start()
         return adapter
     except Exception as error:

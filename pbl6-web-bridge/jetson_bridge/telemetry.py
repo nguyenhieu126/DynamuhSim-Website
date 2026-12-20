@@ -8,7 +8,7 @@ from threading import RLock
 
 from backend.app.schemas.robot import (
     BridgeInfo, ControlStatus, Camera, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose, RobotEvent,
-    RobotStatus, SensorHealth, Snapshot, Telemetry, Velocity, Wheel,
+    RobotStatus, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
 )
 
 _CONTROL_TTL_SEC = min(5.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
@@ -20,6 +20,9 @@ TOPICS = {
     "lidar": ("/scan", "sensor_msgs/msg/LaserScan", 1.0),
     "odom": ("/odom", "nav_msgs/msg/Odometry", 1.0),
     "map": ("/map", "nav_msgs/msg/OccupancyGrid", 86400.0),
+    "keepout": ("/safety/keepout_mask", "nav_msgs/msg/OccupancyGrid", 86400.0),
+    "costmap": ("/global_costmap/costmap", "nav_msgs/msg/OccupancyGrid", 5.0),
+    "social_paths": ("/social/paths", "visualization_msgs/msg/MarkerArray", 2.0),
     "tf": ("/tf", "tf2_msgs/msg/TFMessage", 4.0),
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 1.0),
     "depth": ("/camera/camera/depth/image_rect_raw", "sensor_msgs/msg/Image", 1.0),
@@ -30,6 +33,7 @@ TOPICS = {
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
 }
 ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
+OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths"))
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
@@ -57,12 +61,16 @@ def euler(q):
             math.degrees(math.atan2(2*(w*z+x*y), 1-2*(y*y+z*z))))
 
 
+def _wrap_deg(angle: float) -> float:
+    return ((angle + 180.0) % 360.0) - 180.0
+
+
 def pose(p):
     return Pose(x=p.position.x, y=p.position.y, yaw=euler(p.orientation)[2])
 
 
 class TelemetryCache:
-    def __init__(self, clock=time.monotonic, wall=time.time):
+    def __init__(self, clock=time.monotonic, wall=time.time, estimate_imu_orientation=None):
         self.clock, self.wall = clock, wall
         self.lock = RLock()
         self.samples = {}
@@ -80,6 +88,119 @@ class TelemetryCache:
         self.navigation_route_ready = False
         self.odom_topic = TOPICS["odom"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
+        if estimate_imu_orientation is None:
+            estimate_imu_orientation = os.getenv("PBL6_IMU_ESTIMATE_ORIENTATION", "false").strip().lower() == "true"
+        self.estimate_imu_orientation = bool(estimate_imu_orientation)
+        self._imu_rpy = None
+        self._imu_rpy_at = None
+        self._map_from_odom = None  # (tx, ty, yaw_rad) for converting odom-frame social paths -> map frame
+
+    def set_map_from_odom(self, tx: float, ty: float, yaw_rad: float):
+        if all(math.isfinite(v) for v in (tx, ty, yaw_rad)):
+            with self.lock:
+                self._map_from_odom = (float(tx), float(ty), float(yaw_rad))
+
+    def _transform_to_map(self, frame_id: str, x: float, y: float):
+        if not (math.isfinite(x) and math.isfinite(y)):
+            return None
+        if frame_id == "map":
+            return (round(float(x), 3), round(float(y), 3))
+        if frame_id == "odom":
+            with self.lock:
+                tf = self._map_from_odom
+            if tf is None:
+                return None
+            tx, ty, yaw = tf
+            c, s = math.cos(yaw), math.sin(yaw)
+            return (round(tx + c * x - s * y, 3), round(ty + s * x + c * y, 3))
+        return None
+
+    def _parse_social_markers(self, msg):
+        grouped = {}
+        for m in getattr(msg, "markers", []):
+            if getattr(m, "action", 0) == 3:  # DELETEALL
+                continue
+            ns = getattr(m, "ns", "")
+            if ns not in ("current", "warming", "history", "forecast", "id"):
+                continue
+            frame = getattr(getattr(m, "header", None), "frame_id", "") or "odom"
+            tid = int(getattr(m, "id", 0))
+            row = grouped.setdefault(tid, {"id": tid, "position": None, "history": [], "predicted": [], "warming": False, "held": False})
+            if ns == "current":
+                pt = self._transform_to_map(frame, float(m.pose.position.x), float(m.pose.position.y))
+                if pt is not None:
+                    row["position"] = pt
+            elif ns == "warming":
+                pt = self._transform_to_map(frame, float(m.pose.position.x), float(m.pose.position.y))
+                if pt is not None:
+                    row["position"] = pt
+                    row["warming"] = True
+            elif ns == "history":
+                pts = [self._transform_to_map(frame, float(p.x), float(p.y)) for p in getattr(m, "points", [])[:64]]
+                row["history"] = [p for p in pts if p is not None]
+            elif ns == "forecast":
+                pts = [self._transform_to_map(frame, float(p.x), float(p.y)) for p in getattr(m, "points", [])[:64]]
+                row["predicted"] = [p for p in pts if p is not None]
+            elif ns == "id":
+                if "STILL" in str(getattr(m, "text", "")):
+                    row["held"] = True
+        tracks = []
+        for tid in sorted(grouped):
+            row = grouped[tid]
+            pos = row["position"]
+            if pos is None:
+                if row["predicted"]:
+                    pos = row["predicted"][0]
+                elif row["history"]:
+                    pos = row["history"][-1]
+                else:
+                    continue
+            heading = None
+            pred = row["predicted"]
+            hist = row["history"]
+            if len(pred) >= 2 and math.hypot(pred[-1][0] - pred[0][0], pred[-1][1] - pred[0][1]) >= 0.05:
+                heading = round(math.degrees(math.atan2(pred[-1][1] - pred[0][1], pred[-1][0] - pred[0][0])), 1)
+            elif len(hist) >= 2 and math.hypot(hist[-1][0] - hist[0][0], hist[-1][1] - hist[0][1]) >= 0.05:
+                heading = round(math.degrees(math.atan2(hist[-1][1] - hist[0][1], hist[-1][0] - hist[0][0])), 1)
+            tracks.append(SocialTrack(
+                id=row["id"], position=pos, history=hist, predicted=pred,
+                heading=heading, warming=row["warming"], held=row["held"],
+            ))
+            if len(tracks) >= 64:
+                break
+        return tracks
+
+    def _estimate_orientation(self, accel, angular):
+        ax, ay, az = accel
+        gx, gy, gz = angular
+        now = self.clock()
+        acc_norm = math.sqrt(ax * ax + ay * ay + az * az)
+        acc_valid = 2.0 <= acc_norm <= 25.0
+        acc_roll = math.degrees(math.atan2(ay, az)) if acc_valid else 0.0
+        acc_pitch = math.degrees(math.atan2(-ax, math.hypot(ay, az))) if acc_valid else 0.0
+        with self.lock:
+            prev = self._imu_rpy
+            prev_at = self._imu_rpy_at
+            dt = (now - prev_at) if prev_at is not None else -1.0
+            if prev is None or dt < 0.0 or dt > 1.0:
+                roll = acc_roll if acc_valid else (prev[0] if prev else 0.0)
+                pitch = acc_pitch if acc_valid else (prev[1] if prev else 0.0)
+                yaw = prev[2] if prev else 0.0
+            else:
+                roll_g = prev[0] + math.degrees(gx * dt)
+                pitch_g = prev[1] + math.degrees(gy * dt)
+                if acc_valid:
+                    alpha = 0.96
+                    # Shortest angular difference prevents wrap artifacts near +/-180 deg.
+                    roll = _wrap_deg(roll_g + (1.0 - alpha) * _wrap_deg(acc_roll - roll_g))
+                    pitch = max(-90.0, min(90.0, alpha * pitch_g + (1.0 - alpha) * acc_pitch))
+                else:
+                    roll = _wrap_deg(roll_g)
+                    pitch = max(-90.0, min(90.0, pitch_g))
+                yaw = _wrap_deg(prev[2] + math.degrees(gz * dt))
+            self._imu_rpy = (roll, pitch, yaw)
+            self._imu_rpy_at = now
+            return self._imu_rpy
 
     def record_navigation_completion(self, completion: NavigationCompletion):
         with self.lock:
@@ -111,8 +232,13 @@ class TelemetryCache:
                     raise ValueError("Expected ESP32 dynamuhsim_base diagnostics")
                 data = {v.key: str(v.value)[:256] for v in entries[0].values if v.key in DIAG_KEYS}
             elif key == "imu":
-                orientation = None if msg.orientation_covariance[0] == -1 else euler(msg.orientation)
-                data = IMU(acceleration=vector(msg.linear_acceleration), angular=vector(msg.angular_velocity), orientation=orientation)
+                accel = vector(msg.linear_acceleration)
+                angular = vector(msg.angular_velocity)
+                if msg.orientation_covariance[0] == -1:
+                    orientation = self._estimate_orientation(accel, angular) if self.estimate_imu_orientation else None
+                else:
+                    orientation = euler(msg.orientation)
+                data = IMU(acceleration=accel, angular=angular, orientation=orientation)
             elif key == "encoders":
                 if len(set(msg.name)) != len(msg.name) or any(n not in msg.name for n in JOINTS):
                     raise ValueError("Missing/duplicate wheel joints")
@@ -134,7 +260,7 @@ class TelemetryCache:
                 v = vector(msg.twist.twist.linear)
                 a = vector(msg.twist.twist.angular)
                 data = (Velocity(vx=v[0], vy=v[1], wz=a[2]), pose(msg.pose.pose))
-            elif key == "map":
+            elif key in ("map", "keepout", "costmap"):
                 info = msg.info
                 raw_cells = msg.data
                 if msg.header.frame_id != "map" or len(raw_cells) != info.width*info.height or (raw_cells and (min(raw_cells) < -1 or max(raw_cells) > 100)):
@@ -142,6 +268,8 @@ class TelemetryCache:
                 cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
                 data = OccupancyGrid(width=info.width, height=info.height, resolution=info.resolution,
                                      origin=pose(info.origin), frame=msg.header.frame_id, cells=cells)
+            elif key == "social_paths":
+                data = self._parse_social_markers(msg)
             elif key in ("localization", "slam_pose"):
                 covariance = msg.pose.covariance
                 if msg.header.frame_id != "map" or len(covariance) != 36 or not all(math.isfinite(x) for x in covariance):
@@ -168,7 +296,7 @@ class TelemetryCache:
                         "cancellation": "Observed canceled" if current and current.status == 5 else "Not confirmed"}
             else:
                 return
-            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback"))
+            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback", "keepout", "costmap", "social_paths"))
             with self.lock:
                 self.discovery[key] = ""
         except (ValueError, TypeError, AttributeError, IndexError, OverflowError) as error:
@@ -276,11 +404,14 @@ class TelemetryCache:
         if control_snap.enabled:
             status.state = control_snap.state
         telemetry = Telemetry(commanded=commanded_snap, velocity=odom[0] if odom else None, odomPose=odom[1] if odom else None,
-            camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []), map=data.get("map"),
+            camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []),
+            map=data.get("map"), keepoutMap=data.get("keepout"), costmap=data.get("costmap"),
+            socialTracks=data.get("social_paths", []),
+            aiAvailable="social_paths" in data or "social_stgcnn" in nodes_snap or "human_detector_node" in nodes_snap,
             navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
                 nav2=ros_ok and nav2_ready, **nav))
         errors = [RobotEvent(id=key, time=iso(wall_now), level="warning", title=f"{key}: unavailable",
-                   detail=h.reason) for key, h in health.items() if not h.valid]
+                   detail=h.reason) for key, h in health.items() if not h.valid and key not in OPTIONAL_TOPICS]
         return Snapshot(source="live", timestamp=iso(wall_now), status=status, telemetry=telemetry,
             control=control_snap, sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=domain,
             nodes=nodes_snap, diagnostics=diag), events=errors, navigationCompletions=navigation_completions)

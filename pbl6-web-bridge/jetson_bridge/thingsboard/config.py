@@ -33,6 +33,8 @@ class Config:
     publish_interval: float = 1.0
     system_interval: float = 5.0
     status_interval: float = 10.0
+    media_enabled: bool = False
+    media_interval: float = 2.0
     rpc_enabled: bool = False
     live_control_enabled: bool = False
 
@@ -49,7 +51,7 @@ class Config:
             raise ValueError(f"{_PREFIX}TLS must remain true")
         if self.qos != 1:
             raise ValueError(f"{_PREFIX}QOS must be 1")
-        for name in ("publish_interval", "system_interval", "status_interval"):
+        for name in ("publish_interval", "system_interval", "status_interval", "media_interval"):
             value = getattr(self, name)
             if not math.isfinite(value) or not 0.1 <= value <= 3600:
                 raise ValueError(f"{_PREFIX}{name.upper()} must be between 0.1 and 3600 seconds")
@@ -69,6 +71,8 @@ class Config:
             publish_interval=_interval("PUBLISH_INTERVAL", 1.0),
             system_interval=_interval("SYSTEM_INTERVAL", 5.0),
             status_interval=_interval("STATUS_INTERVAL", 10.0),
+            media_enabled=_flag("MEDIA_ENABLED"),
+            media_interval=_interval("MEDIA_INTERVAL", 2.0),
             rpc_enabled=_flag("RPC_ENABLED"),
             live_control_enabled=_flag("LIVE_CONTROL_ENABLED"),
         )

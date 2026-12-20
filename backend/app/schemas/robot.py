@@ -94,6 +94,16 @@ class TrackedObject(Model):
     predicted: list[tuple[float, float]]
 
 
+class SocialTrack(Model):
+    id: int
+    position: tuple[float, float]
+    history: list[tuple[float, float]] = Field(default_factory=list, max_length=64)
+    predicted: list[tuple[float, float]] = Field(default_factory=list, max_length=64)
+    heading: float | None = None  # degrees in map frame
+    warming: bool = False
+    held: bool = False
+
+
 class Navigation(Model):
     mapping: bool = False
     localized: bool = False
@@ -146,8 +156,11 @@ class Telemetry(Model):
     imu: IMU | None = None
     lidar: Lidar | None = None
     map: OccupancyGrid | None = None
+    keepoutMap: OccupancyGrid | None = None
+    costmap: OccupancyGrid | None = None
     camera: Camera = Field(default_factory=Camera)
     tracks: list[TrackedObject] = Field(default_factory=list)
+    socialTracks: list[SocialTrack] = Field(default_factory=list, max_length=64)
     aiAvailable: bool = False
     navigation: Navigation = Field(default_factory=Navigation)
 

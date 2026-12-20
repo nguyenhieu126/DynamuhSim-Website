@@ -1,5 +1,7 @@
 """Flatten the shared, freshness-filtered snapshot into ThingsBoard values."""
 
+import base64
+import json
 import math
 from pathlib import Path
 
@@ -58,6 +60,79 @@ def map_snapshot(snapshot: Snapshot) -> dict:
     if lidar:
         record("obstacle_distance", lidar.nearest)
     return mapped
+
+
+def _compact_jpeg_data_url(jpeg_bytes, max_width=320, max_height=240, max_b64_bytes=22000):
+    """Shrink an already-encoded JPEG preview for bounded ThingsBoard MQTT telemetry."""
+    if not jpeg_bytes:
+        return None
+    raw = jpeg_bytes
+    try:
+        import cv2
+        import numpy as np
+
+        buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        h, w = img.shape[:2]
+        ratio = min(1.0, max_width / max(1, w), max_height / max(1, h))
+        if ratio < 1.0:
+            img = cv2.resize(img, (max(1, round(w * ratio)), max(1, round(h * ratio))), interpolation=cv2.INTER_AREA)
+        for quality in (48, 35, 25):
+            ok, encoded = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            if not ok:
+                return None
+            candidate = encoded.tobytes()
+            if ((len(candidate) + 2) // 3) * 4 <= max_b64_bytes:
+                raw = candidate
+                break
+        else:
+            return None
+    except Exception:
+        if ((len(raw) + 2) // 3) * 4 > max_b64_bytes:
+            return None
+    return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+
+
+def map_lidar_scan(snapshot: Snapshot, max_points=90, max_range_m=5.0):
+    """Downsample fresh 2D LaserScan into compact JSON [[x,y],...] in metres."""
+    health = snapshot.sensors.get("lidar")
+    if not (snapshot.status.rosConnected and health and health.valid and health.state == "LIVE"):
+        return None
+    lidar = snapshot.telemetry.lidar if snapshot.telemetry else None
+    if (lidar is None or not lidar.ranges
+            or lidar.angleMin is None or lidar.angleIncrement is None):
+        return None
+    n = len(lidar.ranges)
+    step = max(1, n // max_points)
+    r_min = lidar.min if _finite(lidar.min) else 0.05
+    r_max = min(max_range_m, lidar.max) if _finite(lidar.max) else max_range_m
+    points = []
+    for i in range(0, n, step):
+        r = lidar.ranges[i]
+        if r is not None and _finite(r) and r_min <= r <= r_max:
+            angle = lidar.angleMin + i * lidar.angleIncrement
+            points.append([round(r * math.cos(angle), 2), round(r * math.sin(angle), 2)])
+            if len(points) >= max_points:
+                break
+    return json.dumps(points, separators=(",", ":"))
+
+
+def map_media(snapshot: Snapshot, frames=None) -> dict:
+    """Build bounded camera JPEG data-URLs and 2D LiDAR points for ThingsBoard widgets."""
+    out = {}
+    scan_json = map_lidar_scan(snapshot)
+    if scan_json is not None:
+        out["lidar_scan"] = scan_json
+    if frames is not None and snapshot.status.rosConnected:
+        for channel, key in (("rgb", "camera_rgb_frame"), ("depth", "camera_depth_frame")):
+            health = snapshot.sensors.get(channel)
+            if health and health.valid and health.state == "LIVE":
+                url = _compact_jpeg_data_url(frames.read(channel))
+                if url:
+                    out[key] = url
+    return out
 
 
 class SystemMetrics:

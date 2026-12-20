@@ -1,0 +1,467 @@
+{
+  "title": "DynamuhSim – Robot Monitoring & Control (PBL6)",
+  "name": "DynamuhSim – Robot Monitoring & Control (PBL6)",
+  "mobileHide": false,
+  "mobileOrder": null,
+  "configuration": {
+    "description": "Live RGB, Depth, and 2D LiDAR Radar over ThingsBoard MQTT",
+    "widgets": {
+      "3588ecf2-e312-4033-ae0d-7fef8ef59562": {
+        "id": "3588ecf2-e312-4033-ae0d-7fef8ef59562",
+        "type": "timeseries",
+        "typeFullFqn": "system.time_series_chart",
+        "config": {
+          "title": "IMU Orientation",
+          "showTitle": false,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "af0c7949-9d6a-476a-b457-9f25637852d5",
+              "dataKeys": [
+                {
+                  "name": "imu_roll",
+                  "type": "timeseries",
+                  "label": "Roll (°)",
+                  "color": "#1E88E5",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "°",
+                  "decimals": 1
+                },
+                {
+                  "name": "imu_pitch",
+                  "type": "timeseries",
+                  "label": "Pitch (°)",
+                  "color": "#FB8C00",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "°",
+                  "decimals": 1
+                },
+                {
+                  "name": "imu_yaw",
+                  "type": "timeseries",
+                  "label": "Yaw (°)",
+                  "color": "#43A047",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "°",
+                  "decimals": 1
+                }
+              ]
+            }
+          ],
+          "useDashboardTimewindow": true,
+          "settings": {
+            "dataZoom": false,
+            "showLegend": true,
+            "legendConfig": {
+              "direction": "column",
+              "position": "top",
+              "sortDataKeys": false,
+              "showMin": false,
+              "showMax": false,
+              "showAvg": false,
+              "showTotal": false,
+              "showLatest": false
+            },
+            "yAxes": {
+              "default": {
+                "id": "default",
+                "order": 0,
+                "position": "left",
+                "show": true,
+                "units": "°",
+                "decimals": 0
+              }
+            }
+          },
+          "enableDataExport": false,
+          "showTitleIcon": true,
+          "titleIcon": "show_chart",
+          "iconColor": "#00695C",
+          "iconSize": "20px",
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          },
+          "enableFullscreen": false
+        },
+        "sizeX": 24,
+        "sizeY": 8
+      },
+      "56fed7d5-753a-4c0f-ac19-9e25bd8448b8": {
+        "id": "56fed7d5-753a-4c0f-ac19-9e25bd8448b8",
+        "type": "timeseries",
+        "typeFullFqn": "system.time_series_chart",
+        "config": {
+          "title": "Encoder Wheel Speed (RPM)",
+          "showTitle": false,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "af0c7949-9d6a-476a-b457-9f25637852d5",
+              "dataKeys": [
+                {
+                  "name": "rpm_fl",
+                  "type": "timeseries",
+                  "label": "FL",
+                  "color": "#1E88E5",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "RPM",
+                  "decimals": 0
+                },
+                {
+                  "name": "rpm_fr",
+                  "type": "timeseries",
+                  "label": "FR",
+                  "color": "#FB8C00",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "RPM",
+                  "decimals": 0
+                },
+                {
+                  "name": "rpm_rl",
+                  "type": "timeseries",
+                  "label": "RL",
+                  "color": "#43A047",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "RPM",
+                  "decimals": 0
+                },
+                {
+                  "name": "rpm_rr",
+                  "type": "timeseries",
+                  "label": "RR",
+                  "color": "#8E24AA",
+                  "settings": {
+                    "lineSettings": {
+                      "smooth": false
+                    }
+                  },
+                  "units": "RPM",
+                  "decimals": 0
+                }
+              ]
+            }
+          ],
+          "useDashboardTimewindow": true,
+          "settings": {
+            "dataZoom": false,
+            "showLegend": true,
+            "legendConfig": {
+              "direction": "column",
+              "position": "top",
+              "sortDataKeys": false,
+              "showMin": false,
+              "showMax": false,
+              "showAvg": false,
+              "showTotal": false,
+              "showLatest": false
+            },
+            "yAxes": {
+              "default": {
+                "id": "default",
+                "order": 0,
+                "position": "left",
+                "show": true,
+                "units": "RPM",
+                "decimals": 0
+              }
+            }
+          },
+          "enableDataExport": false,
+          "showTitleIcon": true,
+          "titleIcon": "equalizer",
+          "iconColor": "#00695C",
+          "iconSize": "20px",
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          },
+          "enableFullscreen": false
+        },
+        "sizeX": 24,
+        "sizeY": 8
+      },
+      "e3f97802-0564-4390-b1d0-bb81988cf747": {
+        "id": "e3f97802-0564-4390-b1d0-bb81988cf747",
+        "type": "alarm",
+        "typeFullFqn": "system.alarm_widgets.alarms_table",
+        "config": {
+          "title": "Alarms & Events",
+          "showTitle": false,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "alarmSource": {
+            "type": "entity",
+            "entityAliasId": "af0c7949-9d6a-476a-b457-9f25637852d5",
+            "dataKeys": [
+              {
+                "name": "type",
+                "type": "alarm",
+                "label": "Alarm",
+                "color": "#2196f3",
+                "settings": {}
+              },
+              {
+                "name": "severity",
+                "type": "alarm",
+                "label": "Severity",
+                "color": "#4caf50",
+                "settings": {}
+              },
+              {
+                "name": "createdTime",
+                "type": "alarm",
+                "label": "Time",
+                "color": "#f44336",
+                "settings": {}
+              },
+              {
+                "name": "status",
+                "type": "alarm",
+                "label": "Status",
+                "color": "#ffc107",
+                "settings": {}
+              }
+            ]
+          },
+          "alarmFilterConfig": {
+            "searchPropagatedAlarms": true
+          },
+          "alarmsPollingInterval": 5,
+          "useDashboardTimewindow": true,
+          "settings": {
+            "defaultPageSize": 5,
+            "pageStepIncrement": 5,
+            "pageStepCount": 3
+          },
+          "enableDataExport": false,
+          "showTitleIcon": true,
+          "titleIcon": "notifications_none",
+          "iconColor": "#00695C",
+          "iconSize": "20px",
+          "noDataDisplayMessage": "No active or recent alarms",
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          },
+          "enableFullscreen": false,
+          "datasources": []
+        },
+        "sizeX": 24,
+        "sizeY": 8
+      }
+    },
+    "states": {
+      "default": {
+        "name": "DynamuhSim – Robot Monitoring & Control (PBL6)",
+        "root": true,
+        "layouts": {
+          "main": {
+            "widgets": {},
+            "gridSettings": {
+              "layoutType": "html",
+              "htmlPageConfig": {
+                "settings": {
+                  "type": "ANGULAR",
+                  "html": "<div class=\"dash\">\n  <header class=\"hdr\">\n    <div class=\"hdr__brand\">\n      <span class=\"hdr__logo\"><tb-icon>mdi:robot-outline</tb-icon></span>\n      <div class=\"hdr__titles\">\n        <h1 class=\"hdr__title\">DynamuhSim</h1>\n        <p class=\"hdr__sub\">Robot Monitoring &amp; Control (PBL6)</p>\n      </div>\n    </div>\n    <div class=\"hdr__pills\">\n      <span class=\"pill\" [class.pill--ok]=\"onlineTone === 'ok'\" [class.pill--err]=\"onlineTone === 'err'\" [class.pill--muted]=\"onlineTone === 'muted'\">\n        <i class=\"pill__dot\"></i>{{ onlineLabel }}\n      </span>\n      @for (s of subsystemPills; track s.key) {\n        <span class=\"pill\" [class.pill--ok]=\"s.tone === 'ok'\" [class.pill--err]=\"s.tone === 'err'\" [class.pill--muted]=\"s.tone === 'muted'\">\n          <i class=\"pill__dot\"></i>{{ s.label }}\n        </span>\n      }\n    </div>\n    <div class=\"hdr__right\">\n      <span class=\"hdr__fresh\" [attr.title]=\"lastUpdateTitle\">{{ lastUpdateText }}</span>\n      <span class=\"pill pill--mode\"><tb-icon>database</tb-icon>Data: {{ dataSourceLabel }}</span>\n    </div>\n  </header>\n\n  <div class=\"grid\">\n    <section class=\"card c-7\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>videocam</tb-icon>RGB Camera <small>(Live Preview)</small></span>\n        <div class=\"card__actions\">\n          <span class=\"badge\" [class.badge--ok]=\"camTone === 'ok'\" [class.badge--err]=\"camTone === 'err'\" [class.badge--muted]=\"camTone === 'muted'\">{{ camLabel }}</span>\n          <button type=\"button\" class=\"icon-btn\" title=\"Toggle fullscreen\" (click)=\"toggleFullscreen('rgb')\"><tb-icon>fullscreen</tb-icon></button>\n        </div>\n      </div>\n      <div class=\"cam-box\" [class.is-fs]=\"fsPanel === 'rgb'\">\n        @if (rgbFrame) {\n          <img class=\"cam-img\" [src]=\"rgbFrame\" alt=\"RGB Camera\" />\n        } @else {\n          <tb-icon>mdi:video-off-outline</tb-icon>\n          <span class=\"cam-box__label\">RGB Video Stream Unavailable</span>\n          <span class=\"cam-box__sub\">Awaiting camera_rgb_frame telemetry</span>\n        }\n      </div>\n    </section>\n\n    <section class=\"card c-7\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>mdi:camera-iris</tb-icon>Depth Camera</span>\n        <div class=\"card__actions\">\n          <span class=\"badge\" [class.badge--ok]=\"depthTone === 'ok'\" [class.badge--err]=\"depthTone === 'err'\" [class.badge--muted]=\"depthTone === 'muted'\">{{ depthLabel }}</span>\n          <button type=\"button\" class=\"icon-btn\" title=\"Toggle fullscreen\" (click)=\"toggleFullscreen('depth')\"><tb-icon>fullscreen</tb-icon></button>\n        </div>\n      </div>\n      <div class=\"depth-wrap\" [class.is-fs]=\"fsPanel === 'depth'\">\n        <div class=\"depth-box\" [class.depth-box--live]=\"!!depthFrame\">\n          @if (depthFrame) {\n            <img class=\"cam-img\" [src]=\"depthFrame\" alt=\"Depth Camera\" />\n          } @else {\n            <div class=\"depth-box__overlay\">\n              <tb-icon>mdi:layers-outline</tb-icon>\n              <span>Awaiting camera_depth_frame telemetry</span>\n            </div>\n          }\n        </div>\n        <div class=\"depth-scale\">\n          <span>5.0 m</span>\n          <div class=\"depth-scale__bar\"></div>\n          <span>0.0 m</span>\n        </div>\n      </div>\n    </section>\n\n    <section class=\"card c-5\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>mdi:radar</tb-icon>LiDAR <small>(2D Scan)</small></span>\n      </div>\n      <div class=\"lidar-wrap\">\n        <div class=\"radar-stage\">\n          <div class=\"radar\">\n            <div class=\"radar__ring radar__ring--1\"></div>\n            <div class=\"radar__ring radar__ring--2\"></div>\n            <div class=\"radar__ring radar__ring--3\"></div>\n            <div class=\"radar__axis radar__axis--h\"></div>\n            <div class=\"radar__axis radar__axis--v\"></div>\n            <svg class=\"radar__svg\" viewBox=\"-5 -5 10 10\" preserveAspectRatio=\"xMidYMid meet\">\n              @for (pt of lidarPoints; track $index) {\n                <circle [attr.cx]=\"pt.cx\" [attr.cy]=\"pt.cy\" [attr.r]=\"pt.near ? 0.16 : 0.11\" [attr.fill]=\"pt.near ? '#F97316' : '#38BDF8'\" />\n              }\n            </svg>\n            <span class=\"radar__deg radar__deg--n\">90°</span>\n            <span class=\"radar__deg radar__deg--e\">0°</span>\n            <span class=\"radar__deg radar__deg--s\">270°</span>\n            <span class=\"radar__deg radar__deg--w\">180°</span>\n            <span class=\"radar__bot\"><tb-icon>mdi:robot-outline</tb-icon></span>\n          </div>\n        </div>\n        <div class=\"lidar-stats\">\n          <div class=\"mini-stat\">\n            <span class=\"mini-stat__label\">Nearest obstacle</span>\n            <span class=\"mini-stat__val\">{{ obstacleText }}</span>\n          </div>\n          <div class=\"mini-stat\">\n            <span class=\"mini-stat__label\">Scan status</span>\n            <span class=\"pill pill--sm\" [class.pill--ok]=\"lidarTone === 'ok'\" [class.pill--err]=\"lidarTone === 'err'\" [class.pill--muted]=\"lidarTone === 'muted'\">\n              <i class=\"pill__dot\"></i>{{ lidarLabel }}\n            </span>\n          </div>\n        </div>\n      </div>\n    </section>\n\n    <section class=\"card c-5\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>mdi:gamepad-variant-outline</tb-icon>Robot Control</span>\n        @if (controlDisabled) {\n          <span class=\"badge badge--warn\">{{ dataSourceLabel }} / Safe</span>\n        }\n      </div>\n      <div class=\"ctrl\">\n        <div class=\"ctrl__top\">\n          <div class=\"dpad\">\n            <button type=\"button\" class=\"dpad__btn dpad__up\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('forward')\"><tb-icon>keyboard_arrow_up</tb-icon></button>\n            <button type=\"button\" class=\"dpad__btn dpad__left\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('strafe_left')\"><tb-icon>keyboard_arrow_left</tb-icon></button>\n            <button type=\"button\" class=\"dpad__stop\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('stop')\"><tb-icon>stop</tb-icon></button>\n            <button type=\"button\" class=\"dpad__btn dpad__right\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('strafe_right')\"><tb-icon>keyboard_arrow_right</tb-icon></button>\n            <button type=\"button\" class=\"dpad__btn dpad__down\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('backward')\"><tb-icon>keyboard_arrow_down</tb-icon></button>\n          </div>\n          <div class=\"rot\">\n            <button type=\"button\" class=\"rot__btn\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('rotate_left')\"><tb-icon>rotate_left</tb-icon><span>Rotate Left (+ω)</span></button>\n            <button type=\"button\" class=\"rot__btn\" [disabled]=\"controlDisabled\" (click)=\"sendCmd('rotate_right')\"><tb-icon>rotate_right</tb-icon><span>Rotate Right (−ω)</span></button>\n          </div>\n        </div>\n        <div class=\"ctrl__modes\">\n          <button type=\"button\" class=\"mode-btn\" [class.is-active]=\"driveMode === 'auto'\" [disabled]=\"controlDisabled\" (click)=\"setMode('auto')\"><tb-icon>play_arrow</tb-icon>Auto (Nav2)</button>\n          <button type=\"button\" class=\"mode-btn\" [class.is-active]=\"driveMode === 'manual'\" [disabled]=\"controlDisabled\" (click)=\"setMode('manual')\"><tb-icon>sports_esports</tb-icon>Manual</button>\n        </div>\n      </div>\n    </section>\n\n    <div class=\"embed-cell c-9\">\n      <tb-dashboard-state class=\"tb-ai-framed\" [ctx]=\"ctx\" stateId=\"imu_orientation\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n    </div>\n\n    <section class=\"card c-4\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>mdi:axis-arrow</tb-icon>IMU <small>(Current)</small></span>\n      </div>\n      <div class=\"imu-list\">\n        <div class=\"imu-row imu-row--blue\">\n          <span class=\"imu-row__label\">Roll</span>\n          <span class=\"imu-row__val\">{{ rollText }}</span>\n        </div>\n        <div class=\"imu-row imu-row--orange\">\n          <span class=\"imu-row__label\">Pitch</span>\n          <span class=\"imu-row__val\">{{ pitchText }}</span>\n        </div>\n        <div class=\"imu-row imu-row--green\">\n          <span class=\"imu-row__label\">Yaw</span>\n          <span class=\"imu-row__val\">{{ yawText }}</span>\n        </div>\n      </div>\n    </section>\n\n    <section class=\"card c-6\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>speed</tb-icon>Robot Velocity</span>\n        <span class=\"badge badge--teal\">Target: {{ targetSpeedText }}</span>\n      </div>\n      <div class=\"vel\">\n        <div class=\"vel__main\">\n          <span class=\"vel__label\">Linear speed (vx, vy)</span>\n          <span class=\"vel__val\">{{ linearSpeedText }}</span>\n        </div>\n        <div class=\"vel__bar\">\n          <input type=\"range\" class=\"vel__slider\" min=\"0\" max=\"1\" step=\"0.01\" [value]=\"targetSpeed\" (input)=\"onSpeedSlide($event)\" [style.background]=\"'linear-gradient(90deg, #10B981 0%, #00695C ' + targetSpeedPct + '%, #E2E8F0 ' + targetSpeedPct + '%)'\" aria-label=\"Target linear speed (m/s)\" />\n          <div class=\"vel__ticks\"><span>0.0</span><span>0.5</span><span>1.0 m/s</span></div>\n        </div>\n        <div class=\"vel__sub\">\n          <div class=\"vel__sub-card\"><span>vx</span><b>{{ vxText }}</b></div>\n          <div class=\"vel__sub-card\"><span>vy</span><b>{{ vyText }}</b></div>\n        </div>\n        <div class=\"vel__ang\">\n          <span>Angular speed (ωz)</span>\n          <b>{{ wzText }}</b>\n        </div>\n      </div>\n    </section>\n\n    <section class=\"card c-5\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>location_on</tb-icon>Pose <small>(Odometry)</small></span>\n      </div>\n      <div class=\"pose-list\">\n        <div class=\"pose-card\">\n          <span class=\"pose-card__axis\">X</span>\n          <span class=\"pose-card__val\">{{ poseXText }}</span>\n        </div>\n        <div class=\"pose-card\">\n          <span class=\"pose-card__axis\">Y</span>\n          <span class=\"pose-card__val\">{{ poseYText }}</span>\n        </div>\n      </div>\n    </section>\n\n    <div class=\"embed-cell c-9\">\n      <tb-dashboard-state class=\"tb-ai-framed\" [ctx]=\"ctx\" stateId=\"encoder_wheel_speed\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n    </div>\n\n    <section class=\"card c-5\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>mdi:tire</tb-icon>Encoder <small>(Current RPM)</small></span>\n      </div>\n      <div class=\"rpm-grid\">\n        @for (w of wheels; track w.key) {\n          <div [class]=\"'rpm-card rpm-card--' + w.color\">\n            <span class=\"rpm-card__label\"><i></i>{{ w.label }}</span>\n            <span class=\"rpm-card__val\">{{ w.text }}</span>\n          </div>\n        }\n      </div>\n    </section>\n\n    <section class=\"card c-5\">\n      <div class=\"card__head\">\n        <span class=\"card__title\"><tb-icon>memory</tb-icon>System <small>(Jetson)</small></span>\n      </div>\n      <div class=\"sys\">\n        <div class=\"sys__gauges\">\n          <div class=\"sgauge\">\n            <svg viewBox=\"0 0 120 74\">\n              <path class=\"sgauge__track\" d=\"M16 64 A44 44 0 0 1 104 64\" pathLength=\"100\"/>\n              <path class=\"sgauge__fill sgauge__fill--cpu\" d=\"M16 64 A44 44 0 0 1 104 64\" pathLength=\"100\" [attr.stroke-dasharray]=\"cpuDash\"/>\n            </svg>\n            <div class=\"sgauge__center\">\n              <span class=\"sgauge__lbl\">CPU</span>\n              <span class=\"sgauge__val\">{{ cpuText }}</span>\n            </div>\n          </div>\n          <div class=\"sgauge\">\n            <svg viewBox=\"0 0 120 74\">\n              <path class=\"sgauge__track\" d=\"M16 64 A44 44 0 0 1 104 64\" pathLength=\"100\"/>\n              <path class=\"sgauge__fill sgauge__fill--ram\" d=\"M16 64 A44 44 0 0 1 104 64\" pathLength=\"100\" [attr.stroke-dasharray]=\"ramDash\"/>\n            </svg>\n            <div class=\"sgauge__center\">\n              <span class=\"sgauge__lbl\">RAM</span>\n              <span class=\"sgauge__val\">{{ ramText }}</span>\n            </div>\n          </div>\n        </div>\n        <div [class]=\"'temp-card temp-card--' + tempTone\">\n          <span class=\"temp-card__left\"><tb-icon>thermostat</tb-icon>Temperature</span>\n          <span class=\"temp-card__val\">{{ tempText }}</span>\n        </div>\n      </div>\n    </section>\n\n    <div class=\"embed-cell c-5\">\n      <tb-dashboard-state class=\"tb-ai-framed\" [ctx]=\"ctx\" stateId=\"alarms___events\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n    </div>\n  </div>\n</div>",
+                  "css": "/* tb-ai-palette */ .dash { --canvas: var(--tb-ai-canvas, #F7F8FA); --surface: var(--tb-ai-surface, #FFFFFF); --text: var(--tb-ai-text, rgba(0,0,0,0.87)); --text-secondary: var(--tb-ai-text-secondary, rgba(0,0,0,0.54)); --border: var(--tb-ai-border, rgba(0,0,0,0.12)); --primary: var(--tb-ai-primary, var(--tb-primary-500, #00695C)); --on-primary: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)); --accent: var(--tb-ai-accent, var(--tb-accent-500, #FF5722)); }\ntb-icon { width: 1em; height: 1em; min-width: 1em; min-height: 1em; font-size: 24px; line-height: 1; }\n.dash { --tb-ai-font: 'Inter',Roboto,sans-serif; --tb-ai-card-border: 1px solid #E2E8F0; --tb-ai-card-radius: 12px; --tb-ai-card-shadow: 0 1px 3px rgba(15,23,42,.05); --tb-ai-card-padding: 12px 14px; --tb-ai-card-title-size: 15px; --tb-ai-card-title-weight: 600; --tb-ai-card-title-color: #0F172A; --tb-ai-card-title-line-height: 22px; --tb-ai-table-header-size: 11px; --tb-ai-table-header-weight: 600; --tb-ai-table-header-color: #64748B; --tb-ai-table-cell-size: 12px; --tb-ai-table-cell-weight: 400; --tb-ai-table-cell-color: #0F172A; --tb-ai-table-divider-color: #E2E8F0; container: dash / inline-size; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; background: #EEF2F6; color: #0F172A; font-family: var(--tb-ai-font); overflow-y: auto; }\n.hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 10px 16px; background: #fff; border: var(--tb-ai-card-border); border-radius: var(--tb-ai-card-radius); box-shadow: var(--tb-ai-card-shadow); }\n.hdr__brand { display: flex; align-items: center; gap: 12px; }\n.hdr__logo { width: 42px; height: 42px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; background: color-mix(in srgb,#00695C 12%,transparent); color: #00695C; }\n.hdr__logo tb-icon { font-size: 26px; }\n.hdr__title { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; color: #0F172A; }\n.hdr__sub { margin: 2px 0 0; font-size: 13px; color: #64748B; }\n.hdr__pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }\n.hdr__right { display: flex; align-items: center; gap: 10px; margin-left: auto; }\n.hdr__fresh { font-size: 12px; color: #64748B; white-space: nowrap; }\n.pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid #E2E8F0; background: #fff; color: #64748B; white-space: nowrap; }\n.pill--sm { padding: 3px 9px; font-size: 12px; }\n.pill__dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; white-space: nowrap; }\n.pill--ok { color: #059669; background: #ECFDF5; border-color: #A7F3D0; }\n.pill--err { color: #DC2626; background: #FEF2F2; border-color: #FECACA; }\n.pill--muted { color: #64748B; background: #F1F5F9; border-color: #CBD5E1; }\n.pill--mode { color: #00695C; background: #F0FDFA; border-color: #99F6E4; }\n.pill--mode tb-icon { font-size: 15px; }\n.grid { display: grid; grid-template-columns: repeat(24,minmax(0,1fr)); grid-template-rows: minmax(285px,1.42fr) minmax(205px,1fr) minmax(205px,1fr); gap: 10px; flex: 1; min-height: 0; }\n.c-7 { grid-column: span 7; } .c-6 { grid-column: span 6; } .c-9 { grid-column: span 9; } .c-4 { grid-column: span 4; } .c-5 { grid-column: span 5; }\n.card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: #fff; border: var(--tb-ai-card-border); border-radius: var(--tb-ai-card-radius); box-shadow: var(--tb-ai-card-shadow); min-width: 0; min-height: 0; overflow: hidden; }\n.card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; flex-wrap: wrap; }\n.card__title { display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 600; line-height: 22px; color: #0F172A; white-space: nowrap; }\n.card__title tb-icon { font-size: 18px; color: #00695C; }\n.card__title small { font-weight: 400; font-size: 13px; color: #64748B; }\n.card__actions { display: flex; align-items: center; gap: 6px; }\n.badge { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; flex: none; }\n.badge--ok { color: #059669; background: #ECFDF5; } .badge--err { color: #DC2626; background: #FEF2F2; } .badge--warn { color: #D97706; background: #FFFBEB; } .badge--muted { color: #64748B; background: #F1F5F9; } .badge--teal { color: #00695C; background: #F0FDFA; border: 1px solid #99F6E4; }\n.icon-btn { width: 26px; height: 26px; border: 1px solid #E2E8F0; border-radius: 6px; background: #fff; color: #64748B; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }\n.icon-btn tb-icon { font-size: 16px; }\n.cam-box { flex: 1; min-height: 0; width: 100%; border-radius: 8px; background: #0B1220; color: #94A3B8; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; text-align: center; box-sizing: border-box; }\n.cam-box tb-icon { font-size: 32px; color: #64748B; }\n.cam-box__label { font-size: 13px; font-weight: 600; color: #E2E8F0; }\n.cam-box__sub { font-size: 11px; color: #94A3B8; }\n.is-fs { position: fixed; inset: 16px; z-index: 1000; height: auto!important; width: auto!important; }\n.depth-wrap { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: 6px; overflow: hidden; }\n.depth-box { flex: 1; min-width: 0; min-height: 0; border-radius: 8px; background: linear-gradient(180deg,#1e1b4b 0%,#2563eb 35%,#06b6d4 62%,#22c55e 80%,#eab308 100%); display: flex; align-items: center; justify-content: center; }\n.depth-box__overlay { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 12px; border-radius: 8px; background: rgba(15,23,42,.62); color: #F8FAFC; font-size: 12px; font-weight: 500; text-align: center; }\n.depth-box__overlay tb-icon { font-size: 24px; }\n.depth-scale { display: flex; flex-direction: column; align-items: center; justify-content: space-between; font-size: 10px; font-weight: 600; color: #475569; flex: none; width: 30px; }\n.depth-scale__bar { width: 12px; flex: 1; margin: 4px 0; border-radius: 999px; background: linear-gradient(180deg,#eab308 0%,#22c55e 25%,#06b6d4 50%,#2563eb 75%,#1e1b4b 100%); white-space: nowrap; }\n.lidar-wrap { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); align-items: center; gap: 10px; }\n.radar-stage { display: flex; align-items: center; justify-content: center; height: 100%; min-height: 0; }\n.radar { position: relative; height: 100%; max-height: 192px; aspect-ratio: 1/1; border-radius: 10px; background: #0B1220; border: 1px solid #1E293B; overflow: hidden; }\n.radar__ring { position: absolute; border: 1px solid rgba(56,189,248,.25); border-radius: 50%; left: 50%; top: 50%; transform: translate(-50%,-50%); white-space: nowrap; flex: none; }\n.radar__ring--1 { width: 32%; height: 32%; } .radar__ring--2 { width: 62%; height: 62%; } .radar__ring--3 { width: 90%; height: 90%; }\n.radar__axis { position: absolute; background: rgba(56,189,248,.18); }\n.radar__axis--h { left: 5%; right: 5%; top: 50%; height: 1px; } .radar__axis--v { top: 5%; bottom: 5%; left: 50%; width: 1px; }\n.radar__deg { position: absolute; font-size: 10px; font-weight: 600; color: #94A3B8; }\n.radar__deg--n { top: 4px; left: 50%; transform: translateX(-50%); } .radar__deg--s { bottom: 4px; left: 50%; transform: translateX(-50%); } .radar__deg--e { right: 5px; top: 50%; transform: translateY(-50%); } .radar__deg--w { left: 5px; top: 50%; transform: translateY(-50%); }\n.radar__bot { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 26px; height: 26px; border-radius: 6px; background: rgba(15,23,42,.95); border: 1.5px solid #38BDF8; color: #38BDF8; display: inline-flex; align-items: center; justify-content: center; }\n.radar__bot tb-icon { font-size: 16px; }\n.lidar-stats { display: flex; flex-direction: column; gap: 8px; min-width: 0; }\n.mini-stat { display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 8px; border: 1px solid #E2E8F0; background: #F8FAFC; }\n.mini-stat__label { font-size: 12px; color: #64748B; font-weight: 500; }\n.mini-stat__val { font-size: 22px; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; }\n.ctrl { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }\n.ctrl__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 1; min-height: 0; flex-wrap: wrap; }\n.dpad { display: grid; grid-template-columns: repeat(3,40px); grid-template-rows: repeat(3,40px); gap: 4px; margin: 0 auto; }\n.dpad__btn,.dpad__stop { border-radius: 10px; border: 1px solid #CBD5E1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: #F8FAFC; color: #0F172A; }\n.dpad__btn tb-icon { font-size: 22px; }\n.dpad__up { grid-column: 2; grid-row: 1; } .dpad__left { grid-column: 1; grid-row: 2; } .dpad__stop { grid-column: 2; grid-row: 2; border-radius: 50%; background: #EF4444; border-color: #DC2626; color: #fff; white-space: nowrap; flex: none; } .dpad__stop tb-icon { font-size: 20px; } .dpad__right { grid-column: 3; grid-row: 2; } .dpad__down { grid-column: 2; grid-row: 3; }\n.dpad__btn:disabled,.dpad__stop:disabled,.rot__btn:disabled,.mode-btn:disabled { opacity: .65; cursor: not-allowed; }\n.rot { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }\n.rot__btn { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px 8px; border-radius: 10px; border: 1px solid #CBD5E1; background: #F8FAFC; color: #0F172A; font-size: 12px; font-weight: 600; cursor: pointer; text-align: center; }\n.rot__btn tb-icon { font-size: 18px; flex: none; }\n.ctrl__modes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex: none; }\n.mode-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid #CBD5E1; background: #F8FAFC; color: #0F172A; font-size: 13px; font-weight: 600; cursor: pointer; }\n.mode-btn tb-icon { font-size: 17px; } .mode-btn.is-active { background: #00695C; border-color: #00695C; color: #fff; }\n.embed-cell { height: 100%; min-height: 0; min-width: 0; border-radius: var(--tb-ai-card-radius); overflow: hidden; box-shadow: var(--tb-ai-card-shadow); border: var(--tb-ai-card-border); background: #fff; }\n.embed-cell tb-dashboard-state { display: block; width: 100%; height: 100%; }\n.imu-list { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }\n.imu-row { flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 8px; border: 1px solid #E2E8F0; border-left-width: 4px; }\n.imu-row--blue { border-left-color: #3B82F6; background: #EFF6FF; } .imu-row--blue .imu-row__val { color: #2563EB; }\n.imu-row--orange { border-left-color: #F97316; background: #FFF7ED; } .imu-row--orange .imu-row__val { color: #EA580C; }\n.imu-row--green { border-left-color: #10B981; background: #ECFDF5; } .imu-row--green .imu-row__val { color: #059669; }\n.imu-row__label { font-size: 13px; font-weight: 600; color: #475569; } .imu-row__val { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }\n.vel { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }\n.vel__main { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }\n.vel__label { font-size: 13px; color: #64748B; font-weight: 500; } .vel__val { font-size: 26px; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; }\n.vel__slider { -webkit-appearance: none; appearance: none; width: 100%; height: 16px; margin: 0; border-radius: 999px; background: #E2E8F0; outline: none; cursor: pointer; white-space: nowrap; flex: none; }\n.vel__slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #00695C; box-shadow: 0 1px 4px rgba(15,23,42,.25); cursor: grab; }\n.vel__slider::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%; background: #fff; border: 3px solid #00695C; box-shadow: 0 1px 4px rgba(15,23,42,.25); cursor: grab; }\n.vel__ticks { display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: #64748B; font-weight: 500; }\n.vel__sub { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }\n.vel__sub-card { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; border-radius: 8px; background: #F8FAFC; border: 1px solid #E2E8F0; font-size: 12px; color: #64748B; }\n.vel__sub-card b { font-size: 14px; color: #0F172A; font-variant-numeric: tabular-nums; }\n.vel__ang { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 8px; background: #F0FDFA; border: 1px solid #CCFBF1; font-size: 13px; color: #0F766E; font-weight: 600; }\n.vel__ang b { font-size: 16px; color: #0F172A; font-variant-numeric: tabular-nums; }\n.pose-list { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; }\n.pose-card { flex: 1; display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 10px; border: 1px solid #CCFBF1; background: #F0FDFA; }\n.pose-card__axis { font-size: 15px; font-weight: 700; color: #00695C; } .pose-card__val { font-size: 26px; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; }\n.rpm-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 8px; }\n.rpm-card { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 10px 12px; border-radius: 8px; border: 1px solid #E2E8F0; }\n.rpm-card__label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #475569; }\n.rpm-card__label i { width: 8px; height: 8px; border-radius: 50%; }\n.rpm-card__val { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }\n.rpm-card--blue { background: #EFF6FF; border-color: #BFDBFE; } .rpm-card--blue .rpm-card__label i { background: #3B82F6; } .rpm-card--blue .rpm-card__val { color: #2563EB; }\n.rpm-card--orange { background: #FFF7ED; border-color: #FED7AA; } .rpm-card--orange .rpm-card__label i { background: #F97316; } .rpm-card--orange .rpm-card__val { color: #EA580C; }\n.rpm-card--green { background: #ECFDF5; border-color: #A7F3D0; } .rpm-card--green .rpm-card__label i { background: #10B981; } .rpm-card--green .rpm-card__val { color: #059669; }\n.rpm-card--purple { background: #F5F3FF; border-color: #DDD6FE; } .rpm-card--purple .rpm-card__label i { background: #8B5CF6; } .rpm-card--purple .rpm-card__val { color: #7C3AED; }\n.sys { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }\n.sys__gauges { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }\n.sgauge { position: relative; display: flex; flex-direction: column; align-items: center; }\n.sgauge svg { width: 100%; max-width: 142px; height: auto; display: block; }\n.sgauge__track,.sgauge__fill { fill: none; stroke-width: 11; stroke-linecap: round; }\n.sgauge__track { stroke: #E2E8F0; } .sgauge__fill--cpu { stroke: #10B981; } .sgauge__fill--ram { stroke: #3B82F6; }\n.sgauge__center { position: absolute; bottom: 2px; display: flex; flex-direction: column; align-items: center; }\n.sgauge__lbl { font-size: 12px; font-weight: 600; color: #64748B; } .sgauge__val { font-size: 20px; font-weight: 700; color: #0F172A; font-variant-numeric: tabular-nums; }\n.temp-card { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: 8px; border: 1px solid #E2E8F0; font-size: 14px; font-weight: 600; }\n.temp-card__left { display: inline-flex; align-items: center; gap: 6px; } .temp-card__left tb-icon { font-size: 20px; } .temp-card__val { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }\n.temp-card--ok { color: #059669; background: #ECFDF5; border-color: #A7F3D0; } .temp-card--warn { color: #D97706; background: #FFFBEB; border-color: #FDE68A; } .temp-card--crit { color: #DC2626; background: #FEF2F2; border-color: #FECACA; } .temp-card--muted { color: #64748B; background: #F1F5F9; }\n@container dash (max-width:1280px) { .grid { grid-template-columns: repeat(12,minmax(0,1fr)); grid-template-rows: auto; } .c-7,.c-6,.c-9,.c-4,.c-5 { grid-column: span 6; } .embed-cell { min-height: 230px; } }\n@container dash (max-width:760px) { .grid { grid-template-columns: 1fr; } .c-7,.c-6,.c-9,.c-4,.c-5 { grid-column: span 1; } }\n/* tb-ai-whole-sections */ .dash > * { flex-shrink: 0; } .grid { flex: 1 0 auto; min-height: auto; }\n@media (max-width: 959px) { .embed-cell:has(> tb-dashboard-state[stateid=\"imu_orientation\"]) { height: 490px; min-height: 490px; } .embed-cell:has(> tb-dashboard-state[stateid=\"encoder_wheel_speed\"]) { height: 490px; min-height: 490px; } .embed-cell:has(> tb-dashboard-state[stateid=\"alarms___events\"]) { height: 570px; min-height: 570px; } }\n\n.cam-img {\n  width: 100%;\n  height: 100%;\n  object-fit: contain;\n  display: block;\n  border-radius: 6px;\n  background: #0B1220;\n}\n.cam-box { padding: 4px; overflow: hidden; }\n.depth-box--live { background: #0B1220; padding: 4px; overflow: hidden; }\n.radar__svg {\n  position: absolute;\n  inset: 5%;\n  width: 90%;\n  height: 90%;\n  pointer-events: none;\n}\n",
+                  "js": "this.ctx = ctx;\nthis.fsPanel = null;\nthis.driveMode = 'manual';\nthis.controlDisabled = true;\nthis.dataSourceLabel = 'N/A';\nthis.onlineTone = 'muted';\nthis.onlineLabel = 'Unknown';\nthis.lastUpdateText = 'Updated —';\nthis.lastUpdateTitle = '';\nthis.rgbFrame = null;\nthis.depthFrame = null;\nthis.lidarPoints = [];\n\nconst subDefs = [\n  { key: 'ros_connected', label: 'ROS2' },\n  { key: 'esp32_connected', label: 'ESP32-S3' },\n  { key: 'imu_connected', label: 'IMU' },\n  { key: 'encoder_connected', label: 'Encoder' },\n  { key: 'lidar_connected', label: 'LiDAR' },\n  { key: 'camera_connected', label: 'RGB Cam' },\n  { key: 'depth_connected', label: 'Depth Cam' }\n];\nthis.subsystemPills = subDefs.map((d) => ({ key: d.key, label: d.label, tone: 'muted' }));\nthis.camTone = 'muted'; this.camLabel = 'N/A';\nthis.depthTone = 'muted'; this.depthLabel = 'N/A';\nthis.lidarTone = 'muted'; this.lidarLabel = 'N/A';\nthis.obstacleText = 'N/A';\nthis.rollText = 'N/A'; this.pitchText = 'N/A'; this.yawText = 'N/A';\nthis.linearSpeedText = 'N/A'; this.linearSpeedPct = 0;\nthis.targetSpeed = 0; this.targetSpeedPct = 0; this.targetSpeedText = '0.00 m/s'; this.speedManual = false;\nthis.vxText = 'N/A'; this.vyText = 'N/A'; this.wzText = 'N/A';\nthis.poseXText = 'N/A'; this.poseYText = 'N/A';\nthis.wheels = [\n  { key: 'rpm_fl', label: 'FL', color: 'blue', text: 'N/A' },\n  { key: 'rpm_fr', label: 'FR', color: 'orange', text: 'N/A' },\n  { key: 'rpm_rl', label: 'RL', color: 'green', text: 'N/A' },\n  { key: 'rpm_rr', label: 'RR', color: 'purple', text: 'N/A' }\n];\nthis.cpuText = 'N/A'; this.cpuDash = '0 100';\nthis.ramText = 'N/A'; this.ramDash = '0 100';\nthis.tempText = 'N/A'; this.tempTone = 'muted';\n\nthis.toggleFullscreen = (id) => {\n  this.fsPanel = this.fsPanel === id ? null : id;\n  ctx.detectChanges();\n};\nthis.sendCmd = () => {};\nthis.setMode = (m) => { if (!this.controlDisabled) { this.driveMode = m; ctx.detectChanges(); } };\nthis.onSpeedSlide = (ev) => {\n  const v = Math.min(1, Math.max(0, Number(ev.target.value) || 0));\n  this.speedManual = true;\n  this.targetSpeed = v;\n  this.targetSpeedPct = (v * 100).toFixed(1);\n  this.targetSpeedText = v.toFixed(2) + ' m/s';\n  ctx.detectChanges();\n};\n\nconst ago = (ts) => {\n  if (!ts) return 'Updated —';\n  const m = Math.round((Date.now() - ts) / 60000);\n  return m < 1 ? 'Updated just now' : m < 60 ? 'Updated ' + m + ' min ago' : m < 1440 ? 'Updated ' + Math.round(m / 60) + ' h ago' : 'Updated ' + Math.round(m / 1440) + ' d ago';\n};\n\nconst STALE_MS = 5 * 60 * 1000;\nconst MEDIA_STALE_MS = 15 * 1000;\nlet newestTs = null;\nconst freshTimer = setInterval(() => {\n  this.lastUpdateText = ago(newestTs);\n  ctx.detectChanges();\n}, 60000);\n\nconst tsKeys = [\n  'robot_online', 'ros_connected', 'esp32_connected', 'imu_connected', 'encoder_connected',\n  'lidar_connected', 'camera_connected', 'depth_connected', 'data_source', 'obstacle_distance',\n  'imu_roll', 'imu_pitch', 'imu_yaw', 'linear_vx', 'linear_vy', 'angular_wz',\n  'pose_x', 'pose_y', 'rpm_fl', 'rpm_fr', 'rpm_rl', 'rpm_rr',\n  'jetson_cpu', 'jetson_ram', 'jetson_temperature',\n  'camera_rgb_frame', 'camera_depth_frame', 'lidar_scan'\n];\n\nconst toBool = (v) => v === true || v === 'true' ? true : v === false || v === 'false' ? false : null;\nconst fmt = (v, d, u) => v === null || v === undefined || v === '' || isNaN(Number(v)) ? 'N/A' : Number(v).toFixed(d) + (u || '');\nconst clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));\n\nlet subId = null;\nctx.subscriptionApi.createSubscription({\n  type: 'latest',\n  datasources: [{\n    type: 'entity',\n    entityAliasId: ctx.aliasController.getEntityAliasId('DynamuhSim_Robot'),\n    dataKeys: [\n      ...tsKeys.map((name) => ({ type: 'timeseries', name, settings: {} })),\n      { type: 'attribute', name: 'active', settings: {} }\n    ]\n  }],\n  callbacks: {\n    onDataUpdated: (sub) => {\n      const vals = {};\n      const keyTs = {};\n      let maxTs = null;\n      for (const e of sub.data || []) {\n        const last = e.data && e.data.length ? e.data[e.data.length - 1] : null;\n        vals[e.dataKey.name] = last ? last[1] : null;\n        if (e.dataKey.type === 'timeseries' && last && last[0]) {\n          keyTs[e.dataKey.name] = last[0];\n          if (!maxTs || last[0] > maxTs) maxTs = last[0];\n        }\n      }\n      newestTs = maxTs;\n      this.lastUpdateText = ago(newestTs);\n      this.lastUpdateTitle = newestTs ? new Date(newestTs).toLocaleString() : '';\n\n      const isOffline = vals.active === false || vals.active === 'false';\n      const isStale = isOffline || !newestTs || (Date.now() - newestTs > STALE_MS);\n      const boolTone = (v) => {\n        if (isStale) return 'muted';\n        const b = toBool(v);\n        return b === true ? 'ok' : b === false ? 'err' : 'muted';\n      };\n\n      this.onlineTone = boolTone(vals.robot_online);\n      this.onlineLabel = isOffline ? 'Offline' : isStale ? 'Stale' : toBool(vals.robot_online) === true ? 'Online' : toBool(vals.robot_online) === false ? 'Offline' : 'Unknown';\n      this.subsystemPills = subDefs.map((d) => ({ key: d.key, label: d.label, tone: boolTone(vals[d.key]) }));\n\n      this.camTone = boolTone(vals.camera_connected);\n      this.camLabel = this.camTone === 'ok' ? 'Connected' : this.camTone === 'err' ? 'Disconnected' : 'N/A';\n      this.depthTone = boolTone(vals.depth_connected);\n      this.depthLabel = this.depthTone === 'ok' ? 'Connected' : this.depthTone === 'err' ? 'Disconnected' : 'N/A';\n      this.lidarTone = boolTone(vals.lidar_connected);\n      this.lidarLabel = this.lidarTone === 'ok' ? 'OK' : this.lidarTone === 'err' ? 'Disconnected' : 'N/A';\n\n      const nowMs = Date.now();\n      const rgbRaw = typeof vals.camera_rgb_frame === 'string' ? vals.camera_rgb_frame : '';\n      this.rgbFrame = (!isStale && this.camTone === 'ok' && rgbRaw.startsWith('data:image/jpeg;base64,') && keyTs.camera_rgb_frame && (nowMs - keyTs.camera_rgb_frame <= MEDIA_STALE_MS)) ? rgbRaw : null;\n      const depthRaw = typeof vals.camera_depth_frame === 'string' ? vals.camera_depth_frame : '';\n      this.depthFrame = (!isStale && this.depthTone === 'ok' && depthRaw.startsWith('data:image/jpeg;base64,') && keyTs.camera_depth_frame && (nowMs - keyTs.camera_depth_frame <= MEDIA_STALE_MS)) ? depthRaw : null;\n\n      let pts = [];\n      if (!isStale && this.lidarTone === 'ok' && vals.lidar_scan && keyTs.lidar_scan && (nowMs - keyTs.lidar_scan <= MEDIA_STALE_MS)) {\n        try {\n          const parsed = typeof vals.lidar_scan === 'string' ? JSON.parse(vals.lidar_scan) : vals.lidar_scan;\n          if (Array.isArray(parsed)) {\n            pts = parsed.filter((p) => Array.isArray(p) && p.length >= 2 && isFinite(p[0]) && isFinite(p[1])).map((p) => {\n              const x = Number(p[0]);\n              const y = Number(p[1]);\n              return { cx: clamp(x, -4.9, 4.9), cy: clamp(-y, -4.9, 4.9), near: Math.hypot(x, y) < 0.7 };\n            });\n          }\n        } catch (err) { pts = []; }\n      }\n      this.lidarPoints = pts;\n\n      const ds = vals.data_source ? String(vals.data_source).toUpperCase() : 'N/A';\n      this.dataSourceLabel = ds;\n      this.controlDisabled = ds !== 'LIVE' || isStale;\n\n      this.obstacleText = fmt(vals.obstacle_distance, 2, ' m');\n      this.rollText = fmt(vals.imu_roll, 1, '°');\n      this.pitchText = fmt(vals.imu_pitch, 1, '°');\n      this.yawText = fmt(vals.imu_yaw, 1, '°');\n\n      const vx = vals.linear_vx != null && !isNaN(Number(vals.linear_vx)) ? Number(vals.linear_vx) : null;\n      const vy = vals.linear_vy != null && !isNaN(Number(vals.linear_vy)) ? Number(vals.linear_vy) : null;\n      const speed = vx !== null && vy !== null ? Math.sqrt(vx * vx + vy * vy) : null;\n      this.linearSpeedText = speed !== null ? speed.toFixed(2) + ' m/s' : 'N/A';\n      this.linearSpeedPct = speed !== null ? Math.min(100, Math.max(0, speed * 100)).toFixed(1) : 0;\n      if (!this.speedManual && speed !== null) {\n        this.targetSpeed = Math.min(1, Math.max(0, speed));\n        this.targetSpeedPct = this.linearSpeedPct;\n        this.targetSpeedText = this.targetSpeed.toFixed(2) + ' m/s';\n      }\n      this.vxText = fmt(vals.linear_vx, 2, ' m/s');\n      this.vyText = fmt(vals.linear_vy, 2, ' m/s');\n      this.wzText = fmt(vals.angular_wz, 2, ' rad/s');\n\n      this.poseXText = fmt(vals.pose_x, 2, ' m');\n      this.poseYText = fmt(vals.pose_y, 2, ' m');\n\n      this.wheels = [\n        { key: 'rpm_fl', label: 'FL', color: 'blue', text: fmt(vals.rpm_fl, 0, ' RPM') },\n        { key: 'rpm_fr', label: 'FR', color: 'orange', text: fmt(vals.rpm_fr, 0, ' RPM') },\n        { key: 'rpm_rl', label: 'RL', color: 'green', text: fmt(vals.rpm_rl, 0, ' RPM') },\n        { key: 'rpm_rr', label: 'RR', color: 'purple', text: fmt(vals.rpm_rr, 0, ' RPM') }\n      ];\n\n      const cpu = vals.jetson_cpu != null && !isNaN(Number(vals.jetson_cpu)) ? Math.min(100, Math.max(0, Number(vals.jetson_cpu))) : null;\n      const ram = vals.jetson_ram != null && !isNaN(Number(vals.jetson_ram)) ? Math.min(100, Math.max(0, Number(vals.jetson_ram))) : null;\n      this.cpuText = cpu !== null ? cpu.toFixed(0) + '%' : 'N/A';\n      this.cpuDash = (cpu !== null ? cpu.toFixed(1) : '0') + ' 100';\n      this.ramText = ram !== null ? ram.toFixed(0) + '%' : 'N/A';\n      this.ramDash = (ram !== null ? ram.toFixed(1) : '0') + ' 100';\n\n      const temp = vals.jetson_temperature != null && !isNaN(Number(vals.jetson_temperature)) ? Number(vals.jetson_temperature) : null;\n      this.tempText = temp !== null ? temp.toFixed(1) + ' °C' : 'N/A';\n      this.tempTone = temp === null ? 'muted' : temp >= 80 ? 'crit' : temp >= 65 ? 'warn' : 'ok';\n\n      ctx.detectChanges();\n    }\n  }\n}, true).subscribe((sub) => { subId = sub.id; });\n\nctx.registerDestroyCallback(() => {\n  clearInterval(freshTimer);\n  if (subId) ctx.subscriptionApi.removeSubscription(subId);\n});",
+                  "resources": []
+                },
+                "actions": {}
+              },
+              "outerMargin": true,
+              "margin": 10
+            }
+          }
+        }
+      },
+      "imu_orientation": {
+        "name": "IMU Orientation",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "3588ecf2-e312-4033-ae0d-7fef8ef59562": {
+                "sizeX": 24,
+                "sizeY": 8,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 6
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            }
+          }
+        }
+      },
+      "encoder_wheel_speed": {
+        "name": "Encoder Wheel Speed",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "56fed7d5-753a-4c0f-ac19-9e25bd8448b8": {
+                "sizeX": 24,
+                "sizeY": 8,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 6
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            }
+          }
+        }
+      },
+      "alarms___events": {
+        "name": "Alarms & Events",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "e3f97802-0564-4390-b1d0-bb81988cf747": {
+                "sizeX": 24,
+                "sizeY": 8,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 7
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            }
+          }
+        }
+      }
+    },
+    "entityAliases": {
+      "af0c7949-9d6a-476a-b457-9f25637852d5": {
+        "id": "af0c7949-9d6a-476a-b457-9f25637852d5",
+        "alias": "DynamuhSim_Robot",
+        "filter": {
+          "resolveMultiple": false,
+          "singleEntity": {
+            "entityType": "DEVICE",
+            "id": "76553500-fabb-11f1-b8d9-8dcd4c07ab43"
+          },
+          "type": "singleEntity"
+        }
+      }
+    },
+    "filters": {},
+    "timewindow": {
+      "selectedTab": 0,
+      "realtime": {
+        "realtimeType": 0,
+        "timewindowMs": 900000
+      },
+      "aggregation": {
+        "type": "NONE",
+        "limit": 50000
+      }
+    },
+    "settings": {
+      "stateControllerId": "entity",
+      "showTitle": false,
+      "showDashboardsSelect": true,
+      "showEntitiesSelect": true,
+      "showDashboardTimewindow": false,
+      "showDashboardExport": true,
+      "toolbarAlwaysOpen": true
+    }
+  }
+}

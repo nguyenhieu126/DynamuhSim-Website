@@ -6,7 +6,7 @@ import os
 import time
 from collections import deque
 from contextlib import asynccontextmanager
-from threading import Thread, Lock
+from threading import Event, Thread, Lock
 from typing import Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -80,13 +80,31 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             yield
             return
         import rclpy
-        from rclpy.executors import MultiThreadedExecutor, SingleThreadedExecutor
+        from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor, ShutdownException, TimeoutException
         from .ros_node import RosTelemetryNode
         from .navigation import NavigationAdapter
         rclpy.init()
         node = RosTelemetryNode(state, frames)
-        telemetry_executor = MultiThreadedExecutor(num_threads=2)
+        telemetry_executor = SingleThreadedExecutor()
         telemetry_executor.add_node(node)
+        telemetry_stop = Event()
+
+        def spin_telemetry():
+            # Batch-drain latest-only telemetry callbacks at 40 Hz to keep TF/odom crisp with low CPU.
+            while not telemetry_stop.is_set() and rclpy.ok():
+                drained = 0
+                while drained < 128 and not telemetry_stop.is_set() and rclpy.ok():
+                    try:
+                        handler, _, _ = telemetry_executor.wait_for_ready_callbacks(timeout_sec=0.0)
+                    except TimeoutException:
+                        break
+                    except (ExternalShutdownException, ShutdownException):
+                        return
+                    if handler is None:
+                        break
+                    handler()
+                    drained += 1
+                telemetry_stop.wait(0.025)
         control_executor = None
         control_thread = None
         if enabled:
@@ -166,13 +184,13 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             control_executor.add_node(control.node)
             control.navigation = NavigationAdapter(node, state, control.node.policy, navigation_enabled, pose_node=control.node)
             state.navigation_enabled = navigation_enabled
-            control.node.create_timer(.1, control.sync)
+            control.node.create_timer(.2, control.sync)
             control_thread = Thread(target=control_executor.spin, daemon=True)
             control_thread.start()
         frames.start()
-        thread = Thread(target=telemetry_executor.spin,daemon=True)
+        thread = Thread(target=spin_telemetry, daemon=True)
         thread.start()
-        thingsboard = start_thingsboard(state)
+        thingsboard = start_thingsboard(state, frames=frames)
         try:
             yield
         finally:
@@ -184,6 +202,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 control.node.close()
             frames.close()
             state.ros_ok = False
+            telemetry_stop.set()
             if control_executor:
                 control_executor.shutdown(timeout_sec=3)
             if control_thread:

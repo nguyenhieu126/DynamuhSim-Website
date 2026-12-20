@@ -59,6 +59,15 @@ export interface TrackedObject extends DetectionResult {
   position?: [number, number] | null;
   predicted: [number, number][];
 }
+export interface SocialTrack {
+  id: number;
+  position: [number, number];
+  history: [number, number][];
+  predicted: [number, number][];
+  heading: number | null;
+  warming: boolean;
+  held: boolean;
+}
 export interface NavigationStatus {
   mapping: boolean;
   localized: boolean;
@@ -102,11 +111,14 @@ export interface Telemetry {
   pose: RobotPose | null;
   odomPose?: RobotPose | null;
   map?: OccupancyGrid | null;
+  keepoutMap?: OccupancyGrid | null;
+  costmap?: OccupancyGrid | null;
   wheels: WheelTelemetry[];
   imu: IMUTelemetry | null;
   lidar: LidarScan | null;
   camera: CameraStatus;
   tracks: TrackedObject[];
+  socialTracks?: SocialTrack[];
   aiAvailable?: boolean;
   navigation: NavigationStatus;
 }

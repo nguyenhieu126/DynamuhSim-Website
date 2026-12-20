@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react";
-import type { LidarScan, OccupancyGrid, RobotPose } from "../../types/robot";
+import type { LidarScan, OccupancyGrid, RobotPose, SocialTrack } from "../../types/robot";
 import { Badge } from "../common/UI";
 
 export function LiveMap({
   grid,
+  keepoutMap,
+  costmap,
+  socialTracks,
+  showKeepout = false,
+  showCostmap = false,
+  showAiHumans = true,
   pose,
   lidar,
   path,
@@ -13,6 +19,12 @@ export function LiveMap({
   compact,
 }: {
   grid: OccupancyGrid;
+  keepoutMap?: OccupancyGrid | null;
+  costmap?: OccupancyGrid | null;
+  socialTracks?: SocialTrack[];
+  showKeepout?: boolean;
+  showCostmap?: boolean;
+  showAiHumans?: boolean;
   pose: RobotPose | null;
   lidar?: LidarScan | null;
   path?: RobotPose[];
@@ -55,13 +67,61 @@ export function LiveMap({
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
     const image = ctx.createImageData(grid.width, grid.height);
+    const sameGrid = (other?: OccupancyGrid | null) =>
+      !!other &&
+      other.width === grid.width &&
+      other.height === grid.height &&
+      Math.abs(other.resolution - grid.resolution) < 1e-4 &&
+      Math.abs(other.origin.x - grid.origin.x) < 1e-3 &&
+      Math.abs(other.origin.y - grid.origin.y) < 1e-3;
+    const blend = (base: [number, number, number], r: number, g: number, b: number, a: number): [number, number, number] => [
+      Math.round(base[0] * (1 - a) + r * a),
+      Math.round(base[1] * (1 - a) + g * a),
+      Math.round(base[2] * (1 - a) + b * a),
+    ];
+    const costCells = showCostmap && sameGrid(costmap) ? costmap!.cells : null;
+    const keepoutCells = showKeepout && sameGrid(keepoutMap) ? keepoutMap!.cells : null;
     grid.cells.forEach((cell, index) => {
       const x = index % grid.width, y = grid.height - 1 - Math.floor(index / grid.width);
       const offset = (y * grid.width + x) * 4;
       const gray = cell < 0 ? 145 : Math.round(255 * (1 - cell / 100));
-      image.data.set([gray, gray, gray, 255], offset);
+      let rgb: [number, number, number] = [gray, gray, gray];
+      if (costCells) {
+        const c = costCells[index];
+        if (c >= 99) rgb = blend(rgb, 219, 39, 119, 0.55);
+        else if (c > 0) rgb = blend(rgb, 59, 130, 246, Math.min(0.50, 0.14 + (c / 100) * 0.36));
+      }
+      if (keepoutCells && keepoutCells[index] >= 50) {
+        rgb = blend(rgb, 239, 68, 68, 0.55);
+      }
+      image.data.set([rgb[0], rgb[1], rgb[2], 255], offset);
     });
     ctx.putImageData(image, 0, 0);
+    // Fallback overlay drawing when costmap/keepout grid bounds differ from /map.
+    const drawOverlayGrid = (overlay: OccupancyGrid | null | undefined, modeKind: "costmap" | "keepout") => {
+      if (!overlay || sameGrid(overlay)) return;
+      const stepPx = Math.max(1, overlay.resolution / grid.resolution);
+      const oYaw = (overlay.origin.yaw * Math.PI) / 180;
+      const cosO = Math.cos(oYaw), sinO = Math.sin(oYaw);
+      for (let idx = 0; idx < overlay.cells.length; idx++) {
+        const c = overlay.cells[idx];
+        if (modeKind === "keepout" ? c < 50 : c <= 0) continue;
+        const gx = (idx % overlay.width + 0.5) * overlay.resolution;
+        const gy = (Math.floor(idx / overlay.width) + 0.5) * overlay.resolution;
+        const wx = overlay.origin.x + cosO * gx - sinO * gy;
+        const wy = overlay.origin.y + sinO * gx + cosO * gy;
+        const pt = toCanvasPoint({ x: wx, y: wy });
+        ctx.fillStyle =
+          modeKind === "keepout"
+            ? "rgba(239, 68, 68, 0.55)"
+            : c >= 99
+              ? "rgba(219, 39, 119, 0.55)"
+              : `rgba(59, 130, 246, ${Math.min(0.50, 0.14 + (c / 100) * 0.36).toFixed(2)})`;
+        ctx.fillRect(pt.x - stepPx / 2, pt.y - stepPx / 2, stepPx, stepPx);
+      }
+    };
+    if (showCostmap) drawOverlayGrid(costmap, "costmap");
+    if (showKeepout) drawOverlayGrid(keepoutMap, "keepout");
     if (path?.length) {
       ctx.strokeStyle = "#1769e0"; ctx.lineWidth = Math.max(1, .03/grid.resolution);
       ctx.setLineDash([3, 3]); ctx.beginPath();
@@ -124,6 +184,86 @@ export function LiveMap({
         }
       }
     }
+    if (showAiHumans && socialTracks?.length) {
+      const lineW = Math.max(1.5, 0.04 / grid.resolution);
+      const humanR = Math.max(3.5, 0.14 / grid.resolution);
+      const discR = Math.max(5.5, 0.28 / grid.resolution);
+      const drawArrowHead = (x: number, y: number, angRad: number, color: string, len: number) => {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angRad);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(len, 0);
+        ctx.lineTo(-len * 0.7, len * 0.55);
+        ctx.lineTo(-len * 0.7, -len * 0.55);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      for (const tr of socialTracks) {
+        if (tr.history.length >= 2) {
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = Math.max(1.2, lineW * 0.8);
+          ctx.beginPath();
+          tr.history.forEach(([hx, hy], idx) => {
+            const p = toCanvasPoint({ x: hx, y: hy });
+            if (idx === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          });
+          ctx.stroke();
+        }
+        if (!tr.held && tr.predicted.length >= 2) {
+          const pts = tr.predicted.map(([px, py]) => toCanvasPoint({ x: px, y: py }));
+          const endPt = pts[pts.length - 1];
+          ctx.fillStyle = "rgba(249, 115, 22, 0.18)";
+          ctx.beginPath();
+          ctx.arc(endPt.x, endPt.y, discR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#f97316";
+          ctx.lineWidth = lineW * 1.15;
+          ctx.beginPath();
+          pts.forEach((p, idx) => {
+            if (idx === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          });
+          ctx.stroke();
+          const prevPt = pts[pts.length - 2];
+          const ang = Math.atan2(endPt.y - prevPt.y, endPt.x - prevPt.x);
+          if (Math.hypot(endPt.x - prevPt.x, endPt.y - prevPt.y) > 0.5) {
+            drawArrowHead(endPt.x, endPt.y, ang, "#ea580c", Math.max(4, humanR * 1.1));
+          }
+        }
+        const cur = toCanvasPoint({ x: tr.position[0], y: tr.position[1] });
+        const fill = tr.warming ? "#f59e0b" : "#10b981";
+        ctx.fillStyle = tr.warming ? "rgba(245, 158, 11, 0.22)" : "rgba(16, 185, 129, 0.22)";
+        ctx.beginPath();
+        ctx.arc(cur.x, cur.y, discR * 0.85, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(1.2, 0.03 / grid.resolution);
+        ctx.beginPath();
+        ctx.arc(cur.x, cur.y, humanR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        if (tr.heading !== null && Number.isFinite(tr.heading)) {
+          const dirRad = -((tr.heading - grid.origin.yaw) * Math.PI) / 180;
+          const tipX = cur.x + Math.cos(dirRad) * humanR * 2.1;
+          const tipY = cur.y + Math.sin(dirRad) * humanR * 2.1;
+          ctx.strokeStyle = "#047857";
+          ctx.lineWidth = Math.max(1.4, lineW * 0.9);
+          ctx.beginPath();
+          ctx.moveTo(cur.x, cur.y);
+          ctx.lineTo(tipX, tipY);
+          ctx.stroke();
+          drawArrowHead(tipX, tipY, dirRad, "#047857", Math.max(3.2, humanR * 0.85));
+        }
+        ctx.font = `bold ${Math.max(8, Math.round(humanR * 2.1))}px sans-serif`;
+        ctx.fillStyle = "#0f172a";
+        ctx.fillText(`#${tr.id}`, cur.x + humanR + 2, cur.y - humanR);
+      }
+    }
     if (goal) drawMarker(goal, "#9333ea");
     if (initialPose) drawMarker(initialPose, "#ea580c");
     if (dragYaw) drawMarker(dragYaw, "#16a34a");
@@ -135,7 +275,7 @@ export function LiveMap({
     ctx.fillStyle = "#1769e0";
     ctx.beginPath(); ctx.moveTo(size*2, 0); ctx.lineTo(-size, size); ctx.lineTo(-size, -size); ctx.closePath(); ctx.fill();
     ctx.restore();
-  }, [grid, pose, lidar, path, goal, initialPose, dragYaw]);
+  }, [grid, keepoutMap, costmap, socialTracks, showKeepout, showCostmap, showAiHumans, pose, lidar, path, goal, initialPose, dragYaw]);
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!onSelectPose || event.button !== 0) return;
     const world = clientToWorld(event.clientX, event.clientY, false);
