@@ -14,7 +14,7 @@ from lifecycle_msgs.srv import GetState
 from tf2_ros import Buffer, TransformListener, TransformException
 
 from backend.app.schemas.robot import Pose
-from .telemetry import ODOM_TOPICS, TOPICS, euler
+from .telemetry import ODOM_TOPICS, RGB_TOPICS, TOPICS, euler
 
 _THROTTLE_PERIOD_S = {
     "imu": 0.10,
@@ -43,6 +43,7 @@ class RosTelemetryNode(Node):
         self._status_group = ReentrantCallbackGroup()
         self._camera_group = MutuallyExclusiveCallbackGroup()
         self._use_supervisor = os.getenv('PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR', 'true').lower() == 'true'
+        self._prefer_debug_rgb = os.getenv('PBL6_CAMERA_PREFER_DEBUG', 'true').strip().lower() != 'false'
         self.monitor_client = (
             self.create_client(GetState, '/collision_monitor/get_state', callback_group=self._status_group)
             if self._use_supervisor else None
@@ -213,6 +214,18 @@ class RosTelemetryNode(Node):
                     if self.cache.odom_topic != target_topic:
                         self.cache.invalidate(key, "Waiting for selected odometry source")
                         self.cache.odom_topic = target_topic
+            elif key == "rgb" and self._prefer_debug_rgb:
+                for candidate in RGB_TOPICS:
+                    c_infos = self.get_publishers_info_by_topic(candidate)
+                    if c_infos and all(info.topic_type == kind for info in c_infos):
+                        target_topic = candidate
+                        infos = c_infos
+                        break
+                if not infos:
+                    infos = self.get_publishers_info_by_topic(topic)
+                with self.cache.lock:
+                    if self.cache.rgb_topic != target_topic:
+                        self.cache.rgb_topic = target_topic
             else:
                 infos = self.get_publishers_info_by_topic(topic)
             if not infos or any(info.topic_type != kind for info in infos):

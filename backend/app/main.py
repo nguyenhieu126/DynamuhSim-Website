@@ -66,7 +66,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
         task = asyncio.create_task(poll())
         watchdog_task = asyncio.create_task(watchdog())
         authority_task = asyncio.create_task(authority_refresh())
-        notifications = NotificationRuntime(database, robot, config)
+        notifications = NotificationRuntime(database, robot, config, room_store=room_store)
         notification_tasks = []
         if config.database_url is not None:
             notification_tasks = [
@@ -80,6 +80,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
                 database, config, room_store, runner,
                 notifier=lambda row: record_room_capture(database, row, config.room_notification_email))
             await asyncio.to_thread(room_worker.start)
+        notifications.room_worker = room_worker
         app.state.room_worker = room_worker
         try:
             yield

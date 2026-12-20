@@ -187,11 +187,13 @@ class RobotEvent(Model):
 
 
 class NavigationCompletion(Model):
-    """Confirmed successful result from an owned NavigateToPose action."""
+    """Confirmed terminal result from an owned NavigateToPose action."""
     goalId: str = Field(pattern=r"^[0-9a-f]{32}$")
     startedAt: AwareDatetime
     completedAt: AwareDatetime
     goal: Pose  # map frame, metres and yaw in degrees
+    status: Literal["SUCCEEDED", "ABORTED", "CANCELED"] = "SUCCEEDED"
+    reason: str | None = Field(default=None, max_length=256)
 
 
 class Snapshot(Model):

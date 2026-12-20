@@ -152,7 +152,13 @@ class NavigationAdapter:
                         and self.control.source == 'autonomous' and self.control.auto_authorized
                         and self.control.ready):
                     completion = NavigationCompletion(goalId=bytes(handle.goal_id.uuid).hex(),
-                        startedAt=started_at, completedAt=datetime.now(timezone.utc), goal=target)
+                        startedAt=started_at, completedAt=datetime.now(timezone.utc), goal=target,
+                        status='SUCCEEDED')
+                elif (response.status == 6 and authorized and not self.cancel_sent
+                        and self.control.generation == generation and self.control.lease == lease):
+                    completion = NavigationCompletion(goalId=bytes(handle.goal_id.uuid).hex(),
+                        startedAt=started_at, completedAt=datetime.now(timezone.utc), goal=target,
+                        status='ABORTED', reason=self.cache.navigation_result)
             except Exception:
                 self.cache.navigation_result = 'Result unavailable'
             self.handle = None

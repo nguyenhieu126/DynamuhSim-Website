@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { Hand, LocateFixed, Maximize2, Minimize2, Minus, Plus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import type { FusedObject, LidarScan, OccupancyGrid, RobotPose, SocialTrack } from "../../types/robot";
-import { Badge } from "../common/UI";
+import { Badge, Button } from "../common/UI";
 
 export function LiveMap({
   grid,
@@ -37,9 +38,58 @@ export function LiveMap({
   onSelectPose?: (selected: { x: number; y: number; yaw?: number }) => void;
   compact: boolean;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dragStart = useRef<{ clientX: number; clientY: number; x: number; y: number } | null>(null);
+  const panStart = useRef<{ clientX: number; clientY: number; panX: number; panY: number } | null>(null);
   const [dragYaw, setDragYaw] = useState<{ x: number; y: number; yaw: number } | null>(null);
+  const [view, setView] = useState<{ zoom: number; x: number; y: number }>({ zoom: 1, x: 0, y: 0 });
+  const [panMode, setPanMode] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  const resetView = useCallback(() => {
+    setView({ zoom: 1, x: 0, y: 0 });
+  }, []);
+
+  const zoomAt = useCallback((factor: number, cx?: number, cy?: number) => {
+    const el = containerRef.current;
+    const rect = el?.getBoundingClientRect();
+    const mx = cx ?? (rect ? rect.width / 2 : 0);
+    const my = cy ?? (rect ? rect.height / 2 : 0);
+    setView((prev) => {
+      const nextZoom = Math.max(1, Math.min(8, Number((prev.zoom * factor).toFixed(2))));
+      if (nextZoom <= 1.01) return { zoom: 1, x: 0, y: 0 };
+      const ratio = nextZoom / prev.zoom;
+      return {
+        zoom: nextZoom,
+        x: mx - (mx - prev.x) * ratio,
+        y: my - (my - prev.y) * ratio,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || compact) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      zoomAt(e.deltaY < 0 ? 1.22 : 1 / 1.22, mx, my);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [compact, zoomAt]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
   const toCanvasPoint = (pt: { x: number; y: number }) => {
     const yaw = (grid.origin.yaw * Math.PI) / 180;
     const dx = pt.x - grid.origin.x, dy = pt.y - grid.origin.y;
@@ -385,6 +435,14 @@ export function LiveMap({
     ctx.restore();
   }, [grid, keepoutMap, costmap, socialTracks, fusedObjects, showKeepout, showCostmap, showAiHumans, showFusedObjects, pose, lidar, path, goal, initialPose, dragYaw]);
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    // Right-click, middle-click, or active Pan Mode drags the map view instead of placing a pose.
+    const wantsPan = !compact && (event.button === 1 || event.button === 2 || (event.button === 0 && panMode));
+    if (wantsPan) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      panStart.current = { clientX: event.clientX, clientY: event.clientY, panX: view.x, panY: view.y };
+      return;
+    }
     if (!onSelectPose || event.button !== 0) return;
     const world = clientToWorld(event.clientX, event.clientY, false);
     if (!world) return;
@@ -393,6 +451,14 @@ export function LiveMap({
     setDragYaw(null);
   };
   const handlePointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (panStart.current) {
+      const dx = event.clientX - panStart.current.clientX;
+      const dy = event.clientY - panStart.current.clientY;
+      const nextX = panStart.current.panX + dx;
+      const nextY = panStart.current.panY + dy;
+      setView((prev) => ({ ...prev, x: nextX, y: nextY }));
+      return;
+    }
     const start = dragStart.current;
     if (!start) return;
     if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 8) {
@@ -405,6 +471,13 @@ export function LiveMap({
     setDragYaw({ x: start.x, y: start.y, yaw });
   };
   const handlePointerUp = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (panStart.current) {
+      panStart.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     const start = dragStart.current;
     if (!start) return;
     dragStart.current = null;
@@ -419,14 +492,92 @@ export function LiveMap({
     setDragYaw(null);
     onSelectPose?.({ x: start.x, y: start.y, yaw });
   };
-  return <div className={`map-viewer ${compact ? "compact" : ""}`}>
-    <canvas ref={canvas} width={grid.width} height={grid.height}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={() => { dragStart.current = null; setDragYaw(null); }}
-      style={{ width: "100%", height: "100%", objectFit: "contain", imageRendering: "pixelated", touchAction: "none", cursor: onSelectPose ? "crosshair" : undefined }}
-      role="img" aria-label="Measured ROS occupancy grid; robot pose shown only when map TF is fresh" />
-    <div className="map-demo"><Badge>ROS map · {pose ? "TF pose" : "pose unavailable"}</Badge></div>
-  </div>;
+  return (
+    <div
+      ref={containerRef}
+      className={`map-viewer ${compact ? "compact" : ""} ${expanded ? "is-expanded" : ""}`}
+      onContextMenu={(e) => { if (!compact) e.preventDefault(); }}
+    >
+      <div
+        className="map-stage"
+        style={{
+          transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+          transformOrigin: "0 0",
+          width: "100%",
+          height: "100%",
+        }}
+      >
+        <canvas
+          ref={canvas}
+          width={grid.width}
+          height={grid.height}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={() => { dragStart.current = null; panStart.current = null; setDragYaw(null); }}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "contain",
+            imageRendering: "pixelated",
+            touchAction: "none",
+            cursor: panMode ? "grab" : onSelectPose ? "crosshair" : "default",
+          }}
+          role="img"
+          aria-label="Measured ROS occupancy grid; robot pose shown only when map TF is fresh"
+        />
+      </div>
+      {!compact && (
+        <div className="map-tools">
+          <Button
+            className="icon-button"
+            aria-label={expanded ? "Exit big map view" : "Open big map view"}
+            title={expanded ? "Close big map (Esc)" : "Open big map view"}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </Button>
+          <Button
+            className="icon-button"
+            aria-label="Zoom in"
+            title="Zoom in (or scroll wheel)"
+            onClick={() => zoomAt(1.35)}
+          >
+            <Plus size={18} />
+          </Button>
+          <Button
+            className="icon-button"
+            aria-label="Zoom out"
+            title="Zoom out (or scroll wheel)"
+            onClick={() => zoomAt(1 / 1.35)}
+          >
+            <Minus size={18} />
+          </Button>
+          <Button
+            className="icon-button"
+            aria-label="Reset zoom and center"
+            title="Reset zoom (1x)"
+            onClick={resetView}
+          >
+            <LocateFixed size={16} />
+          </Button>
+          <Button
+            className={`icon-button ${panMode ? "active" : ""}`}
+            aria-label="Toggle pan mode"
+            title={panMode ? "Pan mode ON (left-drag moves map)" : "Pan mode OFF (right-drag or toggle to pan)"}
+            onClick={() => setPanMode((v) => !v)}
+          >
+            <Hand size={16} />
+          </Button>
+        </div>
+      )}
+      <div className="map-demo">
+        <Badge>
+          ROS map · {pose ? "TF pose" : "pose unavailable"}
+          {view.zoom > 1.01 ? ` · ${view.zoom.toFixed(1)}×` : ""}
+          {!compact && panMode ? " · Pan" : ""}
+        </Badge>
+      </div>
+    </div>
+  );
 }

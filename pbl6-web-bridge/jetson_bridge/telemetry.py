@@ -35,11 +35,60 @@ TOPICS = {
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
 }
 ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
+RGB_TOPICS = ("/perception/human_debug_image", "/camera/camera/color/image_raw")
 OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "fused_markers"))
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
              "applied_pwm_FL", "applied_pwm_FR", "applied_pwm_RL", "applied_pwm_RR", "transport"}
+
+
+MAX_GRID_CELLS = 262144
+
+
+def _downsample_grid(width: int, height: int, resolution: float, raw_cells):
+    """Downsample oversized ROS OccupancyGrids (e.g. 2120x697 school maps) to fit schema & bandwidth."""
+    total = width * height
+    if total <= MAX_GRID_CELLS:
+        cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
+        return width, height, resolution, cells
+    stride = max(2, math.ceil(math.sqrt(total / MAX_GRID_CELLS)))
+    try:
+        import array as _array
+        import numpy as np
+        if isinstance(raw_cells, _array.array) and raw_cells.typecode == "b":
+            arr = np.frombuffer(raw_cells, dtype=np.int8).reshape((height, width))
+        else:
+            arr = np.asarray(raw_cells, dtype=np.int8).reshape((height, width))
+        pad_h = (-height) % stride
+        pad_w = (-width) % stride
+        if pad_h or pad_w:
+            arr = np.pad(arr, ((0, pad_h), (0, pad_w)), mode="constant", constant_values=-1)
+        new_h = arr.shape[0] // stride
+        new_w = arr.shape[1] // stride
+        blocks = arr.reshape(new_h, stride, new_w, stride)
+        # Max-pool preserves walls (100), keepout (100), costmap (1..100), and known free (0) over unknown (-1).
+        pooled = blocks.max(axis=(1, 3))
+        return new_w, new_h, resolution * stride, pooled.ravel().tolist()
+    except ImportError:
+        new_w = (width + stride - 1) // stride
+        new_h = (height + stride - 1) // stride
+        out = [-1] * (new_w * new_h)
+        for by in range(new_h):
+            y0 = by * stride
+            y1 = min(height, y0 + stride)
+            for bx in range(new_w):
+                x0 = bx * stride
+                x1 = min(width, x0 + stride)
+                best = -1
+                for y in range(y0, y1):
+                    row_off = y * width
+                    for x in range(x0, x1):
+                        v = raw_cells[row_off + x]
+                        if v > best:
+                            best = v
+                out[by * new_w + bx] = int(best)
+        return new_w, new_h, resolution * stride, out
 
 
 def iso(stamp):
@@ -89,6 +138,7 @@ class TelemetryCache:
         self.navigation_enabled = False
         self.navigation_route_ready = False
         self.odom_topic = TOPICS["odom"][0]
+        self.rgb_topic = TOPICS["rgb"][0]
         self.radius = .031  # inspected hardware revision; output wheel radius, metres
         if estimate_imu_orientation is None:
             estimate_imu_orientation = os.getenv("PBL6_IMU_ESTIMATE_ORIENTATION", "false").strip().lower() == "true"
@@ -333,8 +383,8 @@ class TelemetryCache:
                 raw_cells = msg.data
                 if msg.header.frame_id != "map" or len(raw_cells) != info.width*info.height or (raw_cells and (min(raw_cells) < -1 or max(raw_cells) > 100)):
                     raise ValueError("Invalid or unsupported map frame/grid")
-                cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
-                data = OccupancyGrid(width=info.width, height=info.height, resolution=info.resolution,
+                w, h, res, cells = _downsample_grid(int(info.width), int(info.height), float(info.resolution), raw_cells)
+                data = OccupancyGrid(width=w, height=h, resolution=res,
                                      origin=pose(info.origin), frame=msg.header.frame_id, cells=cells)
             elif key == "social_paths":
                 data = self._parse_social_markers(msg)
@@ -419,6 +469,7 @@ class TelemetryCache:
             wall_now = self.wall()
             ros_ok = self.ros_ok and now - self.graph_at <= 3
             odom_topic = self.odom_topic
+            rgb_topic = self.rgb_topic
             nav_result = self.navigation_result
             navigation_completions = list(self.navigation_completions)
             nav_enabled = self.navigation_enabled
@@ -431,7 +482,7 @@ class TelemetryCache:
             health, data = {}, {}
             for key, (topic, kind, _) in TOPICS.items():
                 sample, age, valid = self._sample_health(key, now, ros_ok)
-                resolved_topic = odom_topic if key == "odom" else topic
+                resolved_topic = odom_topic if key == "odom" else (rgb_topic if key == "rgb" else topic)
                 health[key] = SensorHealth(available=sample is not None or self.discovery.get(key) == "",
                     valid=valid, updatedAt=iso(sample[3]) if sample else None, timestampSource=sample[4] if sample else "receipt",
                     ageMs=age*1000 if age is not None else None,

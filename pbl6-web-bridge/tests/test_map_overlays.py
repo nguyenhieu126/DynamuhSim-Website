@@ -133,6 +133,44 @@ def test_fused_markers_odom_to_map_and_metadata():
     assert o5.heading == pytest.approx(90.0, abs=0.5)
 
 
+def test_oversized_school_map_downsamples_to_fit_schema():
+    now = [100.0]
+    wall = [1700000000.0]
+    cache = TelemetryCache(clock=lambda: now[0], wall=lambda: wall[0])
+    cache.ros_ok = True
+    cache.graph_at = now[0]
+    # Simulate e2_tang1_01.pgm dimensions (2120 x 697 = 1,477,640 > 262,144)
+    w, h = 2120, 697
+    cells = [-1] * (w * h)
+    cells[10 * w + 10] = 100  # wall pixel must be preserved by max-pooling
+    cells[20 * w + 20] = 0    # free pixel must be preserved over unknown
+    msg = SimpleNamespace(
+        header=SimpleNamespace(frame_id="map", stamp=SimpleNamespace(sec=int(wall[0]), nanosec=0)),
+        info=SimpleNamespace(
+            width=w, height=h, resolution=0.03,
+            origin=SimpleNamespace(
+                position=SimpleNamespace(x=-4.244, y=-7.514, z=0.0),
+                orientation=SimpleNamespace(x=0.0, y=0.0, z=0.0, w=1.0),
+            ),
+        ),
+        data=cells,
+    )
+    cache.receive("map", msg)
+    cache.receive("keepout", msg)
+    cache.receive("costmap", msg)
+    snap = cache.snapshot()
+    assert snap.telemetry.map is not None
+    assert snap.telemetry.keepoutMap is not None
+    assert snap.telemetry.costmap is not None
+    g = snap.telemetry.map
+    assert g.width * g.height <= 262144
+    assert g.resolution == pytest.approx(0.09, abs=1e-4)
+    assert g.cells[(10 // 3) * g.width + (10 // 3)] == 100
+    assert g.cells[(20 // 3) * g.width + (20 // 3)] == 0
+    raw = snap.model_dump_json().encode()
+    assert len(raw) < 3_000_000, f"Snapshot too big: {len(raw)} bytes"
+
+
 def test_missing_optional_overlays_do_not_emit_warning_events():
     cache = TelemetryCache()
     snap = cache.snapshot()

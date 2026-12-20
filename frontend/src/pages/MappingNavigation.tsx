@@ -15,6 +15,7 @@ import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
 import { Badge, Button, Card, Notice, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
+import { CameraViewer } from "../components/camera/CameraViewer";
 import { RoomRecognitionPanel } from "../components/room/RoomRecognition";
 import type { RobotPose } from "../types/robot";
 const LAST_POSE_KEY = "pbl6-last-robot-pose";
@@ -59,6 +60,21 @@ export default function MappingNavigation() {
   const [showCostmap, setShowCostmap] = useState(false);
   const [showAiHumans, setShowAiHumans] = useState(true);
   const [showFusedObjects, setShowFusedObjects] = useState(true);
+  const [showCamera, setShowCamera] = useState(true);
+  const [dismissedResult, setDismissedResult] = useState<string | null>(null);
+  const navResult = mode === "live" ? (t?.navigation.result ?? null) : null;
+  const navResultTone = navResult
+    ? navResult.toLowerCase().startsWith("succeeded")
+      ? "ok"
+      : navResult.toLowerCase().startsWith("canceled")
+        ? "warn"
+        : "fail"
+    : null;
+  useEffect(() => {
+    if (navResult && navResult !== dismissedResult) {
+      setDismissedResult(null);
+    }
+  }, [navResult]);
   const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
   const [initialPose, setInitialPose] = useState<RobotPose>(loadSavedPose);
   const [editingInit, setEditingInit] = useState(false);
@@ -227,12 +243,38 @@ export default function MappingNavigation() {
                     >
                       Fused{t?.fusedObjects?.length ? ` (${t.fusedObjects.length})` : ""}
                     </button>
+                    <button
+                      className={showCamera ? "active" : ""}
+                      onClick={() => setShowCamera((v) => !v)}
+                      title="Toggle Live Camera (with YOLO bounding boxes) in this tab"
+                    >
+                      Camera
+                    </button>
                   </div>
                 )}
                 <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
               </>
             }
           >
+            {navResult && navResult !== dismissedResult && navResultTone && (
+              <div className={`nav-result-banner nav-result-banner--${navResultTone}`} role="status">
+                <span>
+                  {navResultTone === "ok"
+                    ? `Navigation SUCCEEDED · ${navResult} — Final camera snapshot sent to server.`
+                    : navResultTone === "warn"
+                      ? `Navigation CANCELED · ${navResult}`
+                      : `Navigation FAILED · ${navResult} — Final camera snapshot sent to server.`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDismissedResult(navResult)}
+                  style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", fontWeight: 700 }}
+                  aria-label="Dismiss result banner"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
             {view === "map" ? (
               <MapViewer
                 goal={mode === "live" ? goal : null}
@@ -288,12 +330,13 @@ export default function MappingNavigation() {
               {mode === "live" && showAiHumans && <span style={{ color: "#ea580c" }}>➔ AI Forecast</span>}
               {mode === "live" && showFusedObjects && <span style={{ color: "#0284c7" }}>◌ Static Obj</span>}
               {mode === "live" && showFusedObjects && <span style={{ color: "#e11d48" }}>● Dynamic Obj</span>}
-              {mode === "live" && <span>➔ Purple: Goal (click &amp; drag for Yaw)</span>}
+              {mode === "live" && <span>➔ Purple: Goal · Scroll to zoom · Right-drag or Hand to pan</span>}
               {mode === "demo" && <span className="green-text">━ Trajectory</span>}
               {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
             </div>
             {feedback && <Notice>{feedback}</Notice>}
           </Card>
+          {showCamera && <CameraViewer variant="ai" />}
           <div className="card map-status">
             <div>
               <Layers />{" "}

@@ -102,6 +102,34 @@ def record_goal_reached(database, robot_name, completion):
     )
 
 
+def record_goal_failed(database, robot_name, completion):
+    """Called for an authenticated, aborted/failed Nav2 Action Result."""
+    start = completion.startedAt
+    end = completion.completedAt
+    if isinstance(start, str):
+        start = datetime.fromisoformat(start)
+    if isinstance(end, str):
+        end = datetime.fromisoformat(end)
+    if start.tzinfo is None or end.tzinfo is None or end < start:
+        raise ValueError("Invalid navigation completion timestamps.")
+    goal = {"x": completion.goal.x, "y": completion.goal.y, "yaw": completion.goal.yaw}
+    reason = getattr(completion, "reason", None) or "Aborted"
+    title = "Robot điều hướng thất bại (FAILED)"
+    metadata = {
+        "robot": robot_name, "goal_id": completion.goalId,
+        "goal": goal, "started_at": start.astimezone(timezone.utc).isoformat(),
+        "completed_at": end.astimezone(timezone.utc).isoformat(),
+        "duration_seconds": (end - start).total_seconds(), "status": "ABORTED",
+        "reason": reason,
+    }
+    return record_event(
+        database, event_id=f"NAVIGATION_FAILED:{completion.goalId}", event_type="NAVIGATION_FAILED",
+        title=title,
+        message=f"Robot {robot_name} không thể tới mục tiêu x={goal['x']:.2f} m, y={goal['y']:.2f} m ({reason}).",
+        metadata=metadata, email_required=True, occurred_at=end,
+    )
+
+
 RESULT_LABEL = {"uncertain": "không chắc chắn", "not_found": "không thấy biển số phòng"}
 
 

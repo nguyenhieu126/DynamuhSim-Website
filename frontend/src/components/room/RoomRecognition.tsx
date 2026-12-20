@@ -66,7 +66,9 @@ function CaptureFacts({ capture }: { capture: RoomCapture }) {
       <div><dt>Phòng nhận diện</dt><dd className="mono room-id">{capture.room_id ?? "—"}</dd></div>
       <div><dt>Kết quả</dt><dd><RoomBadge capture={capture} /></dd></div>
       <div><dt>Độ tin cậy</dt><dd className="mono">{percent(capture.confidence)}</dd></div>
-      <div><dt>Phòng kỳ vọng</dt><dd className="mono">{capture.expected_room ?? "Không có gợi ý"}</dd></div>
+      <div><dt>Phòng kỳ vọng</dt><dd className="mono">
+        {capture.expected_room === "GOAL_FAILED" ? <Badge tone="red">Goal FAILED</Badge> : (capture.expected_room ?? "Không có gợi ý")}
+      </dd></div>
       <div><dt>Thời gian chụp</dt><dd><time dateTime={capture.captured_at}>{notificationTime(capture.captured_at)}</time></dd></div>
       <div><dt>Goal</dt><dd className="mono" title={capture.goal_id ?? capture.capture_id}>
         {capture.trigger === "manual" ? `manual · ${shortId(capture.capture_id)}` : shortId(capture.goal_id)}</dd></div>
