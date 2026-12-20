@@ -130,7 +130,7 @@ class ControlRuntime:
         if auto_lease_s > 0.0:
             with policy.lock:
                 policy.deadline = max(policy.deadline, policy.clock() + auto_lease_s)
-        return {'lease': token, 'validForMs': lease_ms, 'source': source,
+        return {'lease': token, 'validForMs': int(max(lease_ms, auto_lease_s * 1000)), 'source': source,
                 'jetsonMonotonicMs': policy.clock() * 1000, 'orderedFrames': True}
 
     def command(self, body, heartbeat=False):
@@ -160,10 +160,10 @@ class ControlRuntime:
                 auto_lease_s = self._auto_lease_s() if (heartbeat and policy.source == 'autonomous') else 0.0
                 if monotonic_deadline is None:
                     remaining = body.expiresAtMs / 1000 - time.time()
-                    max_remaining = max_lease_s + .05  # Legacy payload from an older backend.
+                    max_remaining = max(max_lease_s, auto_lease_s) + .05  # Legacy payload from an older backend.
                 else:
                     remaining = (monotonic_deadline - now * 1000) / 1000
-                    max_remaining = max_lease_s + .05  # Small cross-host monotonic drift slack.
+                    max_remaining = max(max_lease_s, auto_lease_s) + .05  # Small cross-host monotonic drift slack.
                 if auto_lease_s > 0.0 and remaining <= 0:
                     # Wi-Fi burst delay on an autonomous heartbeat while grace lease is still live:
                     # drop the stale packet without aborting an active Nav2 goal.
