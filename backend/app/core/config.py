@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     bridge_poll_interval: float = Field(default=.25, ge=.2, le=2)
     control_lease_ms: int = Field(default=800, ge=50, le=1000)
     auto_lease_ms: int = Field(default=3000, ge=500, le=10000)
-    control_sensor_ttl_ms: int = Field(default=500, ge=500, le=5000)
+    control_sensor_ttl_ms: int = Field(default=2000, ge=500, le=5000)
     enable_live_control: bool = False
     enable_navigation: bool = False
     secure_cookies: bool = True

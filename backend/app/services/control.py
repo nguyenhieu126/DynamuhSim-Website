@@ -51,11 +51,14 @@ class OperatorControl:
         csrf=request.headers.get('x-csrf-token','')
         origin=request.headers.get('origin')
         with self.lock:
+            now = self.clock()
             info=self.sessions.get(session)
             if origin and origin not in self.settings.cors_origins:
                 raise HTTPException(403,'Untrusted origin')
-            if not info or info[1]<=self.clock() or not secrets.compare_digest(csrf,info[0]):
+            if not info or info[1]<=now or not secrets.compare_digest(csrf,info[0]):
                 raise HTTPException(401,'Operator authentication required')
+            # Sliding idle timeout: active control sessions do not expire mid-run.
+            self.sessions[session] = (info[0], now + 300)
         return session
 
     def gate(self, control_only=False):

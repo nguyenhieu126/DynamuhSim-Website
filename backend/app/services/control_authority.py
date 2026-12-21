@@ -18,7 +18,7 @@ class Grant:
 
 
 class ControlAuthority:
-    TTL = 5.
+    TTL = 30.
 
     def __init__(self):
         self.lock = RLock()

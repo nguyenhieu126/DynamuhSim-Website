@@ -127,7 +127,12 @@ function useRobotStore() {
             .map(([name, sensor]) => `${name}: ${sensor.reason}`);
           const reason = failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.";
           if (ownerRef.current === "autonomous" && !failures.length && next.control?.reason?.startsWith("Navigation finished")) {
-            setStopMessage(next.control.reason);
+            const navRes = next.telemetry?.navigation.result;
+            if (navRes && !navRes.toLowerCase().startsWith("succeeded")) {
+              setControlError(`Navigation ended: ${navRes}`);
+            } else {
+              setStopMessage(navRes ? `Navigation ${navRes}. Re-acquire Autonomous to send another goal.` : next.control.reason);
+            }
           } else {
             setControlError(reason);
           }
@@ -194,17 +199,20 @@ function useRobotStore() {
     };
   }, [mode, halt]);
   useEffect(() => {
-    const stopOnHidden = () => {
-      if (document.hidden) halt();
+    const haltManualOnly = () => {
+      if (ownerRef.current === "manual") halt();
     };
-    window.addEventListener("blur", halt);
+    const stopOnHidden = () => {
+      if (document.hidden && ownerRef.current === "manual") halt();
+    };
+    window.addEventListener("blur", haltManualOnly);
     window.addEventListener("pagehide", halt);
     document.addEventListener("visibilitychange", stopOnHidden);
     const watchdog = window.setInterval(() => {
       if (modeRef.current === "demo" && Date.now() - lastHeartbeat.current > 500) halt();
     }, 100);
     return () => {
-      window.removeEventListener("blur", halt);
+      window.removeEventListener("blur", haltManualOnly);
       window.removeEventListener("pagehide", halt);
       document.removeEventListener("visibilitychange", stopOnHidden);
       window.clearInterval(watchdog);
@@ -250,12 +258,13 @@ function useRobotStore() {
       setControlError("");
       if (await operatorControl.claim(next, error => {
         halt();
-        if (String(error).includes("401")) setAuthenticated(false);
-        if (next === "autonomous" && String(error).includes("423")) {
+        const msg = String(error);
+        if (msg.includes("401")) setAuthenticated(false);
+        if (next === "autonomous" && msg.includes("Navigation finished")) {
           setStopMessage("Autonomous run ended; re-acquire Autonomous to send another goal.");
           return;
         }
-        setControlError(String(error));
+        setControlError(msg);
       })) {
         if (generation !== claimGeneration.current) { operatorControl.release(); return; }
         claimAt.current=Date.now(); setOwner(next);
