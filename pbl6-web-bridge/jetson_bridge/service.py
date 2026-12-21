@@ -254,7 +254,13 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
     @app.get('/snapshot',dependencies=[Depends(auth)])
     def snapshot(accept_encoding: str = Header(default='')):
         control.sync()
-        payload = state.snapshot().model_dump_json().encode('utf-8')
+        data = state.snapshot().model_dump(mode='json')
+        for item in data.get('navigationCompletions') or ():
+            if item.get('status') == 'SUCCEEDED' and item.get('reason') is None:
+                item.pop('status', None)
+                item.pop('reason', None)
+        import json
+        payload = json.dumps(data, separators=(',', ':')).encode('utf-8')
         headers = {'Vary': 'Accept-Encoding', 'Cache-Control': 'no-store'}
         if 'gzip' in {value.strip().lower() for value in accept_encoding.split(',')}:
             payload = gzip.compress(payload, compresslevel=1)
@@ -312,4 +318,4 @@ if __name__=='__main__':
         raise SystemExit('Bind to loopback or a specific trusted LAN address')
     if os.getenv('ROS_DISTRO')!='jazzy':
         raise SystemExit('Source the verified ROS 2 Jazzy environment')
-    uvicorn.run(create_app(native=True),host=host,port=int(os.getenv('PBL6_BRIDGE_PORT','8765')),workers=1,limit_concurrency=32)
+    uvicorn.run(create_app(native=True),host=host,port=int(os.getenv('PBL6_BRIDGE_PORT','8765')),workers=1,limit_concurrency=32,timeout_keep_alive=30)

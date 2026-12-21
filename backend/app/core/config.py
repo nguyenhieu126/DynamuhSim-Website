@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     robot_provider: Literal["demo", "jetson_ros", "legacy_http"] = Field(default="demo", validation_alias=AliasChoices("ROBOT_PROVIDER", "PBL6_ROBOT_PROVIDER"))
     jetson_bridge_url: str = "http://127.0.0.1:8765"
     jetson_bridge_token: SecretStr = SecretStr("")
-    bridge_timeout: float = Field(default=1.5, ge=.1, le=3)
+    bridge_timeout: float = Field(default=2.5, ge=.1, le=3)
     bridge_poll_interval: float = Field(default=.25, ge=.2, le=2)
     control_lease_ms: int = Field(default=800, ge=50, le=1000)
     auto_lease_ms: int = Field(default=3000, ge=500, le=10000)
