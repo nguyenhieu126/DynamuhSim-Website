@@ -163,12 +163,12 @@ def test_oversized_school_map_downsamples_to_fit_schema():
     assert snap.telemetry.keepoutMap is not None
     assert snap.telemetry.costmap is not None
     g = snap.telemetry.map
-    assert g.width * g.height <= 262144
-    assert g.resolution == pytest.approx(0.09, abs=1e-4)
-    assert g.cells[(10 // 3) * g.width + (10 // 3)] == 100
-    assert g.cells[(20 // 3) * g.width + (20 // 3)] == 0
+    assert g.width * g.height <= 65536
+    assert g.resolution == pytest.approx(0.15, abs=1e-4)
+    assert g.cells[(10 // 5) * g.width + (10 // 5)] == 100
+    assert g.cells[(20 // 5) * g.width + (20 // 5)] == 0
     raw = snap.model_dump_json().encode()
-    assert len(raw) < 3_000_000, f"Snapshot too big: {len(raw)} bytes"
+    assert len(raw) < 1_000_000, f"Snapshot too big: {len(raw)} bytes"
 
 
 def test_missing_optional_overlays_do_not_emit_warning_events():

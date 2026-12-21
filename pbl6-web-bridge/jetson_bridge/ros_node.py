@@ -23,7 +23,7 @@ _THROTTLE_PERIOD_S = {
     "lidar": 0.20,
     "path": 0.50,
     "feedback": 0.25,
-    "costmap": 1.0,
+    "costmap": 2.5,
     "social_paths": 0.25,
     "fused_markers": 0.25,
 }

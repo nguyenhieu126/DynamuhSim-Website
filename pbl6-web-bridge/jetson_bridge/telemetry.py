@@ -43,16 +43,12 @@ DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "
              "applied_pwm_FL", "applied_pwm_FR", "applied_pwm_RL", "applied_pwm_RR", "transport"}
 
 
-MAX_GRID_CELLS = 262144
+MAX_GRID_CELLS = 65536
 
 
 def _downsample_grid(width: int, height: int, resolution: float, raw_cells):
-    """Downsample oversized ROS OccupancyGrids (e.g. 2120x697 school maps) to fit schema & bandwidth."""
+    """Validate and downsample oversized ROS OccupancyGrids (e.g. 2120x697 school maps) fast."""
     total = width * height
-    if total <= MAX_GRID_CELLS:
-        cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
-        return width, height, resolution, cells
-    stride = max(2, math.ceil(math.sqrt(total / MAX_GRID_CELLS)))
     try:
         import array as _array
         import numpy as np
@@ -60,6 +56,11 @@ def _downsample_grid(width: int, height: int, resolution: float, raw_cells):
             arr = np.frombuffer(raw_cells, dtype=np.int8).reshape((height, width))
         else:
             arr = np.asarray(raw_cells, dtype=np.int8).reshape((height, width))
+        if arr.size and (int(arr.min()) < -1 or int(arr.max()) > 100):
+            raise ValueError("Invalid or unsupported map frame/grid")
+        if total <= MAX_GRID_CELLS:
+            return width, height, resolution, arr.ravel().tolist()
+        stride = max(2, math.ceil(math.sqrt(total / MAX_GRID_CELLS)))
         pad_h = (-height) % stride
         pad_w = (-width) % stride
         if pad_h or pad_w:
@@ -71,6 +72,12 @@ def _downsample_grid(width: int, height: int, resolution: float, raw_cells):
         pooled = blocks.max(axis=(1, 3))
         return new_w, new_h, resolution * stride, pooled.ravel().tolist()
     except ImportError:
+        if raw_cells and (min(raw_cells) < -1 or max(raw_cells) > 100):
+            raise ValueError("Invalid or unsupported map frame/grid")
+        if total <= MAX_GRID_CELLS:
+            cells = raw_cells.tolist() if hasattr(raw_cells, "tolist") else list(raw_cells)
+            return width, height, resolution, cells
+        stride = max(2, math.ceil(math.sqrt(total / MAX_GRID_CELLS)))
         new_w = (width + stride - 1) // stride
         new_h = (height + stride - 1) // stride
         out = [-1] * (new_w * new_h)
@@ -381,7 +388,7 @@ class TelemetryCache:
             elif key in ("map", "keepout", "costmap"):
                 info = msg.info
                 raw_cells = msg.data
-                if msg.header.frame_id != "map" or len(raw_cells) != info.width*info.height or (raw_cells and (min(raw_cells) < -1 or max(raw_cells) > 100)):
+                if msg.header.frame_id != "map" or len(raw_cells) != info.width*info.height:
                     raise ValueError("Invalid or unsupported map frame/grid")
                 w, h, res, cells = _downsample_grid(int(info.width), int(info.height), float(info.resolution), raw_cells)
                 data = OccupancyGrid(width=w, height=h, resolution=res,
