@@ -128,7 +128,7 @@ class RosTelemetryNode(Node):
             self._route_ready = self._nav_clients_clear
             self._route_checked_at = now_m
             return self._nav_clients_clear
-        nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/'), ('docking_server', '/')}
+        nav_clients = {(self.get_name(), self.get_namespace()), ('bt_navigator', '/'), ('waypoint_follower', '/'), ('docking_server', '/'), ('room_marker_node', '/')}
         try:
             clear = True
             for name, namespace in self.get_node_names_and_namespaces():
