@@ -72,7 +72,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
     state = cache or TelemetryCache()
     control = runtime or ControlRuntime(state)
     frames = cameras or CameraFrames(state)
-    requests, rate_lock = deque(maxlen=60), Lock()
+    requests, rate_lock = deque(maxlen=120), Lock()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -224,7 +224,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
             now = time.monotonic()
             while requests and now-requests[0] >= 1:
                 requests.popleft()
-            if len(requests) >= 60:
+            if len(requests) >= 120:
                 raise HTTPException(429,'Bridge rate limit exceeded')
             requests.append(now)
 

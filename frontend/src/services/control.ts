@@ -1,11 +1,13 @@
 import { API_BASE } from './providers';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
-const HEARTBEAT_INTERVAL_MS = 50;
-const FRAME_TIMEOUT_MS = 1000;
+const MANUAL_HEARTBEAT_INTERVAL_MS = 120;
+const AUTO_HEARTBEAT_INTERVAL_MS = 350;
+const FRAME_TIMEOUT_MS = 2500;
+const ACTION_TIMEOUT_MS = 5000;
 const MAX_PARALLEL_COMMANDS = 2;
 // A reply can be delayed after the backend has already received the heartbeat.
-const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / HEARTBEAT_INTERVAL_MS);
+const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / MANUAL_HEARTBEAT_INTERVAL_MS);
 
 let csrf = '', active = false, sequence = 0, generation = 0;
 let supportsParallelFrames = false;
@@ -22,10 +24,13 @@ function issuedAtMs() {
   return backendClock ? backendClock.time + (performance.now() - backendClock.receivedAt) : Date.now();
 }
 async function post(path: string, body: unknown, keepalive = false) {
+  const timeoutMs = (path === 'claim' || path === 'goal' || path === 'initialpose' || path === 'cancel-goal')
+    ? ACTION_TIMEOUT_MS
+    : FRAME_TIMEOUT_MS;
   const response = await fetch(`${API_BASE}/api/control/${path}`, {
     method: 'POST', credentials: 'include', keepalive,
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-    body: JSON.stringify(body), signal: keepalive ? undefined : AbortSignal.timeout(path === 'claim' ? 5000 : FRAME_TIMEOUT_MS),
+    body: JSON.stringify(body), signal: keepalive ? undefined : AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null);
@@ -71,10 +76,11 @@ export const operatorControl = {
       : undefined;
     controlId = typeof result.controlId === 'string' ? result.controlId : undefined;
     const parallel = !!controlId;
+    const hbInterval = source === 'autonomous' ? AUTO_HEARTBEAT_INTERVAL_MS : MANUAL_HEARTBEAT_INTERVAL_MS;
     active = true; sequence = 0; manualMoving = false;
     const renew = () => {
       if (attempt !== generation || !active || (source === 'manual' && manualMoving)) return;
-      if (parallel) heartbeat = window.setTimeout(renew, HEARTBEAT_INTERVAL_MS);
+      if (parallel) heartbeat = window.setTimeout(renew, hbInterval);
       if (pendingControl.size >= (parallel ? MAX_PENDING_HEARTBEATS : 1)) {
         if (!parallel) heartbeat = window.setTimeout(renew, 25);
         return;
@@ -86,7 +92,7 @@ export const operatorControl = {
         onLost(error);
       }).finally(() => {
         if (!parallel && attempt === generation && active && !(source === 'manual' && manualMoving)) {
-          heartbeat = window.setTimeout(renew, Math.max(0, HEARTBEAT_INTERVAL_MS - (performance.now() - sentAt)));
+          heartbeat = window.setTimeout(renew, Math.max(0, hbInterval - (performance.now() - sentAt)));
         }
       });
     };
