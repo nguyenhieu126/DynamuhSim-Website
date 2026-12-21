@@ -56,16 +56,19 @@ class JetsonRosProvider:
         self._default_opener_open = self.opener.open
         self._pool_lock = Lock()
         self._pool = []
+        self._control_pool = []
 
     def _keepalive_request(self, url, parsed, path, method, payload, headers):
         key = (parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
         target = parsed.path.rstrip("/") + path
         cls = HTTPSConnection if parsed.scheme == "https" else HTTPConnection
+        is_control = path.startswith("/control/") or path.startswith("/navigation/")
+        pool = self._control_pool if is_control else self._pool
         for attempt in range(2):
             with self._pool_lock:
-                conn = next((c for k, c in self._pool if k == key), None)
+                conn = next((c for k, c in pool if k == key), None)
                 if conn is not None:
-                    self._pool.remove((key, conn))
+                    pool.remove((key, conn))
             if conn is None:
                 conn = cls(key[1], key[2], timeout=self.settings.bridge_timeout)
             try:
@@ -84,8 +87,8 @@ class JetsonRosProvider:
                 raise
             if len(raw) <= 3_000_000 and str(res_headers.get("Connection", "")).lower() != "close":
                 with self._pool_lock:
-                    if len(self._pool) < 4:
-                        self._pool.append((key, conn))
+                    if len(pool) < 4:
+                        pool.append((key, conn))
                     else:
                         conn.close()
             else:

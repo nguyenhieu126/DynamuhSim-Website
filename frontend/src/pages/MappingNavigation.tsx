@@ -60,7 +60,7 @@ export default function MappingNavigation() {
   const [showCostmap, setShowCostmap] = useState(false);
   const [showAiHumans, setShowAiHumans] = useState(true);
   const [showFusedObjects, setShowFusedObjects] = useState(true);
-  const [showCamera, setShowCamera] = useState(true);
+  const [showCamera, setShowCamera] = useState(false);
   const [dismissedResult, setDismissedResult] = useState<string | null>(null);
   const navResult = mode === "live" ? (t?.navigation.result ?? null) : null;
   const navResultTone = navResult

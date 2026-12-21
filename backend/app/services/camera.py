@@ -4,7 +4,7 @@ import time
 
 from starlette.concurrency import run_in_threadpool
 
-CAMERA_FPS = 15
+CAMERA_FPS = 5
 FRAME_PERIOD = 1 / CAMERA_FPS
 
 
