@@ -169,6 +169,8 @@ test('live camera streams frames without HTTP image requests or reconnecting on 
     return c.toDataURL('image/jpeg').split(',')[1];
   }),'base64');
   let requests=0,connections=0,acks=0,paused=false;
+  const active = new Set();
+  const channels = () => [...active].map(ws => new URL(ws.url()).pathname);
   await page.route('**/api/camera/**',r=>{requests++;return r.fulfill({status:500});});
   await page.route('**/api/robot/telemetry',r=>r.fulfill({json:current}));
   await page.routeWebSocket('**/ws/telemetry*',ws=>{
@@ -178,16 +180,19 @@ test('live camera streams frames without HTTP image requests or reconnecting on 
   });
   await page.routeWebSocket('**/ws/camera/*',ws=>{
     connections++;
+    active.add(ws);
     let timer;
     ws.send(jpeg);
     ws.onMessage(message=>{expect(message).toBe('next');acks++;timer=setTimeout(()=>{if(!paused)ws.send(jpeg);},200);});
-    ws.onClose(()=>clearTimeout(timer));
+    ws.onClose(()=>{clearTimeout(timer);active.delete(ws);});
   });
   await page.goto('/');
   await expect(page.getByAltText('Live rgb camera')).toBeVisible();
-  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  await expect(page.getByAltText('Live depth camera')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'RGB-D',exact:true})).toHaveCount(0);
+  await expect.poll(channels).toEqual(['/ws/camera/rgb']);
   await expect.poll(()=>acks).toBeGreaterThan(4);
-  await expect(page.locator('.camera-hud')).toContainText(/RGB \d+\.\d · Depth \d+\.\d FPS/);
+  await expect(page.locator('.camera-hud')).toContainText(/LIVE · \d+\.\d FPS/);
   await expect(page.getByRole('combobox',{name:'Data source',exact:true})).toHaveCount(0);
   const initialConnections=connections, initialAcks=acks;
   // React StrictMode may open/close an initial development connection.
@@ -195,6 +200,13 @@ test('live camera streams frames without HTTP image requests or reconnecting on 
   expect(connections).toBe(initialConnections);expect(requests).toBe(0);
   await page.getByRole('button',{name:'DEPTH',exact:true}).click();
   await expect(page.getByAltText('Live rgb camera')).toHaveCount(0);
+  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  await expect.poll(channels).toEqual(['/ws/camera/depth']);
+  await page.setViewportSize({width:1100,height:800});
+  await page.getByRole('button',{name:'RGB',exact:true}).click();
+  await expect.poll(channels).toEqual(['/ws/camera/rgb']);
+  await page.getByRole('button',{name:'DEPTH',exact:true}).click();
+  await expect.poll(channels).toEqual(['/ws/camera/depth']);
   await expect(page.getByAltText('Live depth camera')).toBeVisible();
   paused=true;
   await expect(page.getByAltText('Live depth camera')).toHaveCount(0);

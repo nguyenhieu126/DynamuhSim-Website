@@ -86,6 +86,10 @@ frames retained; overloaded hardware drops frames rather than queues them. The
 PC relay shares channel fetches across viewers. No control/telemetry safety
 limits change.
 
+Live camera panels open RGB by default and stream only the selected channel;
+hidden tabs pause video. With ThingsBoard media enabled, thumbnails and the
+compact scan are sent every `PBL6_THINGSBOARD_MEDIA_INTERVAL` seconds (default 10).
+
 ## Network reliability
 
 - `/snapshot` sends map/keepout/costmap only when their content version differs
@@ -113,3 +117,30 @@ mapping, Ubuntu simulator, MQTT/RPC contract, Dashboard configuration and
 Jetson acceptance checklist. ThingsBoard is disabled by default. Native mode
 shares the existing telemetry cache; ThingsBoard movement commands remain
 locked on physical hardware.
+
+### Laptop backend with a phone hotspot
+
+When the laptop runs Docker and the Jetson runs the native bridge, the
+laptop needs the Jetson's Wi-Fi address. Use the same trusted hotspot on
+both machines. Check the active profile on the Jetson with
+`nmcli -f NAME,UUID,DEVICE connection show --active`. In the Jetson bridge
+`.env` you may set these optional values instead of hard-coding a DHCP address.
+
+```dotenv
+PBL6_BRIDGE_HOST=127.0.0.1
+PBL6_BRIDGE_WIFI_INTERFACE=wlP1p1s0
+PBL6_BRIDGE_WIFI_UUIDS=<trusted-NetworkManager-profile-UUID>
+```
+
+Use comma-separated UUIDs without spaces for multiple profiles. The launcher
+checks the active profile, selects one IPv4 address and prints the URL for
+`PBL6_JETSON_BRIDGE_URL` in the laptop's backend environment. The service
+still requires a private address and the matching token. Treat this as a
+trusted LAN only. A profile UUID identifies a saved local configuration and
+does not authenticate the remote hotspot.
+
+If the IP changes, stop the robot and verify its state, restart the bridge,
+update the laptop backend URL and recreate the backend container with the
+new environment. Check that the laptop can reach the printed address. Some
+hotspots isolate clients. Acquire a fresh control session before issuing a
+new goal. Do not run a second controller on the Jetson.

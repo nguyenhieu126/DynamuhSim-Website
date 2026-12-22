@@ -34,7 +34,7 @@ class Config:
     system_interval: float = 5.0
     status_interval: float = 10.0
     media_enabled: bool = False
-    media_interval: float = 2.0
+    media_interval: float = 10.0
     rpc_enabled: bool = False
     live_control_enabled: bool = False
 
@@ -72,7 +72,7 @@ class Config:
             system_interval=_interval("SYSTEM_INTERVAL", 5.0),
             status_interval=_interval("STATUS_INTERVAL", 10.0),
             media_enabled=_flag("MEDIA_ENABLED"),
-            media_interval=_interval("MEDIA_INTERVAL", 2.0),
+            media_interval=_interval("MEDIA_INTERVAL", 10.0),
             rpc_enabled=_flag("RPC_ENABLED"),
             live_control_enabled=_flag("LIVE_CONTROL_ENABLED"),
         )

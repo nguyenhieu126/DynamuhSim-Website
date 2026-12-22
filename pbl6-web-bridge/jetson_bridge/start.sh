@@ -11,8 +11,35 @@ cd -- "$DEPLOY_ROOT"
 set -a
 source "$BRIDGE_DIR/.env"
 set +a
+# The FastDDS profile exists only on some Hardware branches. Without the file FastDDS falls back to
+# its defaults, so SYSTEM_DEFAULT would put discovery on the Wi-Fi and differ from the robot stack.
+if [[ -n "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" && ! -f "$FASTRTPS_DEFAULT_PROFILES_FILE" ]]; then
+  echo "FastDDS profile not found, ignoring it: $FASTRTPS_DEFAULT_PROFILES_FILE" >&2
+  unset FASTRTPS_DEFAULT_PROFILES_FILE
+  if [[ "${ROS_AUTOMATIC_DISCOVERY_RANGE:-}" == SYSTEM_DEFAULT ]]; then
+    export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  fi
+fi
 # Must match the robot stack (start_web_nav.sh / start_web_robot.sh default LOCALHOST).
 export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
+# Optional mobile hotspot mode. Resolve one IPv4 address at startup only.
+# Never follow an interface onto an unlisted network or bind all interfaces.
+if [[ -n "${PBL6_BRIDGE_WIFI_INTERFACE:-}" ]]; then
+  iface=$PBL6_BRIDGE_WIFI_INTERFACE
+  [[ "$iface" =~ ^[a-zA-Z0-9_-]+$ && -d "/sys/class/net/$iface/wireless" ]] || {
+    echo 'Invalid or missing bridge Wi-Fi interface' >&2; exit 1;
+  }
+  profile=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+  [[ "$profile" =~ ^[a-fA-F0-9-]{36}$ && ",${PBL6_BRIDGE_WIFI_UUIDS:-}," == *",$profile,"* ]] || {
+    echo 'Bridge stopped: Wi-Fi profile is not in PBL6_BRIDGE_WIFI_UUIDS' >&2; exit 1;
+  }
+  host=$(ip -4 -o address show dev "$iface" scope global | awk '{split($4,a,"/"); print a[1]}')
+  [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$(nmcli -g GENERAL.CON-UUID device show "$iface")" == "$profile" ]] || {
+    echo 'Bridge stopped: expected one stable IPv4 address on the selected Wi-Fi interface' >&2; exit 1;
+  }
+  export PBL6_BRIDGE_HOST="$host"
+  echo "Laptop backend: PBL6_JETSON_BRIDGE_URL=http://$host:${PBL6_BRIDGE_PORT:-8765}"
+fi
 # Viewing remains the default. Manual activation is an explicit operator action.
 case "${1:---readonly}" in
   --readonly)

@@ -10,6 +10,7 @@ from app.core.config import Settings
 from app.db.models import Role
 from app.main import create_app
 from app.websocket import telemetry
+from app.services.camera import FRAME_PERIOD
 
 
 @pytest.fixture
@@ -103,7 +104,29 @@ def test_slow_auth_revalidation_does_not_block_frames(camera_app,monkeypatch):
             for _ in range(3):
                 ws.send_text('next')
                 assert ws.receive_bytes()==b'\xff\xd8frame'
-            assert time.monotonic()-began < .8
+            assert time.monotonic()-began < 3 * FRAME_PERIOD + .35
             assert not release.is_set()
     finally:
         release.set()
+
+
+def test_switching_preview_only_fetches_selected_bridge_channel(camera_app):
+    app, _, frames = camera_app
+    client = TestClient(app)
+    for channel in ('rgb', 'depth', 'rgb'):
+        frames.clear()
+        with client.websocket_connect(f'/ws/camera/{channel}', headers={'origin': 'http://localhost:8080'}) as ws:
+            assert ws.receive_bytes() == b'\xff\xd8frame'
+            ws.send_text('next')
+            assert ws.receive_bytes() == b'\xff\xd8frame'
+        assert [args[0] for args in frames] == [f'/camera/{channel}'] * 2
+
+
+def test_http_and_ws_share_the_same_fetch(camera_app):
+    app, _, frames = camera_app
+    client = TestClient(app)
+    with client.websocket_connect('/ws/camera/rgb', headers={'origin': 'http://localhost:8080'}) as ws:
+        jpeg = ws.receive_bytes()
+        response = client.get('/api/camera/rgb')
+        assert response.status_code == 200 and response.content == jpeg
+        assert len(frames) == 1

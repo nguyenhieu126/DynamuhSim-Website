@@ -182,6 +182,16 @@ class CameraFrames:
             entry = self.frames.get(key)
             return entry[0] if entry and time.monotonic()-entry[1] <= 3.0 else None
 
+    def read_wait(self, key, timeout=.6):
+        """For consumers slower than idle_s (ThingsBoard thumbnails): wait for the on-demand encode."""
+        deadline = time.monotonic() + timeout
+        data = self.read(key)
+        while data is None and self.cache.is_fresh(key) and time.monotonic() < deadline:
+            if self.stopped.wait(.05):
+                break
+            data = self.read(key)
+        return data
+
     def metrics(self):
         with self.lock:
             now = self.clock()
