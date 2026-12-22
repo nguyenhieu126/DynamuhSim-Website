@@ -13,6 +13,7 @@ import { demoProvider, liveProvider } from "../services/providers";
 import type {
   ChartSample,
   DataMode,
+  LinkState,
   Ownership,
   RobotState,
   RobotVelocity,
@@ -26,6 +27,7 @@ function useRobotStore() {
   const [mode, setModeState] = useState<DataMode>("live");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connection, setConnection] = useState<RobotState>("CONNECTING");
+  const [link, setLink] = useState<LinkState>("CONNECTING");
   const [error, setError] = useState("");
   const [controlError, setControlError] = useState("");
   const [owner, setOwner] = useState<Ownership>(null);
@@ -178,6 +180,7 @@ function useRobotStore() {
         setHistory([]);
         setConnection("OFFLINE");
       },
+      setLink,
     );
     const freshness = window.setInterval(() => {
       if (
@@ -190,6 +193,7 @@ function useRobotStore() {
         setSnapshot(null);
         setHistory([]);
         setConnection("OFFLINE");
+        setLink("OFFLINE");
         setError("Telemetry stale (>5 s). Live values unavailable.");
       }
     }, 1000);
@@ -302,6 +306,9 @@ function useRobotStore() {
     snapshot,
     telemetry: snapshot?.telemetry ?? null,
     connection,
+    /** Data-path health, independent from robot state: DEGRADED shows last data with its age. */
+    link: mode === "demo" ? ("CONNECTED" as LinkState) : link,
+    dataAgeMs: snapshot?.bridge?.lastContactAgeMs ?? null,
     error: controlError || error,
     owner,
     selectedDriveMode,

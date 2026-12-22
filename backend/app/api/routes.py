@@ -42,9 +42,22 @@ def diagnostics(request: Request):
 
 @router.post("/control/stop")
 async def stop(request: Request):
-    import asyncio
-    # STOP cannot grant ownership. Always allow it to override either source.
-    return await asyncio.to_thread(request.app.state.control.stop)
+    from app.services.network import SAFETY, run_in
+    # STOP cannot grant ownership. Always allow it to override either source. It runs on the
+    # SAFETY pool so it never queues behind heartbeats/commands stuck on a slow Wi-Fi link.
+    return await run_in(SAFETY, request.app.state.control.stop)
+
+
+@router.get("/robot/link", dependencies=[Depends(require_user)])
+def link(request: Request):
+    """Backend <-> Jetson link diagnostics (no secrets): state, RTT percentiles, errors, profile."""
+    bridge = request.app.state.robot.bridge
+    control = request.app.state.control
+    return {"link": bridge.link_state(), "profile": request.app.state.network.describe(),
+            "metrics": bridge.metrics.summary(), "camera": dict(request.app.state.camera_relay.stats),
+            "control": {"inflight": control.inflight, "congestedFramesShed": control.congested,
+                        "leaseHeld": bool(control.lease), "source": control.source},
+            "bootId": bridge.boot_id, "sequence": bridge.sequence}
 
 
 @router.get("/navigation/status", dependencies=[Depends(require_user)])

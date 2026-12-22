@@ -9,6 +9,8 @@ export type RobotState =
   | "AUTONOMOUS"
   | "FAULT";
 export type Ownership = "manual" | "autonomous" | null;
+/** Browser view of the data path (browser <-> backend <-> Jetson), separate from robot state. */
+export type LinkState = "CONNECTING" | "CONNECTED" | "DEGRADED" | "RECONNECTING" | "OFFLINE";
 export interface RobotVelocity {
   vx: number;
   vy: number;
@@ -158,7 +160,15 @@ export interface Snapshot {
   notifications?: NotificationList;
   sensors?: Record<string, SensorHealth>;
   control?: { enabled: boolean; ready: boolean; state: string; reason: string; limits: [number, number, number]; requestedStopId: string | null; outputZeroObserved: boolean; physicalStopConfirmed: boolean };
-  bridge?: { provider: string; connected: boolean; rosDomainId: string | null; nodes: string[]; diagnostics: Record<string, string>; error: string | null };
+  bridge?: {
+    provider: string; connected: boolean; rosDomainId: string | null; nodes: string[];
+    diagnostics: Record<string, string>; error: string | null;
+    link?: "LIVE" | "DEGRADED" | "OFFLINE" | null; lastContactAgeMs?: number | null; rttMs?: number | null;
+    clockSkewMs?: number | null; bootId?: string | null; sequence?: number | null; profile?: string | null;
+    sourceTimestamp?: string | null;
+  };
+  /** Grid content versions; a listed grid sent as null/absent means "unchanged, reuse your copy". */
+  gridVersions?: Record<string, string> | null;
 }
 export interface StopResult {
   delivered?: boolean;
@@ -170,6 +180,7 @@ export interface RobotDataProvider {
   subscribe(
     onData: (data: Snapshot) => void,
     onError: (message: string) => void,
+    onLink?: (state: LinkState) => void,
   ): () => void;
   requestStop(): Promise<StopResult>;
 }

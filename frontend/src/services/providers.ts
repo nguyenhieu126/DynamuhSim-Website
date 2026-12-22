@@ -1,5 +1,5 @@
 import { demoSnapshot } from "../data/demo";
-import type { RobotDataProvider, Snapshot } from "../types/robot";
+import type { LinkState, OccupancyGrid, RobotDataProvider, Snapshot } from "../types/robot";
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(
   /\/$/,
@@ -160,15 +160,44 @@ export function parseSnapshot(value: unknown): Snapshot {
   return v;
 }
 
+const GRID_FIELDS = ["map", "keepoutMap", "costmap"] as const;
+type GridField = (typeof GRID_FIELDS)[number];
+type GridCache = Partial<Record<GridField, { version: string; grid: OccupancyGrid }>>;
+
+/** Reattach grids the backend omitted because this socket already holds that exact version. */
+export function mergeGrids(snapshot: Snapshot, cache: GridCache) {
+  const t = snapshot.telemetry;
+  const versions = snapshot.gridVersions ?? {};
+  for (const field of GRID_FIELDS) {
+    const version = versions[field];
+    if (!t || !version) { delete cache[field]; if (t && !version && t[field] === undefined) t[field] = null; continue; }
+    const grid = t[field];
+    if (grid) cache[field] = { version, grid };
+    else if (cache[field]?.version === version) t[field] = cache[field]!.grid;
+    else { delete cache[field]; t[field] = null; } // never show a grid of another version
+  }
+  return snapshot;
+}
+
+/** Exponential backoff with jitter: 0.5 s, 1 s, 2 s, 4 s, then capped at 8 s (+/-50 %). */
+export function reconnectDelay(failures: number, random = Math.random) {
+  return Math.round(Math.min(8000, 500 * 2 ** Math.min(failures, 4)) * (0.5 + random()));
+}
+// A healthy socket delivers a frame every 0.5-1 s; silence beyond this means a dead path.
+export const SOCKET_SILENCE_MS = 6000;
+
 export const liveProvider: RobotDataProvider = {
-  subscribe(onData, onError) {
+  subscribe(onData, onError, onLink) {
     let closed = false;
     let failures = 0;
     let socket: WebSocket | undefined;
     let retry: number | undefined;
     let abort: AbortController | undefined;
+    let lastMessage = 0;
+    let grids: GridCache = {};
+    const link = (state: LinkState) => { if (!closed) onLink?.(state); };
     const accept = (data: unknown) => {
-      const snapshot = parseSnapshot(data);
+      const snapshot = mergeGrids(parseSnapshot(data), grids);
       if (snapshot.source === "demo")
         throw new Error("Backend is in DEMO mode. Select jetson_ros explicitly on the backend.");
       const age = Date.now() - Date.parse(snapshot.timestamp);
@@ -181,12 +210,33 @@ export const liveProvider: RobotDataProvider = {
         if (camera.rgbUrl?.startsWith("/")) camera.rgbUrl = API_BASE + camera.rgbUrl;
         if (camera.depthUrl?.startsWith("/")) camera.depthUrl = API_BASE + camera.depthUrl;
       }
-      if (!closed) { failures = 0; onData(snapshot); }
+      if (!closed) {
+        failures = 0;
+        link(snapshot.source === "unavailable" || snapshot.bridge?.link === "OFFLINE" ? "OFFLINE"
+          : snapshot.bridge?.link === "DEGRADED" ? "DEGRADED" : "CONNECTED");
+        onData(snapshot);
+      }
     };
+    const scheduleReconnect = (message: string) => {
+      if (closed) return;
+      onError(message);
+      link(failures >= 3 ? "OFFLINE" : "RECONNECTING");
+      window.clearTimeout(retry);
+      retry = window.setTimeout(connect, reconnectDelay(++failures));
+    };
+    const watchdog = window.setInterval(() => {
+      if (socket?.readyState === WebSocket.OPEN && Date.now() - lastMessage > SOCKET_SILENCE_MS) {
+        socket.close(4000, "silent"); // open but not delivering: force a clean reconnect
+      }
+    }, 1000);
     const connect = async () => {
+      if (closed) return;
+      link(failures ? "RECONNECTING" : "CONNECTING");
       abort = new AbortController();
       const timeout = window.setTimeout(() => abort?.abort(), 4000);
       try {
+        // Full snapshot first: state is resynchronised after every reconnect.
+        grids = {};
         const response = await fetch(`${API_BASE}/api/robot/telemetry`, {
           signal: abort.signal,
           credentials: "include",
@@ -204,32 +254,36 @@ export const liveProvider: RobotDataProvider = {
         url.protocol =
           url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
         url.searchParams.set("notifications", "1");
-        socket = new WebSocket(url);
-        socket.onmessage = (e) => {
+        url.searchParams.set("grids", "delta");
+        const current = new WebSocket(url);
+        socket = current;
+        grids = {}; // the server tracks sent grid versions per socket: a new socket starts empty
+        lastMessage = Date.now();
+        current.onmessage = (e) => {
+          if (socket !== current) return;
+          lastMessage = Date.now();
           try {
             accept(JSON.parse(e.data));
           } catch (error) {
             onError(String(error));
-            socket?.close();
+            current.close();
           }
         };
-        socket.onerror = () => {
-          if (!closed)
+        current.onerror = () => {
+          if (!closed && socket === current)
             onError("WebSocket unavailable. Live control remains disabled.");
         };
-        socket.onclose = () => {
-          if (!closed) {
-            onError("Telemetry disconnected. No motion will resume.");
-            retry = window.setTimeout(connect, Math.min(8000, 500 * 2 ** Math.min(++failures, 4)));
-          }
+        current.onclose = (event) => {
+          if (socket !== current) return;
+          socket = undefined;
+          // 1008 = policy (session/origin). The reconnect starts with an HTTP fetch, which
+          // reports a real 401 distinctly; transient database errors must not log users out.
+          scheduleReconnect(event.code === 1008
+            ? "Telemetry rejected by backend policy (session or origin); retrying."
+            : "Telemetry disconnected. No motion will resume.");
         };
       } catch (error) {
-        if (!closed) {
-          onError(
-            error instanceof Error ? error.message : "Backend unavailable",
-          );
-          retry = window.setTimeout(connect, Math.min(8000, 500 * 2 ** Math.min(++failures, 4)));
-        }
+        scheduleReconnect(error instanceof Error ? error.message : "Backend unavailable");
       } finally {
         window.clearTimeout(timeout);
       }
@@ -238,8 +292,13 @@ export const liveProvider: RobotDataProvider = {
     return () => {
       closed = true;
       abort?.abort();
-      socket?.close();
+      window.clearInterval(watchdog);
       window.clearTimeout(retry);
+      if (socket) {
+        socket.onmessage = socket.onerror = socket.onclose = null;
+        socket.close();
+        socket = undefined;
+      }
     };
   },
   async requestStop() {

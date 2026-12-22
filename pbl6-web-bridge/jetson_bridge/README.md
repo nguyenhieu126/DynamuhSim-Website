@@ -68,15 +68,43 @@ The default read-only mode does not enable it. Explicit `bash jetson_bridge/star
 Full repository docs (on PC): `docs/network-setup.md` and
 `docs/hardware-integration.md`. Physical Jetson acceptance is still required.
 
-## Preview rate
+## Preview rate and network profile
 
-`PBL6_CAMERA_FPS=15` sets the target JPEG encode rate per channel (1–30).
-RGB and Depth share a worker with only latest frames retained. Encoding time is
-part of the frame budget; overloaded hardware drops frames rather than queues
-them. The PC relay targets 15 FPS, shares channel fetches across viewers in each
-backend process, and revalidates camera sessions in a separate task. Actual FPS
-depends on source rate, CPU, network and browser decode time. Preview remains
-480x360 maximum, JPEG quality 70. No control/telemetry safety limits change.
+`PBL6_NETWORK_PROFILE` picks the preview defaults:
+
+| Profile | Encode FPS | Max size | JPEG quality |
+|---|---|---|---|
+| NORMAL (default, also AUTO) | 6 | 480x360 | 70 |
+| LOW_BANDWIDTH | 3 | 320x240 | 55 |
+
+`PBL6_CAMERA_FPS` (1–30), `PBL6_CAMERA_MAX_WIDTH`, `PBL6_CAMERA_MAX_HEIGHT` and
+`PBL6_CAMERA_JPEG_QUALITY` override single values; leave them empty to follow
+the profile. A channel nobody has read for `PBL6_CAMERA_IDLE_S` (default 3 s) is
+not encoded; its health still updates from the ROS header stamp, and the newest
+frame is encoded on the next read. RGB and Depth share a worker with only latest
+frames retained; overloaded hardware drops frames rather than queues them. The
+PC relay shares channel fetches across viewers. No control/telemetry safety
+limits change.
+
+## Network reliability
+
+- `/snapshot` sends map/keepout/costmap only when their content version differs
+  from the `X-PBL6-Grid-Have` header the backend sends. Without the header the
+  response is the old full format, so an old backend keeps working. Deploy the
+  bridge before the backend.
+- Control POSTs with `X-Request-ID` are deduplicated (30 s): a retried heartbeat
+  or goal returns the first result instead of running twice. STOP is never
+  deduplicated and runs on its own executor.
+- `/health` returns `bootId` and clocks; `GET /metrics` (token required) returns
+  per-route request/error/latency counters, camera encode stats and host load.
+- `start.sh` exports `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` unless `.env`
+  sets it, so DDS discovery does not go out over the Wi-Fi hotspot. Every node
+  of the robot must use the same value (the Hardware `start_web_*.sh` do).
+- Read-only diagnosis: `bash jetson_bridge/diag_jetson.sh <LAPTOP_IP> 20`
+  (changes nothing; token read from `.env`, never printed).
+
+See `docs/NETWORK_RELIABILITY_REPORT.md` and `docs/NETWORK_TROUBLESHOOTING.md`
+in the Website repo.
 
 ## ThingsBoard Cloud (optional)
 

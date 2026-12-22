@@ -28,6 +28,8 @@ class OperatorControl:
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
+        self.inflight = 0  # backend -> Jetson heartbeat/command requests currently in transit
+        self.congested = 0
 
     def login(self):
         with self.lock:
@@ -141,6 +143,13 @@ class OperatorControl:
                 raise HTTPException(409, 'Manual ownership required')
             if self.control_id and body.sequence <= self.sequence:
                 return {'accepted': False, 'superseded': True}
+            zero = not heartbeat and body.vx == 0 and body.vy == 0 and body.wz == 0
+            if not zero and self.inflight >= getattr(self.settings, 'max_inflight_control', 4):
+                # Link is backed up: shed this frame instead of queueing it. No lease state
+                # changes, so the backend dead-man still expires if nothing gets through.
+                # Zero-velocity (stop-motion) commands are never shed.
+                self.congested += 1
+                return {'accepted': False, 'superseded': True, 'congested': True}
             generation = self.generation
             age_ms = now - body.issuedAtMs
             lease_ms = self.settings.auto_lease_ms if self.source == 'autonomous' else self.settings.control_lease_ms
@@ -164,6 +173,8 @@ class OperatorControl:
         if not heartbeat:
             payload.update(vx=body.vx,vy=body.vy,wz=body.wz)
         sent = self.clock()
+        with self.lock:
+            self.inflight += 1
         try:
             result = self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',
                                          method='POST', body=payload)
@@ -180,6 +191,9 @@ class OperatorControl:
             )
             self.stop(generation=generation)
             raise
+        finally:
+            with self.lock:
+                self.inflight -= 1
 
     def expire(self):
         with self.lock:

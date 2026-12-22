@@ -11,6 +11,8 @@ cd -- "$DEPLOY_ROOT"
 set -a
 source "$BRIDGE_DIR/.env"
 set +a
+# Must match the robot stack (start_web_nav.sh / start_web_robot.sh default LOCALHOST).
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 # Viewing remains the default. Manual activation is an explicit operator action.
 case "${1:---readonly}" in
   --readonly)

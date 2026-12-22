@@ -20,3 +20,6 @@ models/
 .venv-jetson/
 
 # Jetson source is versioned; private .env and .venv remain ignored globally.
+
+# Network diagnosis output (scripts/diag_link.py, jetson_bridge/diag_jetson.sh)
+diag_reports/

@@ -1,7 +1,9 @@
 """Bounded latest-value cache and ROS message conversion, testable without ROS."""
+import hashlib
 import math
 import os
 import re
+from array import array
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -44,6 +46,22 @@ DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "
 
 
 MAX_GRID_CELLS = 65536
+# ROS grid key -> Telemetry field name used in Snapshot.gridVersions.
+GRID_FIELDS = {"map": "map", "keepout": "keepoutMap", "costmap": "costmap"}
+
+
+def grid_version(grid) -> str:
+    """Content hash of an OccupancyGrid as sent (geometry + int8 cells); equal content => equal id."""
+    h = hashlib.blake2b(digest_size=8)
+    o = grid.origin
+    h.update(f"{grid.width}x{grid.height}@{grid.resolution!r}|{o.x!r},{o.y!r},{o.yaw!r}|{grid.frame}".encode())
+    h.update(array("b", grid.cells).tobytes())
+    return h.hexdigest()
+
+
+def _mm(value: float) -> float:
+    # Display-only payload precision: 1 mm (LiDAR/plan accuracy is centimetre level).
+    return round(float(value), 3)
 
 
 def _downsample_grid(width: int, height: int, resolution: float, raw_cells):
@@ -153,6 +171,7 @@ class TelemetryCache:
         self._imu_rpy = None
         self._imu_rpy_at = None
         self._map_from_odom = None  # (tx, ty, yaw_rad) for converting odom-frame social paths -> map frame
+        self.grid_versions = {}  # ROS grid key -> content hash, stored atomically with the sample
 
     def set_map_from_odom(self, tx: float, ty: float, yaw_rad: float):
         if all(math.isfinite(v) for v in (tx, ty, yaw_rad)):
@@ -336,7 +355,7 @@ class TelemetryCache:
             self.samples.pop(key, None)
             self.discovery[key] = reason
 
-    def store(self, key, data, stamp=None, require_stamp=True):
+    def store(self, key, data, stamp=None, require_stamp=True, version=None):
         epoch = None
         if stamp is not None:
             epoch = float(stamp.sec) + float(stamp.nanosec)/1e9
@@ -347,6 +366,10 @@ class TelemetryCache:
             raise ValueError("Missing/unsynchronized ROS timestamp")
         with self.lock:
             self.samples[key] = (data, self.clock(), initial_age, epoch or self.wall(), "ros" if epoch and epoch > 0 else "receipt")
+            if key in GRID_FIELDS:
+                if version is None and isinstance(data, OccupancyGrid):
+                    version = grid_version(data)
+                self.grid_versions[key] = version
 
     def receive(self, key, msg):
         try:
@@ -376,7 +399,7 @@ class TelemetryCache:
             elif key == "lidar":
                 if not 0 < len(msg.ranges) <= 20000 or not 0 < msg.range_min < msg.range_max:
                     raise ValueError("Invalid scan bounds")
-                ranges = [float(r) if math.isfinite(r) and msg.range_min <= r <= msg.range_max else None for r in msg.ranges]
+                ranges = [_mm(r) if math.isfinite(r) and msg.range_min <= r <= msg.range_max else None for r in msg.ranges]
                 data = Lidar(ranges=ranges, min=msg.range_min, max=msg.range_max,
                              rate=1/msg.scan_time if msg.scan_time > 0 else None,
                              nearest=min((r for r in ranges if r is not None), default=None),
@@ -406,7 +429,8 @@ class TelemetryCache:
             elif key == "path":
                 if msg.header.frame_id != "map" or len(msg.poses) > 2000:
                     raise ValueError("Unsupported planned path")
-                data = [pose(p.pose) for p in msg.poses]
+                data = [Pose(x=_mm(p.pose.position.x), y=_mm(p.pose.position.y),
+                             yaw=round(euler(p.pose.orientation)[2], 2)) for p in msg.poses]
             elif key == "feedback":
                 feedback = msg.feedback
                 if not math.isfinite(feedback.distance_remaining) or feedback.distance_remaining < 0:
@@ -484,6 +508,7 @@ class TelemetryCache:
             nav2_ready = self.nav2
             domain = self.domain
             nodes_snap = self.nodes[:256]
+            grid_versions = dict(self.grid_versions)
             control_snap = self.control.model_copy(deep=True)
             commanded_snap = self.commanded if self.control.enabled else None
             health, data = {}, {}
@@ -541,6 +566,9 @@ class TelemetryCache:
                 nav2=ros_ok and nav2_ready, **nav))
         errors = [RobotEvent(id=key, time=iso(wall_now), level="warning", title=f"{key}: unavailable",
                    detail=h.reason) for key, h in health.items() if not h.valid and key not in OPTIONAL_TOPICS]
+        versions = {field: grid_versions[key] for key, field in GRID_FIELDS.items()
+                    if key in data and grid_versions.get(key)}
         return Snapshot(source="live", timestamp=iso(wall_now), status=status, telemetry=telemetry,
             control=control_snap, sensors=health, bridge=BridgeInfo(provider="jetson_ros", connected=True, rosDomainId=domain,
-            nodes=nodes_snap, diagnostics=diag), events=errors, navigationCompletions=navigation_completions)
+            nodes=nodes_snap, diagnostics=diag), events=errors, navigationCompletions=navigation_completions,
+            gridVersions=versions)

@@ -33,6 +33,20 @@ class Settings(BaseSettings):
     control_lease_ms: int = Field(default=800, ge=50, le=1000)
     auto_lease_ms: int = Field(default=3000, ge=500, le=10000)
     control_sensor_ttl_ms: int = Field(default=2000, ge=500, le=5000)
+    # Network profile: NORMAL (stable LAN/Wi-Fi), LOW_BANDWIDTH (2.4 GHz hotspot / weak link),
+    # AUTO (switch at runtime from measured poll RTT/failures). Explicit values below override it.
+    network_profile: Literal["NORMAL", "LOW_BANDWIDTH", "AUTO"] = "NORMAL"
+    telemetry_ws_hz: float | None = Field(default=None, ge=.5, le=5)
+    camera_relay_fps: float | None = Field(default=None, ge=1, le=15)
+    # Keep the last good bridge snapshot (marked DEGRADED, ages still growing) for this long
+    # after poll failures before reporting OFFLINE. Control readiness still uses sensor ages.
+    bridge_stale_after_s: float = Field(default=3., ge=1., le=10.)
+    bridge_max_backoff_s: float = Field(default=2., ge=.5, le=10.)
+    bridge_max_clock_skew_s: float = Field(default=5., ge=1., le=600.)
+    bridge_grid_delta: bool = True
+    stop_retry_window_s: float = Field(default=2.5, ge=.5, le=5.)
+    # Concurrent backend->Jetson control requests (heartbeat/command). Zero-velocity commands bypass it.
+    max_inflight_control: int = Field(default=4, ge=1, le=16)
     enable_live_control: bool = False
     enable_navigation: bool = False
     secure_cookies: bool = True
@@ -95,6 +109,16 @@ class Settings(BaseSettings):
     # Optional so robot DEMO APIs do not depend on database availability.
     database_url: SecretStr | None = Field(default=None, repr=False, exclude=True)
     database_url_direct: SecretStr | None = Field(default=None, repr=False, exclude=True)
+
+    @field_validator("telemetry_ws_hz", "camera_relay_fps", mode="before")
+    @classmethod
+    def empty_rate(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("network_profile", mode="before")
+    @classmethod
+    def profile_upper(cls, value):
+        return value.strip().upper() if isinstance(value, str) and value.strip() else "NORMAL"
 
     @field_validator("database_url", "database_url_direct", mode="before")
     @classmethod

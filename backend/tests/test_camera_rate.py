@@ -34,7 +34,8 @@ def test_encoder_uses_remaining_15fps_budget(monkeypatch):
     def encode(*args):
         clock[0]+=.02
         return b'\xff\xd8frame'
-    worker=camera.CameraFrames(cache,encoder=encode,fps=15)
+    worker=camera.CameraFrames(cache,encoder=encode,fps=15,clock=lambda:clock[0])
+    worker.wanted['rgb']=0.  # a viewer is watching: on-demand encoding is active
     class Stop:
         def is_set(self): return len(waits)>=3
         def wait(self,delay):

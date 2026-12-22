@@ -27,6 +27,7 @@ from app.core.config import Settings
 from app.db.database import Database, DatabaseConfigurationError
 from app.services.robot import RobotService
 from app.services.camera import CameraRelay
+from app.services.network import NetworkProfile, POLL, SAFETY, run_in
 from app.services.control import OperatorControl
 from app.services.settings_store import SettingsStore
 from app.websocket.telemetry import router as ws_router
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
     room_store = CaptureStore(config.room_capture_dir)
     robot = RobotService(config)
     control = OperatorControl(config, robot.bridge)
+    network = NetworkProfile(config, robot.bridge.metrics)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -46,11 +48,18 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
             loop = asyncio.get_running_loop()
             while True:
                 started = loop.time()
-                await asyncio.to_thread(robot.poll)
-                await asyncio.sleep(max(0, config.bridge_poll_interval - (loop.time() - started)))
+                try:
+                    robot.bridge.profile_name = network.name()
+                    await run_in(POLL, robot.poll)
+                except Exception:
+                    logging.getLogger(__name__).exception("Bridge poll loop error")
+                await asyncio.sleep(max(0, network.poll_interval() - (loop.time() - started)))
         async def watchdog():
             while True:
-                await asyncio.to_thread(control.expire)
+                try:
+                    await run_in(SAFETY, control.expire)
+                except Exception:
+                    logging.getLogger(__name__).exception("Control watchdog error")
                 await asyncio.sleep(.05)
         async def authority_refresh():
             while True:
@@ -99,7 +108,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
                 await authority_task
             try:
                 if control.lease:
-                    await asyncio.to_thread(control.stop)
+                    await run_in(SAFETY, control.stop)
             finally:
                 await asyncio.gather(*notification_tasks)
                 database.dispose()
@@ -109,7 +118,8 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
     app.state.database = database
     app.state.settings = config
     app.state.robot = robot
-    app.state.camera_relay = CameraRelay(robot.bridge)
+    app.state.camera_relay = CameraRelay(robot.bridge, period=network.camera_period)
+    app.state.network = network
     app.state.control = control
     app.state.store = SettingsStore(config.settings_file)
     app.state.room_store = room_store

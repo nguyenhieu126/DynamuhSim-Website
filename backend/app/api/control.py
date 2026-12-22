@@ -8,6 +8,7 @@ from pydantic import Field
 from app.schemas.robot import Model
 from app.api.auth import CurrentUser, require_user, check_origin, digest, native_client, session_token
 from app.core.permissions import Permission, permits
+from app.services.network import CONTROL, SAFETY, run_in
 
 router=APIRouter(prefix='/api')
 
@@ -75,10 +76,11 @@ class Goal(Model):
     yaw:float=Field(ge=-180,le=180)
 
 
-async def invoke(method, *args, operation=None):
+async def invoke(method, *args, operation=None, executor=CONTROL):
     operation = operation or method.__name__
     try:
-        return await asyncio.to_thread(method,*args)
+        # Dedicated pools: a stalled Jetson link can block CONTROL threads, never STOP/release.
+        return await run_in(executor, method, *args)
     except HTTPException as error:
         if error.status_code == 423:
             logging.getLogger(__name__).warning("Control %s locked: %s", operation, error.detail)
@@ -148,7 +150,7 @@ async def heartbeat(body:Heartbeat,request:Request, session: str = Depends(requi
 @router.post('/control/release')
 async def release(request:Request):
     c=request.app.state.control
-    return await invoke(c.release, authorize_control(request))
+    return await invoke(c.release, authorize_control(request), executor=SAFETY)
 
 
 @router.post('/control/goal', dependencies=[Depends(require_operator)])
@@ -174,7 +176,9 @@ async def camera(channel:Literal['rgb','depth'],request:Request):
     if request.app.state.settings.robot_provider!='jetson_ros':
         raise HTTPException(503,'Camera unavailable')
     try:
-        data=await asyncio.to_thread(request.app.state.robot.bridge.request,'/camera/'+channel,'GET',None,True)
+        data=await request.app.state.camera_relay.read(channel)
+        if data is None:
+            raise ValueError('Unavailable')
         if not data.startswith(b'\xff\xd8'):
             raise ValueError('Invalid JPEG')
         return Response(data,media_type='image/jpeg',headers={'Cache-Control':'no-store'})
