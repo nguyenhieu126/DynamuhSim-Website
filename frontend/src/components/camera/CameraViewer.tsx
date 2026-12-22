@@ -23,34 +23,22 @@ export function CameraViewer({
   onSelect?: (id: number) => void;
 }) {
   const { mode, telemetry } = useRobot();
-  const [view, setView] = useState<"rgb" | "depth" | "split">(
-    depthOnly
-      ? "depth"
-      : variant === "dashboard" || variant === "sensor"
-        ? "split"
-        : "rgb",
-  );
+  const [view, setView] = useState<"rgb" | "depth">(depthOnly ? "depth" : "rgb");
   const [imageFailed, setImageFailed] = useState(false);
   const [fps, setFps] = useState<{ rgb: number | null; depth: number | null }>({ rgb: null, depth: null });
   const onFps = useCallback((channel: "rgb" | "depth", value: number | null) => {
     setFps(previous => previous[channel] === value ? previous : { ...previous, [channel]: value });
   }, []);
   const rate = (value: number | null) => value === null ? "—" : value.toFixed(1);
-  const fpsLabel = view === "split"
-    ? `RGB ${rate(fps.rgb)} · Depth ${rate(fps.depth)} FPS`
-    : `${rate(fps[view])} FPS`;
+  const fpsLabel = `${rate(fps[view])} FPS`;
 
   const root = useRef<HTMLDivElement>(null);
   const camera = telemetry?.camera;
-  const title = depthOnly
-    ? "Depth Camera (Depth Map)"
+  const title = view === "depth"
+    ? "Depth Camera"
     : variant === "ai"
       ? "RGB Camera · Detection & Tracking"
-      : variant === "manual"
-        ? "Live Camera (RGB)"
-        : variant === "sensor"
-          ? "Depth Camera (RGB-D)"
-          : "Live Camera";
+      : "Live Camera";
   const scene =
     variant === "manual"
       ? manualScene
@@ -59,12 +47,7 @@ export function CameraViewer({
         : dashboardScene;
   const rgbAvailable = mode === "demo" || (camera?.rgb && camera.rgbUrl);
   const depthAvailable = mode === "demo" || (camera?.depth && camera.depthUrl);
-  const available =
-    view === "rgb"
-      ? rgbAvailable
-      : view === "depth"
-        ? depthAvailable
-        : rgbAvailable || depthAvailable;
+  const available = view === "rgb" ? rgbAvailable : depthAvailable;
   useEffect(
     () => setImageFailed(false),
     [mode, camera?.rgbUrl, camera?.depthUrl],
@@ -83,16 +66,17 @@ export function CameraViewer({
           </Badge>
           {!depthOnly && (
             <div className="segmented camera-tabs">
-              {(["rgb", "depth", "split"] as const).map((v) => (
+              {(["rgb", "depth"] as const).map((v) => (
                 <button
                   key={v}
+                  aria-pressed={view === v}
                   className={view === v ? "active" : ""}
                   onClick={() => {
                     setView(v);
                     setImageFailed(false);
                   }}
                 >
-                  {v === "split" ? "RGB-D" : v.toUpperCase()}
+                  {v.toUpperCase()}
                 </button>
               ))}
             </div>
@@ -111,7 +95,7 @@ export function CameraViewer({
     >
       <div
         ref={root}
-        className={`camera-viewport ${variant === "manual" ? "tall" : ""} ${view === "split" ? "split" : ""}`}
+        className={`camera-viewport ${variant === "manual" ? "tall" : ""}`}
       >
         {!available || imageFailed ? (
           <Empty
@@ -120,8 +104,8 @@ export function CameraViewer({
           />
         ) : (
           <>
-            {view !== "depth" && (
-              <div className="camera-pane">
+            {view === "rgb" ? (
+              <div key="rgb" className="camera-pane">
                 {mode === "demo" && variant === "manual" ? (
                   <svg
                     className="manual-reference"
@@ -180,9 +164,8 @@ export function CameraViewer({
                       </button>
                     ))}
               </div>
-            )}
-            {view !== "rgb" && (
-              <div className="camera-pane depth-pane">
+            ) : (
+              <div key="depth" className="camera-pane depth-pane">
                 {mode === "demo" ? (
                   <>
                     <img

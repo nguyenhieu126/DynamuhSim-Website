@@ -6,10 +6,11 @@ import time
 
 class CameraFrames:
     def __init__(self, cache, encoder=None, fps=None):
-        rate = float(fps if fps is not None else os.getenv("PBL6_CAMERA_FPS", "15"))
+        rate = float(fps if fps is not None else os.getenv("PBL6_CAMERA_FPS", "5"))
         if not 1 <= rate <= 30:
             raise ValueError("PBL6_CAMERA_FPS must be between 1 and 30")
-        self.period = 1 / rate
+        # Accept older 15/30 FPS deployments, but bound JPEG work for preview.
+        self.period = 1 / min(rate, 5)
         self.cache = cache
         self.encode = encoder or encode_image
         self.lock = threading.Lock()
@@ -70,7 +71,7 @@ class CameraFrames:
             return None
         with self.lock:
             entry = self.frames.get(key)
-            return entry[0] if entry and time.monotonic()-entry[1] <= 3.0 else None
+            return entry[0] if entry and time.monotonic()-entry[1] <= 1.0 else None
 
     def close(self):
         self.stopped.set()
@@ -88,8 +89,10 @@ def encode_image(msg, key):
     if len(msg.data) != msg.height*msg.step:
         raise ValueError('Image stride/data mismatch')
     raw = np.frombuffer(msg.data, dtype=np.uint8).reshape(msg.height, msg.step)
-    ratio = min(1., 480/msg.width, 360/msg.height)
-    target_size = (round(msg.width*ratio), round(msg.height*ratio)) if ratio < 1 else None
+    # This resize affects only the Web preview, never the original ROS image.
+    max_width, max_height = (416, 312) if key == "rgb" else (320, 240)
+    ratio = min(1., max_width/msg.width, max_height/msg.height)
+    target_size = (max(1, round(msg.width*ratio)), max(1, round(msg.height*ratio))) if ratio < 1 else None
     if key == 'rgb' and msg.encoding in ('rgb8', 'bgr8'):
         if msg.step < msg.width*3:
             raise ValueError('Invalid color stride')
@@ -111,7 +114,7 @@ def encode_image(msg, key):
         image[depth == 0] = 0
     else:
         raise ValueError('Unsupported raw image encoding')
-    ok, encoded = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 70])
+    ok, encoded = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 60])
     if not ok:
         raise ValueError('JPEG encoding failed')
     return encoded.tobytes()

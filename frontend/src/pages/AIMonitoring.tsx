@@ -206,7 +206,7 @@ export default function AIMonitoring() {
           onSelect={setSelected}
         />
         <div className="page-stack">
-          <CameraViewer variant="ai" depthOnly />
+          {demo && <CameraViewer variant="ai" depthOnly />}
           <Card
             title={`Detection Info · ${target ? `Selected ID #${selected}` : "No selection"}`}
             icon={Users}

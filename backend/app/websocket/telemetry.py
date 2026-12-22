@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocketException
 
 from starlette.concurrency import run_in_threadpool
@@ -127,4 +128,6 @@ async def camera_socket(websocket: WebSocket, channel: str, _user=Depends(requir
     finally:
         sender.cancel()
         verifier.cancel()
-        await asyncio.gather(sender, verifier, return_exceptions=True)
+        # Finish draining both cancelled tasks even during ASGI disconnect.
+        with CancelScope(shield=True):
+            await asyncio.gather(sender, verifier, return_exceptions=True)

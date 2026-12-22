@@ -214,7 +214,7 @@ Thay cổng browser phải thêm origin tương ứng vào `PBL6_CORS_ORIGINS`. 
 
 Website hiện chỉ sử dụng LIVE, không có bộ chọn DEMO hoặc tự chèn dữ liệu giả khi mất kết nối. Backend phải đặt ROBOT_PROVIDER=jetson_ros và PBL6_DATA_MODE=live để nhận dữ liệu từ bridge. Các fixture/provider DEMO còn lại phục vụ kiểm thử độc lập và mobile robot preview, không phải luồng vận hành website.
 
-Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã giải mã; encoder/relay đặt mục tiêu 15 FPS. Telemetry có kiểm tra độ mới và trả N/A khi dữ liệu không hợp lệ. Manual cần tài khoản ADMIN/OPERATOR, lease và readiness; các cờ điều khiển mặc định tắt. Xem [control auth](docs/manual-control-auth.md). Live settings và calibration chưa có adapter ghi phần cứng.
+Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã giải mã; Dashboard mặc định mở RGB. Chọn RGB hoặc Depth để xem một luồng duy nhất, tối đa 5 FPS. Telemetry có kiểm tra độ mới và trả N/A khi dữ liệu không hợp lệ. Manual cần tài khoản ADMIN/OPERATOR, lease và readiness; các cờ điều khiển mặc định tắt. Xem [control auth](docs/manual-control-auth.md). Live settings và calibration chưa có adapter ghi phần cứng.
 
 ## 11. API và WebSocket
 
@@ -287,7 +287,7 @@ URL ảnh manual trong HTML thực tế trả về một screenshot của toàn 
 
 - [x] Website sáu trang, Light/Dark, responsive, đăng nhập và phân quyền.
 - [x] Auth/quản lý user dùng chung backend web/mobile; robot provider mobile vẫn là preview.
-- [x] Bridge ROS, kiểm tra freshness, camera RGB/Depth và relay mục tiêu 15 FPS.
+- [x] Bridge ROS, kiểm tra freshness, camera RGB/Depth và relay tối đa 5 FPS cho mỗi kênh RGB và Depth.
 - [x] Control session theo tài khoản, lease, watchdog và launcher Manual tùy chọn đã có code/test.
 - [x] Docker, Nginx proxy, launcher local và Android QR/USB.
 - [ ] Nghiệm thu end-to-end Manual trên phần cứng thật: chuyển động, STOP, mất mạng và timeout.

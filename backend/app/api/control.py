@@ -174,8 +174,8 @@ async def camera(channel:Literal['rgb','depth'],request:Request):
     if request.app.state.settings.robot_provider!='jetson_ros':
         raise HTTPException(503,'Camera unavailable')
     try:
-        data=await asyncio.to_thread(request.app.state.robot.bridge.request,'/camera/'+channel,'GET',None,True)
-        if not data.startswith(b'\xff\xd8'):
+        data = await request.app.state.camera_relay.read(channel)
+        if not data:
             raise ValueError('Invalid JPEG')
         return Response(data,media_type='image/jpeg',headers={'Cache-Control':'no-store'})
     except Exception as error:

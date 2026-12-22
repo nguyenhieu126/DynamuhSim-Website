@@ -973,9 +973,6 @@ caption {
   height: 100%;
   min-height: 100%;
 }
-.camera-pane + .camera-pane {
-  border-left: 2px solid #e2e8f0;
-}
 .camera-hud {
   max-width: calc(100% - 20px);
   line-height: 1.4;
@@ -1959,9 +1956,6 @@ dialog p {
   }
   .mapping-grid {
     grid-template-columns: 1.7fr 1fr;
-  }
-  .camera-tabs {
-    display: none;
   }
   .grid-five .metric-label {
     gap: 5px;

@@ -11,6 +11,24 @@ cd -- "$DEPLOY_ROOT"
 set -a
 source "$BRIDGE_DIR/.env"
 set +a
+# Optional mobile hotspot mode. Resolve one IPv4 address at startup only.
+# Never follow an interface onto an unlisted network or bind all interfaces.
+if [[ -n "${PBL6_BRIDGE_WIFI_INTERFACE:-}" ]]; then
+  iface=$PBL6_BRIDGE_WIFI_INTERFACE
+  [[ "$iface" =~ ^[a-zA-Z0-9_-]+$ && -d "/sys/class/net/$iface/wireless" ]] || {
+    echo 'Invalid or missing bridge Wi-Fi interface' >&2; exit 1;
+  }
+  profile=$(nmcli -g GENERAL.CON-UUID device show "$iface")
+  [[ "$profile" =~ ^[a-fA-F0-9-]{36}$ && ",${PBL6_BRIDGE_WIFI_UUIDS:-}," == *",$profile,"* ]] || {
+    echo 'Bridge stopped: Wi-Fi profile is not in PBL6_BRIDGE_WIFI_UUIDS' >&2; exit 1;
+  }
+  host=$(ip -4 -o address show dev "$iface" scope global | awk '{split($4,a,"/"); print a[1]}')
+  [[ "$host" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ && "$(nmcli -g GENERAL.CON-UUID device show "$iface")" == "$profile" ]] || {
+    echo 'Bridge stopped: expected one stable IPv4 address on the selected Wi-Fi interface' >&2; exit 1;
+  }
+  export PBL6_BRIDGE_HOST="$host"
+  echo "Laptop backend: PBL6_JETSON_BRIDGE_URL=http://$host:${PBL6_BRIDGE_PORT:-8765}"
+fi
 # Viewing remains the default. Manual activation is an explicit operator action.
 case "${1:---readonly}" in
   --readonly)
