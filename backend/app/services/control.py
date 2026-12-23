@@ -7,7 +7,9 @@ import logging
 import math
 import secrets
 import time
+from http.client import HTTPException as TransportError
 from threading import RLock
+from urllib.error import HTTPError
 from fastapi import HTTPException
 from app.services.control_authority import ControlAuthority
 
@@ -30,6 +32,7 @@ class OperatorControl:
         self.login_attempts=[]
         self.inflight = 0  # backend -> Jetson heartbeat/command requests currently in transit
         self.congested = 0
+        self.confirmed_until = 0.  # end of the last autonomous lease the Jetson acknowledged
 
     def login(self):
         with self.lock:
@@ -96,7 +99,7 @@ class OperatorControl:
                 self.owner, self.lease, self.source = session, result['lease'], source
                 received = self.clock()
                 lease_ms = self.settings.auto_lease_ms if source == 'autonomous' else self.settings.control_lease_ms
-                self.deadline = received + lease_ms / 1000
+                self.deadline = self.confirmed_until = received + lease_ms / 1000
                 self.record_jetson_clock(result, received)
                 reply = {'acquired': True, 'source': source, 'validForMs': lease_ms,
                          'backendTimeMs': self.wall() * 1000}
@@ -111,7 +114,7 @@ class OperatorControl:
     def revoke_local(self):
         self.owner=self.lease=self.source=None
         self.sequence=-1
-        self.deadline=0.
+        self.deadline=self.confirmed_until=0.
         self.jetson_clock = None
         self.control_id = None
         self.generation+=1
@@ -129,6 +132,17 @@ class OperatorControl:
         # give a worse lower bound than extrapolating a previous, faster one.
         if self.jetson_clock is None or sample >= self.jetson_time_lower_bound(received):
             self.jetson_clock = sample, received
+
+    def survives_link_error(self, error, heartbeat, generation):
+        """A dropped Auto heartbeat is harmless while the Jetson still holds an acknowledged lease.
+
+        Nav2 drives locally and the Jetson dead-man stops it when that lease ends. A Jetson
+        rejection (HTTPError) and every manual frame stay fatal.
+        """
+        link_error = isinstance(error, (OSError, TransportError)) and not isinstance(error, HTTPError)
+        with self.lock:
+            return (heartbeat and link_error and generation == self.generation
+                    and self.source == 'autonomous' and self.clock() < self.confirmed_until)
 
     def command(self,session,body,heartbeat=False):
         self.gate(control_only=True)
@@ -183,12 +197,17 @@ class OperatorControl:
                 if generation != self.generation:
                     raise HTTPException(409, 'Ownership changed during command')
                 self.record_jetson_clock(result, received)
+                if self.source == 'autonomous' and result.get('accepted') is True:
+                    # Counted from sending, so never later than the lease on the Jetson.
+                    self.confirmed_until = max(self.confirmed_until, sent + remaining_ms / 1000)
             return {key: value for key, value in result.items() if key != 'jetsonMonotonicMs'}
-        except Exception:
+        except Exception as error:
             logging.getLogger(__name__).warning(
                 "Jetson %s sequence %d failed after %.1f ms; age at backend %.1f ms",
                 'heartbeat' if heartbeat else 'command', body.sequence, (self.clock() - sent) * 1000, age_ms,
             )
+            if self.survives_link_error(error, heartbeat, generation):
+                return {'accepted': False, 'linkError': True}
             self.stop(generation=generation)
             raise
         finally:

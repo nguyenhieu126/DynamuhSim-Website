@@ -1,5 +1,6 @@
 """HTTP-facing safety facade. Motor ownership remains in the Hardware ROS package."""
 import logging
+import math
 import os
 import secrets
 import time
@@ -7,8 +8,29 @@ import uuid
 from backend.app.schemas.robot import ControlStatus, Velocity
 
 
+# Matches PBL6_AUTO_LEASE_MS in the PC backend. Without it every Auto heartbeat is "too far ahead".
+DEFAULT_AUTO_LEASE_MS = 3000.0
+# Manual driving keeps to the Nav2 envelope. 0.35 m/s is the lowest strafe the motors follow
+# (min_vy_active in the Hardware control_owner.yaml). Autonomous limits are not affected.
+MANUAL_DEFAULTS = {'PBL6_MANUAL_MAX_VX': 0.48, 'PBL6_MANUAL_MAX_VY': 0.35, 'PBL6_MANUAL_MAX_WZ': 1.45,
+                   'PBL6_MANUAL_ACCEL_XY': 1.0, 'PBL6_MANUAL_ACCEL_WZ': 3.0}
+FIRST_STEP_S, MAX_STEP_S = 0.10, 0.15
+
+
+def manual_setting(name):
+    raw = os.getenv(name, '').strip()
+    value = float(raw) if raw else MANUAL_DEFAULTS[name]
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f'{name} must be a positive number')
+    return value
+
+
 class ControlRuntime:
     def __init__(self, cache):
+        self.manual_max = tuple(manual_setting('PBL6_MANUAL_MAX_' + axis) for axis in ('VX', 'VY', 'WZ'))
+        linear, angular = manual_setting('PBL6_MANUAL_ACCEL_XY'), manual_setting('PBL6_MANUAL_ACCEL_WZ')
+        self.manual_accel = (linear, linear, angular)
+        self._manual_at = 0.0
         self.cache, self.node, self.navigation = cache, None, None
         self.stop_id, self.stop_at, self.stop_wall = None, None, None
         self._nav_unhealthy_since = None
@@ -17,6 +39,27 @@ class ControlRuntime:
         if self.node is None:
             raise PermissionError('Motor publishing disabled')
         return self.node.policy
+
+    def manual_limits(self, policy):
+        return tuple(min(a, b) for a, b in zip(policy.limits, self.manual_max))
+
+    def manual_velocity(self, policy, values, now):
+        """Cap and ramp an operator velocity. Zero passes through at once: releasing a key must stop."""
+        values = tuple(values)
+        if not all(map(math.isfinite, values)) or any(abs(v) > limit for v, limit in zip(values, policy.limits)):
+            return values  # Let the arbiter reject it and stop, as before.
+        previous = policy.command
+        step = min(MAX_STEP_S, max(0.0, now - self._manual_at)) if any(previous) else FIRST_STEP_S
+        self._manual_at = now
+        if not any(values):
+            return values
+        out = []
+        for target, limit, accel, last in zip(values, self.manual_limits(policy), self.manual_accel, previous):
+            target = max(-limit, min(limit, target))
+            slowing = last * (target - last) < 0
+            change = accel * step * (2 if slowing else 1)
+            out.append(last + max(-change, min(change, target - last)))
+        return tuple(out)
 
     def sync(self):
         if self.node is None:
@@ -99,7 +142,7 @@ class ControlRuntime:
                 diag = sample[0]
                 zero_observed = all(diag.get('applied_pwm_'+w) == '0' for w in ('FL','FR','RL','RR'))
             self.cache.control = ControlStatus(enabled=policy.enabled, ready=state['ready'], state=state['state'],
-                reason=reason, limits=policy.limits, requestedStopId=self.stop_id, outputZeroObserved=zero_observed)
+                reason=reason, limits=self.manual_limits(policy), requestedStopId=self.stop_id, outputZeroObserved=zero_observed)
 
     def stop(self):
         self.stop_id, self.stop_at, self.stop_wall = uuid.uuid4().hex, self.cache.clock(), self.cache.wall()
@@ -113,9 +156,8 @@ class ControlRuntime:
 
     def _auto_lease_s(self):
         raw = os.getenv('PBL6_AUTO_LEASE_MS', '').strip()
-        if not raw:
-            return 0.0
-        return min(5.0, max(0.0, float(raw) / 1000.0))
+        # Set 0 explicitly to give Auto the short manual lease.
+        return min(5.0, max(0.0, float(raw or DEFAULT_AUTO_LEASE_MS) / 1000.0))
 
     def claim(self, source):
         if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
@@ -176,7 +218,8 @@ class ControlRuntime:
                 if heartbeat:
                     policy.heartbeat(body.lease, body.sequence)
                 else:
-                    policy.submit(body.lease, body.sequence, (body.vx,body.vy,body.wz))
+                    policy.submit(body.lease, body.sequence,
+                                  self.manual_velocity(policy, (body.vx, body.vy, body.wz), now))
                 if auto_lease_s > 0.0:
                     policy.deadline = max(policy.deadline, now + auto_lease_s)
                 else:

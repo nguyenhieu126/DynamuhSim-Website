@@ -25,7 +25,7 @@ const keys = [
   ["s", "Backward", ArrowDown],
 ] as const;
 export default function ManualControl() {
-  const [speed, setSpeed] = useState(100);
+  const [speed, setSpeed] = useState(60);
   const { active, press, release, enabled } = useManualControl(speed);
   const {
     mode,

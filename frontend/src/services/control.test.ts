@@ -176,3 +176,51 @@ it('keeps the lease when heartbeats arrive on time but their replies take 420 ms
   expect(onLost).not.toHaveBeenCalled();
   expect(arrivals.slice(0, 7)).toEqual([0, 50, 100, 150, 200, 250, 300]);
 });
+
+function autoLink(outage: (path: string) => Promise<Response> | undefined) {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const calls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    calls.push(path);
+    if (path.endsWith('/heartbeat')) {
+      const failed = outage(path);
+      if (failed) return failed;
+    }
+    const body = path.endsWith('/session') ? {csrf: 'test', parallelFrames: true}
+      : path.endsWith('/claim') ? {acquired: true, controlId: 'c'.repeat(32), validForMs: 3000} : {accepted: true};
+    return new Response(JSON.stringify(body), {status: 200});
+  }));
+  return calls;
+}
+
+it('keeps an Auto goal through one lost heartbeat but not a refused one', async () => {
+  let beats = 0;
+  let refuse = false;
+  const calls = autoLink(() => {
+    beats++;
+    if (refuse) return Promise.resolve(new Response('{"detail":"Control dead-man expired"}', {status: 423}));
+    return beats === 2 ? Promise.reject(new TypeError('network')) : undefined;
+  });
+  const onLost = vi.fn();
+  await operatorControl.authenticate();
+  await operatorControl.claim('autonomous', onLost);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(beats).toBeGreaterThan(3);
+  expect(onLost).not.toHaveBeenCalled();
+  expect(calls.filter(path => path.endsWith('/release'))).toHaveLength(0);
+  refuse = true;
+  await vi.advanceTimersByTimeAsync(400);
+  expect(onLost).toHaveBeenCalledTimes(1);
+});
+
+it('gives up Auto when no heartbeat is acknowledged for a whole lease', async () => {
+  autoLink(() => Promise.reject(new TypeError('network')));
+  const onLost = vi.fn();
+  await operatorControl.authenticate();
+  await operatorControl.claim('autonomous', onLost);
+  await vi.advanceTimersByTimeAsync(2700);
+  expect(onLost).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(700);
+  expect(onLost).toHaveBeenCalledTimes(1);
+});

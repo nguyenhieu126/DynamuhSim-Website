@@ -90,6 +90,20 @@ Live camera panels open RGB by default and stream only the selected channel;
 hidden tabs pause video. With ThingsBoard media enabled, thumbnails and the
 compact scan are sent every `PBL6_THINGSBOARD_MEDIA_INTERVAL` seconds (default 10).
 
+## Control leases and manual speed
+
+- `PBL6_AUTO_LEASE_MS` (default 3000) is how long Nav2 keeps its goal without a
+  heartbeat. Keep it at or above the value of the PC backend. One lost heartbeat
+  no longer cancels the goal. The robot still stops when the lease runs out, when
+  control sensors go stale (about 2 s on the PC), or on STOP. Manual keeps the
+  1 s limit and stops on the first link error.
+- `PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR` must match `use_traversability_safety`
+  in the Hardware launch. `start_web_nav.sh` uses false. With true on one side
+  only, Auto never becomes ready.
+- Manual speed is capped by `PBL6_MANUAL_MAX_VX/VY/WZ` (0.48 m/s, 0.35 m/s,
+  1.45 rad/s) and ramped by `PBL6_MANUAL_ACCEL_XY/WZ` (1.0 m/s², 3.0 rad/s²).
+  Releasing the key stops at once. Nav2 speed is not changed by these values.
+
 ## Network reliability
 
 - `/snapshot` sends map/keepout/costmap only when their content version differs

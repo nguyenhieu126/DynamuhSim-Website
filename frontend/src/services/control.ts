@@ -20,6 +20,9 @@ const pendingControl = new Set<Promise<unknown>>();
 const pendingCommands = new Set<Promise<unknown>>();
 let backendClock: { time: number; receivedAt: number } | undefined;
 
+// The server answered and refused. Anything else (timeout, reset) is only a link error.
+class ControlRejected extends Error {}
+
 function issuedAtMs() {
   return backendClock ? backendClock.time + (performance.now() - backendClock.receivedAt) : Date.now();
 }
@@ -35,7 +38,7 @@ async function post(path: string, body: unknown, keepalive = false) {
   if (!response.ok) {
     const result = await response.json().catch(() => null);
     const detail = typeof result?.detail === 'string' ? `: ${result.detail}` : '';
-    throw new Error(`Control rejected (HTTP ${response.status})${detail}`);
+    throw new ControlRejected(`Control rejected (HTTP ${response.status})${detail}`);
   }
   return response.json();
 }
@@ -77,6 +80,10 @@ export const operatorControl = {
     controlId = typeof result.controlId === 'string' ? result.controlId : undefined;
     const parallel = !!controlId;
     const hbInterval = source === 'autonomous' ? AUTO_HEARTBEAT_INTERVAL_MS : MANUAL_HEARTBEAT_INTERVAL_MS;
+    // Auto keeps driving through a lost heartbeat until the last acknowledged lease ends.
+    // The backend and Jetson dead-man timers still stop the robot on a real outage.
+    const autoLeaseMs = source === 'autonomous' && Number.isFinite(result.validForMs) ? result.validForMs : 0;
+    let confirmedUntil = performance.now() + autoLeaseMs;
     active = true; sequence = 0; manualMoving = false;
     const renew = () => {
       if (attempt !== generation || !active || (source === 'manual' && manualMoving)) return;
@@ -86,8 +93,11 @@ export const operatorControl = {
         return;
       }
       const sentAt = performance.now();
-      void sendFrame('heartbeat').catch(error => {
+      void sendFrame('heartbeat').then(reply => {
+        if (reply?.accepted === true) confirmedUntil = Math.max(confirmedUntil, sentAt + autoLeaseMs);
+      }).catch(error => {
         if (attempt !== generation) return;
+        if (autoLeaseMs && !(error instanceof ControlRejected) && performance.now() < confirmedUntil) return;
         this.release();
         onLost(error);
       }).finally(() => {
