@@ -55,6 +55,16 @@ function useRobotStore() {
     commandRef.current = zero;
     setCommand(zero);
   }, []);
+  const showNavigationEnd = useCallback((result?: string | null) => {
+    if (result && !result.toLowerCase().startsWith("succeeded")) {
+      setControlError(`Navigation ended: ${result}`);
+      return;
+    }
+    setControlError("");
+    setStopMessage(result
+      ? "Goal reached. Re-acquire Autonomous to send another goal."
+      : "Autonomous run ended; re-acquire Autonomous to send another goal.");
+  }, []);
   const stopMove = useCallback(() => {
     commandRef.current = zero;
     setCommand(zero);
@@ -129,12 +139,7 @@ function useRobotStore() {
             .map(([name, sensor]) => `${name}: ${sensor.reason}`);
           const reason = failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.";
           if (ownerRef.current === "autonomous" && !failures.length && next.control?.reason?.startsWith("Navigation finished")) {
-            const navRes = next.telemetry?.navigation.result;
-            if (navRes && !navRes.toLowerCase().startsWith("succeeded")) {
-              setControlError(`Navigation ended: ${navRes}`);
-            } else {
-              setStopMessage(navRes ? `Navigation ${navRes}. Re-acquire Autonomous to send another goal.` : next.control.reason);
-            }
+            showNavigationEnd(next.telemetry?.navigation.result);
           } else {
             setControlError(reason);
           }
@@ -201,7 +206,7 @@ function useRobotStore() {
       dispose();
       window.clearInterval(freshness);
     };
-  }, [mode, halt]);
+  }, [mode, halt, showNavigationEnd]);
   useEffect(() => {
     const haltManualOnly = () => {
       if (ownerRef.current === "manual") halt();
@@ -264,11 +269,10 @@ function useRobotStore() {
         halt();
         const msg = String(error);
         if (msg.includes("401")) setAuthenticated(false);
-        if (next === "autonomous" && msg.includes("Navigation finished")) {
-          setStopMessage("Autonomous run ended; re-acquire Autonomous to send another goal.");
-          return;
-        }
         setControlError(msg);
+      }, end => {
+        halt();
+        showNavigationEnd(end.navigationResult);
       })) {
         if (generation !== claimGeneration.current) { operatorControl.release(); return; }
         claimAt.current=Date.now(); setOwner(next);

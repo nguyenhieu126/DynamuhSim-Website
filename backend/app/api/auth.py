@@ -19,6 +19,10 @@ from app.db.transactions import transaction_locks
 from app.db.models import AuthAuditLog, AuthSession, AuditOutcome, Role, User, UserStatus
 
 COOKIE = "pbl6_session"
+# Sign-in is required again only after sign-out or this long without using the website.
+IDLE_TTL = timedelta(hours=48)
+REMEMBER_TTL = timedelta(days=30)
+RENEW_EVERY = timedelta(hours=1)  # bounds database writes from the /me poll
 HASHER = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=4)
 # Missing accounts still perform password verification; never manufacture a user.
 DUMMY_HASH = HASHER.hash(secrets.token_urlsafe(32))
@@ -124,6 +128,11 @@ def require_settings_writer(request: Request, user: CurrentUser = Depends(requir
     return user
 
 
+def set_session_cookie(request: Request, response: Response, token: str, ttl: int):
+    response.set_cookie(COOKIE, token, httponly=True, secure=request.app.state.settings.auth_cookie_secure,
+                        samesite="lax", path="/", max_age=ttl)
+
+
 @router.post("/login", response_model=CurrentUser | NativeSessionResponse)
 def login(payload: LoginRequest, request: Request, response: Response):
     check_origin(request)
@@ -164,7 +173,7 @@ def login(payload: LoginRequest, request: Request, response: Response):
                 ip_address=ip, context={"login_key": login_key})
             if allowed:
                 token = secrets.token_urlsafe(32)
-                ttl = 30 * 24 * 3600 if payload.remember else 8 * 3600
+                ttl = int((REMEMBER_TTL if payload.remember else IDLE_TTL).total_seconds())
                 new_session = insert(AuthSession).values(id=uuid4(), user_id=user.id,
                     token_hash=digest(token), expires_at=now + timedelta(seconds=ttl),
                     ip_address=ip, user_agent=request.headers.get("user-agent", "")[:512]).cte("new_session")
@@ -191,15 +200,29 @@ def login(payload: LoginRequest, request: Request, response: Response):
             # JWT or refresh-token lifecycle. Native clients store this securely.
             return NativeSessionResponse(user=result, session_token=token,
                                          expires_at=now + timedelta(seconds=ttl))
-        response.set_cookie(COOKIE, token, httponly=True, secure=request.app.state.settings.auth_cookie_secure,
-                            samesite="lax", path="/", max_age=ttl if payload.remember else None)
+        set_session_cookie(request, response, token, ttl)
         return result
     except (SQLAlchemyError, DatabaseConfigurationError):
         raise HTTPException(503, "Authentication service is unavailable. Please retry.") from None
 
 
 @router.get("/me", response_model=CurrentUser)
-def me(user: CurrentUser = Depends(require_user)):
+def me(request: Request, response: Response, user: CurrentUser = Depends(require_user)):
+    """Current account. The open website polls this, which slides the idle expiry forward."""
+    now = datetime.now(timezone.utc)
+    if request.state.auth_session_expires_at - now >= IDLE_TTL - RENEW_EVERY:
+        return user
+    try:
+        with request.app.state.database.session() as session, session.begin():
+            # Conditions repeated here so a concurrent sign-out/revocation always wins.
+            renewed = session.execute(update(AuthSession).where(
+                AuthSession.id == request.state.auth_session_id, AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            ).values(expires_at=now + IDLE_TTL, last_seen_at=now)).rowcount
+    except (SQLAlchemyError, DatabaseConfigurationError):
+        return user  # Still a valid session; the next poll retries the renewal.
+    if renewed and not native_client(request):
+        set_session_cookie(request, response, session_token(request), int(IDLE_TTL.total_seconds()))
     return user
 
 

@@ -34,8 +34,11 @@ function useAuthStore() {
       if (version === generation.current) { setUser(result); setError(""); }
     } catch (failure) {
       if (version === generation.current) {
-        setUser(null);
-        setError(failure instanceof AuthError && failure.status === 401 ? "" : "Cannot verify your session. Check that the backend is running, then retry.");
+        // Only a definite 401 ends the session. A slow database, backend restart or Wi-Fi drop
+        // keeps the signed-in user; the 60 s poll checks again.
+        const signedOut = failure instanceof AuthError && failure.status === 401;
+        if (signedOut) setUser(null);
+        setError(signedOut ? "" : "Cannot verify your session. Check that the backend is running, then retry.");
       }
     } finally {
       if (version === generation.current) setChecking(false);

@@ -9,6 +9,8 @@ const MAX_PARALLEL_COMMANDS = 2;
 // A reply can be delayed after the backend has already received the heartbeat.
 const MAX_PENDING_HEARTBEATS = Math.ceil(FRAME_TIMEOUT_MS / MANUAL_HEARTBEAT_INTERVAL_MS);
 
+export type AutonomousEnd = { reason?: string | null; navigationResult?: string | null };
+
 let csrf = '', active = false, sequence = 0, generation = 0;
 let supportsParallelFrames = false;
 let controlId: string | undefined;
@@ -64,12 +66,22 @@ export const operatorControl = {
     csrf = result.csrf;
     supportsParallelFrames = result.parallelFrames === true;
   },
-  async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void) {
+  async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void, onEnded?: (end: AutonomousEnd) => void) {
     this.release();
     const attempt = ++generation;
     await Promise.all([pendingRelease, ...pendingControl]);
     if (attempt !== generation) return false;
-    const result = await post('claim', supportsParallelFrames ? {source, parallelFrames: true} : {source});
+    const requestClaim = () => post('claim', supportsParallelFrames ? {source, parallelFrames: true} : {source});
+    let result;
+    try {
+      result = await requestClaim();
+    } catch (error) {
+      // The operator session idles out after 5 minutes while the account stays signed in: renew it once.
+      if (!String(error).includes('HTTP 401')) throw error;
+      await this.authenticate();
+      if (attempt !== generation) return false;
+      result = await requestClaim();
+    }
     if (attempt !== generation) { void post('release', {}, true).catch(()=>{}); return false; }
     backendClock = Number.isFinite(result.backendTimeMs)
       ? {time: result.backendTimeMs, receivedAt: performance.now()}
@@ -86,7 +98,11 @@ export const operatorControl = {
         return;
       }
       const sentAt = performance.now();
-      void sendFrame('heartbeat').catch(error => {
+      void sendFrame('heartbeat').then(reply => {
+        if (attempt !== generation || reply?.ended !== true) return;
+        this.release();
+        onEnded?.(reply);
+      }).catch(error => {
         if (attempt !== generation) return;
         this.release();
         onLost(error);

@@ -150,3 +150,31 @@ def test_immediate_result_cannot_restore_motion(navigation):
     assert adapter.handle is None
     assert policy.lease is None
     assert not policy.auto_authorized
+
+
+@pytest.mark.parametrize("status,error,text", [(4, 0, "Succeeded"), (6, 105, "Aborted (Nav2 error 105)")])
+def test_heartbeat_after_goal_end_is_a_normal_end_not_http_423(navigation, status, error, text):
+    from jetson_bridge.runtime import ControlRuntime
+    adapter, policy, cache, _, submit = navigation
+    runtime = ControlRuntime(cache)
+    runtime.node, runtime.navigation = NS(policy=policy), adapter
+    handle = submit()
+    lease = policy.lease
+    handle.result_future.complete(result(status, error))
+    late = NS(lease=lease, sequence=309, expiresAtMonotonicMs=100_500., dropSuperseded=True)
+    reply = runtime.command(late, heartbeat=True)
+    assert reply["ended"] is True and reply["navigationResult"] == text
+    # Only that finished lease's heartbeat qualifies: strangers and motion stay locked.
+    with pytest.raises(PermissionError):
+        runtime.command(NS(**{**vars(late), "lease": "x" * 43}), heartbeat=True)
+    with pytest.raises(PermissionError):
+        runtime.command(NS(**vars(late), vx=.1, vy=0., wz=0.))
+    assert policy.lease is None
+
+
+def test_operator_stop_is_not_reported_as_goal_end(navigation):
+    adapter, policy, cache, _, submit = navigation
+    handle = submit()
+    policy.stop("Operator STOP requested")
+    handle.result_future.complete(result(5))
+    assert adapter.ended_lease is None

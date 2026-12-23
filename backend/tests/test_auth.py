@@ -50,7 +50,7 @@ def test_login_session_rotation_remember_and_logout(auth_client, pg_engine):
     assert response.status_code == 200
     assert response.json()["full_name"] == "Real Test Admin" and response.json()["role"] == "ADMIN"
     cookie = response.headers["set-cookie"]
-    assert "HttpOnly" in cookie and "SameSite=lax" in cookie and "Max-Age" not in cookie
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie and "Max-Age=172800" in cookie
     original = auth_client.cookies.get(COOKIE)
     assert len(original) == 43
     assert auth_client.get("/api/auth/me").status_code == 200
@@ -130,3 +130,42 @@ def test_concurrent_failures_cannot_bypass_login_rate_limit(auth_client, pg_engi
     with Session(pg_engine) as session:
         assert len(session.scalars(select(AuthAuditLog).where(AuthAuditLog.event == "login")).all()) == 5
         assert session.scalar(select(AuthSession)) is None
+
+
+def set_expiry(pg_engine, remaining):
+    with Session(pg_engine) as session:
+        record = session.scalar(select(AuthSession))
+        record.created_at = datetime.now(timezone.utc) - timedelta(days=5)
+        record.expires_at = datetime.now(timezone.utc) + remaining
+        session.commit()
+
+
+def remaining(pg_engine):
+    with Session(pg_engine) as session:
+        return session.scalar(select(AuthSession)).expires_at - datetime.now(timezone.utc)
+
+
+def test_use_slides_idle_expiry_and_cookie_but_idle_or_revoked_sessions_end(auth_client, pg_engine):
+    assert login(auth_client).status_code == 200
+    assert timedelta(hours=47) < remaining(pg_engine) <= timedelta(hours=48)
+    # Fresh sessions are not rewritten on every 60 s poll.
+    assert "set-cookie" not in auth_client.get("/api/auth/me").headers
+    set_expiry(pg_engine, timedelta(minutes=5))
+    renewed = auth_client.get("/api/auth/me")
+    assert renewed.status_code == 200 and "Max-Age=172800" in renewed.headers["set-cookie"]
+    assert remaining(pg_engine) > timedelta(hours=47)
+    # Two idle days: sign-in is required and polling cannot revive the session.
+    set_expiry(pg_engine, timedelta(seconds=-1))
+    assert auth_client.get("/api/auth/me").status_code == 401
+    assert remaining(pg_engine) < timedelta(0)
+
+
+def test_renewal_never_shortens_remembered_session_or_survives_logout(auth_client, pg_engine):
+    assert login(auth_client, remember=True).status_code == 200
+    assert auth_client.get("/api/auth/me").status_code == 200
+    assert remaining(pg_engine) > timedelta(days=29)
+    set_expiry(pg_engine, timedelta(minutes=5))
+    token = auth_client.cookies.get(COOKIE)
+    assert auth_client.post("/api/auth/logout", json={}).status_code == 204
+    auth_client.cookies.set(COOKIE, token)
+    assert auth_client.get("/api/auth/me").status_code == 401

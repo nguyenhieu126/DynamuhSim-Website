@@ -124,6 +124,8 @@ class ControlRuntime:
         if source == 'autonomous' and not self.cache.snapshot().telemetry.navigation.acquireEnabled:
             raise PermissionError('Navigation/localization/safety readiness unverified')
         token = policy.claim(source)
+        if self.navigation:
+            self.navigation.ended_lease = None
         self.stop_id = self.stop_at = None
         lease_ms = int(min(1000.0, max(50.0, float(os.getenv('PBL6_MAX_LEASE_MS', '200')))))
         auto_lease_s = self._auto_lease_s() if source == 'autonomous' else 0.0
@@ -141,6 +143,12 @@ class ControlRuntime:
         with policy.lock:
             lock_ms = (time.monotonic() - t_enter) * 1000.0
             policy.output()
+            ended = getattr(self.navigation, 'ended_lease', None)
+            if heartbeat and not policy.lease and ended and secrets.compare_digest(body.lease, ended):
+                # The goal ended by itself while this heartbeat was in transit. That is the
+                # normal end of a run, not a locked/expired control fault (HTTP 423).
+                return {'accepted': False, 'ended': True, 'reason': policy.reason,
+                        'navigationResult': self.cache.navigation_result}
             if not policy.lease:
                 reason = policy.reason
                 reject_line = (

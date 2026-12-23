@@ -125,7 +125,9 @@ def login(request:Request,response:Response, actor:CurrentUser=Depends(require_o
         digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     if native_client(request):
         return {'authenticated':True,'csrf':csrf,'expiresIn':300,'controlSession':session,'parallelFrames':True}
-    response.set_cookie('pbl6_operator',session,httponly=True,samesite='strict',secure=request.app.state.settings.secure_cookies,max_age=300,path='/api/control')
+    # No Max-Age: the server slides the 5-minute idle limit on use. A fixed 300 s cookie made the
+    # browser drop it mid-run, so control died with HTTP 401 five minutes after acquiring.
+    response.set_cookie('pbl6_operator',session,httponly=True,samesite='strict',secure=request.app.state.settings.secure_cookies,path='/api/control')
     return {'authenticated':True,'csrf':csrf,'expiresIn':300,'parallelFrames':True}
 
 

@@ -25,6 +25,7 @@ class OperatorControl:
         self.deadline=0.
         self.jetson_clock = None
         self.control_id = None
+        self.ended = None  # (session, controlId, reply) of the last autonomous run that ended by itself
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
@@ -86,6 +87,7 @@ class OperatorControl:
                                                 and snap.telemetry.navigation.acquireEnabled):
                 raise HTTPException(423, 'Navigation is not ready')
             self.revoke_local()
+            self.ended = None
             generation = self.generation
             self.claiming = session
         try:
@@ -135,6 +137,8 @@ class OperatorControl:
         with self.lock:
             now = self.wall() * 1000
             steady = self.clock()
+            if heartbeat and self.ended and self.ended[:2] == (session, getattr(body, 'controlId', None)):
+                return self.ended[2]  # A parallel heartbeat that left before the browser heard the run ended.
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
             if getattr(body, 'controlId', None) != self.control_id:
@@ -180,6 +184,14 @@ class OperatorControl:
                                          method='POST', body=payload)
             received = self.clock()
             with self.lock:
+                if heartbeat and result.get('ended') is True:
+                    # Nav2 finished and the Jetson already released the lease: a normal end.
+                    reply = {'accepted': False, 'ended': True, 'reason': result.get('reason'),
+                             'navigationResult': result.get('navigationResult')}
+                    if generation == self.generation:
+                        self.ended = (session, self.control_id, reply)
+                        self.revoke_local()
+                    return reply
                 if generation != self.generation:
                     raise HTTPException(409, 'Ownership changed during command')
                 self.record_jetson_clock(result, received)
