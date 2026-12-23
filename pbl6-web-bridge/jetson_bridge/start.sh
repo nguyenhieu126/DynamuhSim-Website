@@ -11,6 +11,17 @@ cd -- "$DEPLOY_ROOT"
 set -a
 source "$BRIDGE_DIR/.env"
 set +a
+# The FastDDS profile exists only on some Hardware branches. Without the file FastDDS falls back to
+# its defaults, so SYSTEM_DEFAULT would put discovery on the Wi-Fi and differ from the robot stack.
+if [[ -n "${FASTRTPS_DEFAULT_PROFILES_FILE:-}" && ! -f "$FASTRTPS_DEFAULT_PROFILES_FILE" ]]; then
+  echo "FastDDS profile not found, ignoring it: $FASTRTPS_DEFAULT_PROFILES_FILE" >&2
+  unset FASTRTPS_DEFAULT_PROFILES_FILE
+  if [[ "${ROS_AUTOMATIC_DISCOVERY_RANGE:-}" == SYSTEM_DEFAULT ]]; then
+    export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  fi
+fi
+# Must match the robot stack (start_web_nav.sh / start_web_robot.sh default LOCALHOST).
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-LOCALHOST}"
 # Optional mobile hotspot mode. Resolve one IPv4 address at startup only.
 # Never follow an interface onto an unlisted network or bind all interfaces.
 if [[ -n "${PBL6_BRIDGE_WIFI_INTERFACE:-}" ]]; then

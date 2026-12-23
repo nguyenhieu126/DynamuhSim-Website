@@ -1,4 +1,5 @@
 import asyncio
+import json
 import time
 
 from anyio import CancelScope
@@ -12,6 +13,31 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.services.camera import FRAME_PERIOD
 
 router = APIRouter()
+GRID_FIELDS = ("map", "keepoutMap", "costmap")
+
+
+def encode_frame(snapshot, sent_versions, notifications=None):
+    """JSON text for one telemetry frame; grids this socket already holds are left out.
+
+    `gridVersions` always names every grid present, so the browser can tell "unchanged, reuse
+    your copy" (version listed, grid missing) from "unavailable" (version absent, grid missing).
+    """
+    versions = snapshot.gridVersions or {}
+    t = snapshot.telemetry
+    skip = {}
+    if t is not None:
+        for field in GRID_FIELDS:
+            version = versions.get(field)
+            if getattr(t, field) is None or not version:
+                sent_versions.pop(field, None)
+            elif sent_versions.get(field) == version:
+                skip[field] = True
+            else:
+                sent_versions[field] = version
+    frame = snapshot.model_dump(mode="json", exclude={"telemetry": skip} if skip else None)
+    if notifications is not None:
+        frame["notifications"] = notifications
+    return json.dumps(frame, separators=(",", ":"), ensure_ascii=False)
 
 
 @router.websocket("/ws/telemetry")
@@ -25,6 +51,9 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
     last_notification_poll = 0.0
     pending = None
     wants_notifications = websocket.query_params.get("notifications") == "1"
+    # Legacy clients (no ?grids=delta) always receive full grids in every frame.
+    delta = websocket.query_params.get("grids") == "delta"
+    sent_versions = {}
 
     def load_notifications():
         current = require_user(websocket)
@@ -43,11 +72,10 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
                     await websocket.close(code=error.code)
                     return
                 checked = time.monotonic()
-            snapshot = websocket.app.state.robot.snapshot()
-            frame = snapshot.model_dump(mode="json")
+            notifications = None
             if pending is not None and pending.done():
                 try:
-                    frame["notifications"] = pending.result()
+                    notifications = pending.result()
                 except WebSocketException as error:
                     await websocket.close(code=error.code)
                     return
@@ -57,9 +85,14 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
             if wants_notifications and pending is None and time.monotonic() - last_notification_poll >= 2:
                 pending = asyncio.create_task(run_in_threadpool(load_notifications))
                 last_notification_poll = time.monotonic()
-            await websocket.send_json(frame)
-            # Fixed 2 Hz ceiling even if a client floods incoming frames. No queue.
-            await asyncio.sleep(.5)
+            # Copy + serialization run off the event loop so control endpoints stay responsive.
+            text = await run_in_threadpool(
+                lambda: encode_frame(websocket.app.state.robot.snapshot(), sent_versions if delta else {}, notifications))
+            await websocket.send_text(text)
+            # Profile-driven ceiling (NORMAL 2 Hz, LOW_BANDWIDTH 1 Hz) even if a client floods
+            # incoming frames. Latest-value only: nothing is queued per client.
+            network = getattr(websocket.app.state, "network", None)
+            await asyncio.sleep(network.ws_period() if network is not None else .5)
             # Receive/discard frames solely to detect disconnect; incoming data is NEVER a command.
             try:
                 await asyncio.wait_for(websocket.receive_text(), timeout=.01)
@@ -100,9 +133,11 @@ async def camera_socket(websocket: WebSocket, channel: str, _user=Depends(requir
             else:
                 await websocket.send_bytes(data)
             # At most one frame in flight for each viewer. Slow viewers drop frames.
-            if await asyncio.wait_for(websocket.receive_text(), timeout=2) != 'next':
+            if await asyncio.wait_for(websocket.receive_text(), timeout=4) != 'next':
                 raise WebSocketException(code=1008)
-            await asyncio.sleep(max(0, FRAME_PERIOD - (time.monotonic() - started)))
+            relay = websocket.app.state.camera_relay
+            period = relay.period() if hasattr(relay, 'period') else FRAME_PERIOD
+            await asyncio.sleep(max(0, period - (time.monotonic() - started)))
 
     sender = asyncio.create_task(send_frames())
     verifier = asyncio.create_task(verify_session())

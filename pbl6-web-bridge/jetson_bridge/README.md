@@ -68,19 +68,47 @@ The default read-only mode does not enable it. Explicit `bash jetson_bridge/star
 Full repository docs (on PC): `docs/network-setup.md` and
 `docs/hardware-integration.md`. Physical Jetson acceptance is still required.
 
-## Preview rate
+## Preview rate and network profile
 
-`PBL6_CAMERA_FPS=5` sets the preview encoder rate per channel. Legacy
-values above 5 up to 30 are capped at 5. The backend shares a latest-frame
-cache for HTTP and WebSocket viewers, with a maximum of 5 RGB and 5 Depth
-fetches per second per process. RGB previews fit 416×312 and Depth fits
-320×240, both at JPEG quality 60. Live camera panels open RGB by default.
-Selecting Depth closes the RGB socket and vice versa. Only the selected
-channel streams to the viewer at up to 5 FPS. Hidden tabs pause video.
+`PBL6_NETWORK_PROFILE` picks the preview defaults:
 
-When optional ThingsBoard media is enabled, `PBL6_THINGSBOARD_MEDIA_INTERVAL=10.0`
-sends thumbnails and the compact scan every ten seconds. Preview settings
-do not change ROS sensor rates, navigation, control deadlines or OCR captures.
+| Profile | Encode FPS | Max size | JPEG quality |
+|---|---|---|---|
+| NORMAL (default, also AUTO) | 6 | 480x360 | 70 |
+| LOW_BANDWIDTH | 3 | 320x240 | 55 |
+
+`PBL6_CAMERA_FPS` (1–30), `PBL6_CAMERA_MAX_WIDTH`, `PBL6_CAMERA_MAX_HEIGHT` and
+`PBL6_CAMERA_JPEG_QUALITY` override single values; leave them empty to follow
+the profile. A channel nobody has read for `PBL6_CAMERA_IDLE_S` (default 3 s) is
+not encoded; its health still updates from the ROS header stamp, and the newest
+frame is encoded on the next read. RGB and Depth share a worker with only latest
+frames retained; overloaded hardware drops frames rather than queues them. The
+PC relay shares channel fetches across viewers. No control/telemetry safety
+limits change.
+
+Live camera panels open RGB by default and stream only the selected channel;
+hidden tabs pause video. With ThingsBoard media enabled, thumbnails and the
+compact scan are sent every `PBL6_THINGSBOARD_MEDIA_INTERVAL` seconds (default 10).
+
+## Network reliability
+
+- `/snapshot` sends map/keepout/costmap only when their content version differs
+  from the `X-PBL6-Grid-Have` header the backend sends. Without the header the
+  response is the old full format, so an old backend keeps working. Deploy the
+  bridge before the backend.
+- Control POSTs with `X-Request-ID` are deduplicated (30 s): a retried heartbeat
+  or goal returns the first result instead of running twice. STOP is never
+  deduplicated and runs on its own executor.
+- `/health` returns `bootId` and clocks; `GET /metrics` (token required) returns
+  per-route request/error/latency counters, camera encode stats and host load.
+- `start.sh` exports `ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` unless `.env`
+  sets it, so DDS discovery does not go out over the Wi-Fi hotspot. Every node
+  of the robot must use the same value (the Hardware `start_web_*.sh` do).
+- Read-only diagnosis: `bash jetson_bridge/diag_jetson.sh <LAPTOP_IP> 20`
+  (changes nothing; token read from `.env`, never printed).
+
+See `docs/NETWORK_RELIABILITY_REPORT.md` and `docs/NETWORK_TROUBLESHOOTING.md`
+in the Website repo.
 
 ## ThingsBoard Cloud (optional)
 

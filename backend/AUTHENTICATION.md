@@ -16,8 +16,10 @@ The robot simulation is still available *after* sign-in and never creates an ide
 - `POST /api/auth/logout`: revokes the DB session, audits logout and clears the cookie.
 - Cookie `pbl6_session`: random 256-bit token; only its SHA-256 digest is persisted.
   HttpOnly, host-only, Path=/, SameSite=Lax. New sign-ins rotate a previous browser session.
-  Without Remember Me: browser-session cookie, server lifetime 8 hours. Remember Me:
-  persistent cookie and server lifetime 30 days. The password is never remembered.
+  Persistent cookie. Sign-in is required again after sign-out or 48 hours without use
+  (30 days with Remember Me). An open website polls `/api/auth/me`, which slides the expiry
+  to 48 hours from now at most once per hour. Only HTTP 401 signs the browser out; a database
+  or network failure keeps the current user on screen and is retried. The password is never remembered.
 - Set `PBL6_AUTH_COOKIE_SECURE=true` for HTTPS. The default false supports localhost HTTP.
   Compose passes this setting to backend runtime. Prefer a same-origin frontend/API;
   CORS permits credentials only for explicitly configured `PBL6_CORS_ORIGINS`.

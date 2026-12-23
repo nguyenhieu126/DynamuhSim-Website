@@ -126,10 +126,11 @@ def map_media(snapshot: Snapshot, frames=None) -> dict:
     if scan_json is not None:
         out["lidar_scan"] = scan_json
     if frames is not None and snapshot.status.rosConnected:
+        read = getattr(frames, "read_wait", frames.read)
         for channel, key in (("rgb", "camera_rgb_frame"), ("depth", "camera_depth_frame")):
             health = snapshot.sensors.get(channel)
             if health and health.valid and health.state == "LIVE":
-                url = _compact_jpeg_data_url(frames.read(channel))
+                url = _compact_jpeg_data_url(read(channel))
                 if url:
                     out[key] = url
     return out

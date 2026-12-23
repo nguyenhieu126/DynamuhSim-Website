@@ -23,6 +23,7 @@ class NavigationAdapter:
                 pass
         self.handle, self.pending, self.lock = None, False, RLock()
         self.cancel_sent = False
+        self.ended_lease = None  # lease of the goal that just ended by itself (not STOP/cancel)
 
     def set_initial_pose(self, x, y, yaw):
         with self.lock, self.control.lock:
@@ -163,6 +164,8 @@ class NavigationAdapter:
                 self.cache.navigation_result = 'Result unavailable'
             self.handle = None
             self.cancel_sent = False
+            if self.control.lease == lease:
+                self.ended_lease = lease
             self.control.stop('Navigation finished; fresh ownership required')
         if completion is not None:
             try:

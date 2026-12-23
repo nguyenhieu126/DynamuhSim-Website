@@ -207,6 +207,11 @@ Vite proxy `/api` và `/ws` đến backend local; `./run.sh --frontend` tự đ�
 | `PBL6_ROOM_PATTERN` / `PBL6_ROOM_ALLOWED` / `PBL6_ROOM_MIN_CONFIDENCE` | `^E2\.[0-9]{3}$` / rỗng / 0.7 | Lọc tên phòng và ngưỡng `recognized` |
 | `PBL6_ROOM_NOTIFICATION_EMAIL` | none | Email cho thông báo phòng: none / unverified / all |
 | `PBL6_BACKEND_INSTALL_OCR` | false | Docker build: thêm stack OCR CPU (vài GB) vào image backend |
+| `PBL6_NETWORK_PROFILE` | NORMAL | NORMAL / LOW_BANDWIDTH / AUTO: tần số WS, FPS camera relay, poll tối thiểu ([chi tiết](docs/NETWORK_RELIABILITY_REPORT.md#9-cấu-hình-normal-và-low_bandwidth)) |
+| `PBL6_TELEMETRY_WS_HZ` / `PBL6_CAMERA_RELAY_FPS` | rỗng (theo profile) | Ghi đè tần số WS telemetry (0.5–5) và FPS relay camera (1–15) |
+| `PBL6_BRIDGE_STALE_AFTER_S` | 3.0 | Sau bao lâu không có snapshot mới thì báo OFFLINE (trước đó là DEGRADED, giữ dữ liệu cuối kèm tuổi) |
+| `PBL6_BRIDGE_MAX_BACKOFF_S` | 2.0 | Trần backoff khi poll bridge lỗi (có jitter) |
+| `PBL6_BRIDGE_GRID_DELTA` | true | Chỉ tải lại map/keepout/costmap khi đổi; `false` để quay lại full snapshot |
 
 Thay cổng browser phải thêm origin tương ứng vào `PBL6_CORS_ORIGINS`. Không đặt secret vào biến `VITE_` vì nội dung có trong bundle. Không có thông tin đăng nhập hoặc IP thiết bị được hardcode.
 
@@ -214,7 +219,7 @@ Thay cổng browser phải thêm origin tương ứng vào `PBL6_CORS_ORIGINS`. 
 
 Website hiện chỉ sử dụng LIVE, không có bộ chọn DEMO hoặc tự chèn dữ liệu giả khi mất kết nối. Backend phải đặt ROBOT_PROVIDER=jetson_ros và PBL6_DATA_MODE=live để nhận dữ liệu từ bridge. Các fixture/provider DEMO còn lại phục vụ kiểm thử độc lập và mobile robot preview, không phải luồng vận hành website.
 
-Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã giải mã; Dashboard mặc định mở RGB. Chọn RGB hoặc Depth để xem một luồng duy nhất, tối đa 5 FPS. Telemetry có kiểm tra độ mới và trả N/A khi dữ liệu không hợp lệ. Manual cần tài khoản ADMIN/OPERATOR, lease và readiness; các cờ điều khiển mặc định tắt. Xem [control auth](docs/manual-control-auth.md). Live settings và calibration chưa có adapter ghi phần cứng.
+Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã giải mã; Dashboard mặc định mở RGB, mỗi lần chỉ xem một luồng RGB hoặc Depth; Jetson chỉ encode khi có người xem, tốc độ theo `PBL6_NETWORK_PROFILE` (NORMAL: encode 6 FPS, relay 5 FPS; LOW_BANDWIDTH: 3 FPS / 2 FPS). Telemetry có kiểm tra độ mới và trả N/A khi dữ liệu không hợp lệ. Manual cần tài khoản ADMIN/OPERATOR, lease và readiness; các cờ điều khiển mặc định tắt. Xem [control auth](docs/manual-control-auth.md). Live settings và calibration chưa có adapter ghi phần cứng.
 
 ## 11. API và WebSocket
 
@@ -223,7 +228,8 @@ Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã g
 | `GET /api/health` | Tình trạng ứng dụng, mode, kết nối và physical-control capability |
 | `GET /api/robot/status` | RobotStatus; giá trị thiếu là null |
 | `GET /api/robot/telemetry` | Snapshot có source, timestamp, status, telemetry, events |
-| `WS /ws/telemetry` | Snapshot cùng schema, khoảng 2 Hz; read-only |
+| `WS /ws/telemetry` | Snapshot cùng schema, 2 Hz (NORMAL) / 1 Hz (LOW_BANDWIDTH); `?grids=delta` chỉ gửi grid khi đổi version; read-only |
+| `GET /api/robot/link` | Chẩn đoán link backend↔Jetson: LIVE/DEGRADED/OFFLINE, RTT, lỗi, counters, profile (không chứa secret) |
 | `GET /api/settings` | Demo settings đã lưu hoặc mặc định |
 | `PUT /api/settings` | Validate và lưu demo-only; live hoặc motion unknown trả 423 |
 | `POST /api/robot/room-captures` | Jetson đẩy ảnh RGB tại goal (bearer riêng, LAN tin cậy), trả 202 trước khi OCR |
@@ -273,6 +279,7 @@ cd ..
 - **Chạy development trên cổng khác:** đặt `BACKEND_PORT` trong `.env` rồi khởi động lại hai tiến trình bằng `run.sh`.
 - **Settings không lưu:** bật browser storage; API demo settings kiểm tra quyền thư mục/volume. File lỗi được giữ nguyên và GET trả 503.
 - **Pytest load plugin ROS:** dùng lệnh có `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` bằng venv/ ở gốc dự án.
+- **Website báo DEGRADED/OFFLINE, robot chập chờn qua hotspot:** chạy `.venv/bin/python scripts/diag_link.py` trên laptop và `bash jetson_bridge/diag_jetson.sh <IP_LAPTOP>` trên Jetson; làm theo [NETWORK_TROUBLESHOOTING](docs/NETWORK_TROUBLESHOOTING.md).
 - **Không mở browser tự động:** copy URL do script in ra; xdg-open chỉ dùng khi có phiên desktop.
 
 ## 15. Độ trung thực thiết kế
@@ -302,6 +309,30 @@ Bridge duy nhất nằm trong `pbl6-web-bridge/jetson_bridge/`. Backend chạy t
 
 For optional native Jetson telemetry and authenticated, disabled-by-default
 Manual/Auto integration, see [Hardware integration](docs/hardware-integration.md).
+
+## 18. Độ tin cậy mạng Website ↔ Jetson
+
+Báo cáo audit/sửa lỗi và số đo: [docs/NETWORK_RELIABILITY_REPORT.md](docs/NETWORK_RELIABILITY_REPORT.md). Xử lý sự cố: [docs/NETWORK_TROUBLESHOOTING.md](docs/NETWORK_TROUBLESHOOTING.md).
+
+Thứ tự khởi động: Hardware (`./start_web_nav.sh` hoặc `./start_web_robot.sh` trong repo Hardware) → bridge trên Jetson (`bash ~/pbl6-web-bridge/jetson_bridge/start.sh`) → backend/frontend trên laptop (`./run.sh`). Khi deploy bản mới: bridge trước, rồi backend, rồi frontend.
+
+Chẩn đoán:
+
+```bash
+.venv/bin/python scripts/diag_link.py
+```
+
+```bash
+bash ~/pbl6-web-bridge/jetson_bridge/diag_jetson.sh <IP_LAPTOP> 20
+```
+
+Hotspot yếu: đặt `PBL6_NETWORK_PROFILE=LOW_BANDWIDTH` ở cả `.env` laptop và `jetson_bridge/.env`, để trống `PBL6_CAMERA_FPS`. Dead-man/lease/Collision Monitor không đổi theo profile.
+
+Tái hiện lỗi mạng không cần root (bridge thật + proxy gây trễ/băng thông/mất mạng/reset):
+
+```bash
+env -u PYTHONPATH .venv/bin/python pbl6-web-bridge/tools/fault_soak.py > /tmp/soak.json
+```
 
 ## Cấu hình IP backend, Jetson và Android
 

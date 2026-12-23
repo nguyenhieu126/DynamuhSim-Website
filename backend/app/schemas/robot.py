@@ -72,6 +72,15 @@ class BridgeInfo(Model):
     nodes: list[str] = Field(default_factory=list, max_length=256)
     diagnostics: dict[str, str] = Field(default_factory=dict)
     error: str | None = None
+    # Link/session metadata (all optional; omitted by legacy peers).
+    bootId: str | None = Field(default=None, max_length=64)  # bridge process instance
+    sequence: int | None = Field(default=None, ge=0)  # per-boot snapshot counter
+    link: Literal["LIVE", "DEGRADED", "OFFLINE"] | None = None  # backend <-> bridge link state
+    lastContactAgeMs: float | None = Field(default=None, ge=0)  # backend monotonic age of last good poll
+    rttMs: float | None = Field(default=None, ge=0)  # last successful /snapshot round trip
+    clockSkewMs: float | None = None  # Jetson wall clock minus backend wall clock (estimate)
+    sourceTimestamp: str | None = None  # Jetson wall-clock timestamp of the snapshot
+    profile: str | None = Field(default=None, max_length=32)  # effective network profile
 
 
 class Camera(Model):
@@ -206,3 +215,6 @@ class Snapshot(Model):
     sensors: dict[str, SensorHealth] = Field(default_factory=dict)
     bridge: BridgeInfo = Field(default_factory=BridgeInfo)
     control: ControlStatus = Field(default_factory=ControlStatus)
+    # Content hash of each static grid in `telemetry` (keys: map, keepoutMap, costmap).
+    # A grid may be omitted (null) when the receiver already holds that exact version.
+    gridVersions: dict[str, str] | None = None

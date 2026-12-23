@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoSnapshot } from "../data/demo";
-import { liveProvider, parseSnapshot } from "./providers";
+import { liveProvider, mergeGrids, parseSnapshot, reconnectDelay } from "./providers";
 describe("telemetry trust boundary", () => {
   it("keeps demo hardware and camera capabilities unavailable", () => {
     const s = parseSnapshot(demoSnapshot());
@@ -57,5 +57,33 @@ describe("partial ROS telemetry", () => {
     expect(() => parseSnapshot(s)).toThrow(/occupancy/);
     const health = { ...demoSnapshot(), sensors: { imu: { valid: true, available: true, ageMs: NaN, updatedAt: null, reason: "OK", topic: "", type: "" } } };
     expect(() => parseSnapshot(health)).toThrow(/health/);
+  });
+});
+
+describe("network reliability", () => {
+  const grid = (fill: number) => ({ width: 2, height: 1, resolution: 0.05, frame: "map",
+    origin: { x: 0, y: 0, yaw: 0 }, cells: [fill, fill] });
+  const frame = (map: unknown, versions: Record<string, string> | null) => {
+    const s = demoSnapshot();
+    (s.telemetry as unknown as Record<string, unknown>).map = map;
+    s.gridVersions = versions;
+    return s;
+  };
+  it("reuses a grid only for the exact announced version", () => {
+    const cache = {};
+    expect(mergeGrids(frame(grid(0), { map: "v1" }), cache).telemetry?.map?.cells).toEqual([0, 0]);
+    expect(mergeGrids(frame(undefined, { map: "v1" }), cache).telemetry?.map?.cells).toEqual([0, 0]);
+    // Unknown version (missed full frame): show nothing rather than a wrong map.
+    expect(mergeGrids(frame(undefined, { map: "v2" }), cache).telemetry?.map).toBeNull();
+    // Version withdrawn (stale at backend): cached copy is dropped.
+    mergeGrids(frame(grid(100), { map: "v3" }), cache);
+    expect(mergeGrids(frame(null, {}), cache).telemetry?.map).toBeNull();
+    expect(mergeGrids(frame(undefined, { map: "v3" }), cache).telemetry?.map).toBeNull();
+  });
+  it("backs off exponentially with jitter and a cap", () => {
+    expect(reconnectDelay(1, () => 0.5)).toBe(1000);
+    expect(reconnectDelay(4, () => 0.5)).toBe(8000);
+    expect(reconnectDelay(40, () => 0.999)).toBeLessThanOrEqual(12000);
+    expect(reconnectDelay(40, () => 0)).toBe(4000);
   });
 });

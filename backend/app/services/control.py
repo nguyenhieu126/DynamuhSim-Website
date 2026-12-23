@@ -25,9 +25,12 @@ class OperatorControl:
         self.deadline=0.
         self.jetson_clock = None
         self.control_id = None
+        self.ended = None  # (session, controlId, reply) of the last autonomous run that ended by itself
         self.sequence=-1
         self.generation=0
         self.login_attempts=[]
+        self.inflight = 0  # backend -> Jetson heartbeat/command requests currently in transit
+        self.congested = 0
 
     def login(self):
         with self.lock:
@@ -84,6 +87,7 @@ class OperatorControl:
                                                 and snap.telemetry.navigation.acquireEnabled):
                 raise HTTPException(423, 'Navigation is not ready')
             self.revoke_local()
+            self.ended = None
             generation = self.generation
             self.claiming = session
         try:
@@ -133,6 +137,8 @@ class OperatorControl:
         with self.lock:
             now = self.wall() * 1000
             steady = self.clock()
+            if heartbeat and self.ended and self.ended[:2] == (session, getattr(body, 'controlId', None)):
+                return self.ended[2]  # A parallel heartbeat that left before the browser heard the run ended.
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
             if getattr(body, 'controlId', None) != self.control_id:
@@ -141,6 +147,13 @@ class OperatorControl:
                 raise HTTPException(409, 'Manual ownership required')
             if self.control_id and body.sequence <= self.sequence:
                 return {'accepted': False, 'superseded': True}
+            zero = not heartbeat and body.vx == 0 and body.vy == 0 and body.wz == 0
+            if not zero and self.inflight >= getattr(self.settings, 'max_inflight_control', 4):
+                # Link is backed up: shed this frame instead of queueing it. No lease state
+                # changes, so the backend dead-man still expires if nothing gets through.
+                # Zero-velocity (stop-motion) commands are never shed.
+                self.congested += 1
+                return {'accepted': False, 'superseded': True, 'congested': True}
             generation = self.generation
             age_ms = now - body.issuedAtMs
             lease_ms = self.settings.auto_lease_ms if self.source == 'autonomous' else self.settings.control_lease_ms
@@ -164,11 +177,21 @@ class OperatorControl:
         if not heartbeat:
             payload.update(vx=body.vx,vy=body.vy,wz=body.wz)
         sent = self.clock()
+        with self.lock:
+            self.inflight += 1
         try:
             result = self.bridge.request('/control/heartbeat' if heartbeat else '/control/command',
                                          method='POST', body=payload)
             received = self.clock()
             with self.lock:
+                if heartbeat and result.get('ended') is True:
+                    # Nav2 finished and the Jetson already released the lease: a normal end.
+                    reply = {'accepted': False, 'ended': True, 'reason': result.get('reason'),
+                             'navigationResult': result.get('navigationResult')}
+                    if generation == self.generation:
+                        self.ended = (session, self.control_id, reply)
+                        self.revoke_local()
+                    return reply
                 if generation != self.generation:
                     raise HTTPException(409, 'Ownership changed during command')
                 self.record_jetson_clock(result, received)
@@ -180,6 +203,9 @@ class OperatorControl:
             )
             self.stop(generation=generation)
             raise
+        finally:
+            with self.lock:
+                self.inflight -= 1
 
     def expire(self):
         with self.lock:

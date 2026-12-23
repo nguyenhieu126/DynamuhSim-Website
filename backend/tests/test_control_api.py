@@ -617,3 +617,53 @@ def test_bridge_ignores_superseded_frame_on_the_same_live_lease():
                                 dropSuperseded=True), heartbeat=True)
     assert result == {'accepted': False, 'superseded': True}
     assert policy.lease == lease and policy.deadline == previous_deadline
+
+
+def test_operator_cookie_outlives_five_minutes_while_server_enforces_idle_limit(client):
+    browser, _ = client
+    browser.cookies.set('pbl6_session', 'a'*43)
+    result = browser.post('/api/control/session', headers={'Origin': 'http://localhost:8080'})
+    assert 'max-age' not in result.headers['set-cookie'].lower()
+    headers = {'X-CSRF-Token': result.json()['csrf']}
+    control = browser.app.state.control
+    now = [control.clock()]
+    control.clock = lambda: now[0]
+    for _ in range(3):  # 12 minutes of use, each step under the 5-minute idle limit
+        now[0] += 240
+        assert browser.post('/api/control/release', headers=headers).status_code == 200
+    now[0] += 301
+    assert browser.post('/api/control/release', headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize('outcome', ['Succeeded', 'Aborted (Nav2 error 105)'])
+def test_finished_navigation_ends_heartbeats_without_error_or_stop(client, monkeypatch, outcome):
+    from app.schemas.robot import Navigation
+    browser, bridge = client
+    control = browser.app.state.control
+    control.settings.enable_navigation = True
+    original_snapshot, original = bridge.snapshot, bridge.request
+
+    def snapshot():
+        snap = original_snapshot()
+        snap.telemetry = Telemetry(navigation=Navigation(acquireEnabled=True, goalSubmissionEnabled=True))
+        return snap
+
+    def request(path, method='GET', body=None):
+        result = original(path, method=method, body=body)
+        if path == '/control/heartbeat':
+            return {'accepted': False, 'ended': True, 'navigationResult': outcome,
+                    'reason': 'Navigation finished; fresh ownership required'}
+        return result
+    monkeypatch.setattr(bridge, 'snapshot', snapshot)
+    monkeypatch.setattr(bridge, 'request', request)
+    headers = auth(browser)
+    assert browser.post('/api/control/claim', headers=headers, json={'source': 'autonomous'}).status_code == 200
+    for sequence in (1, 2):  # the second one was already in flight
+        reply = browser.post('/api/control/heartbeat', headers=headers,
+                             json={'sequence': sequence, 'issuedAtMs': time.time()*1000})
+        assert reply.status_code == 200
+        assert reply.json()['ended'] is True and reply.json()['navigationResult'] == outcome
+    assert control.owner is None and control.lease is None
+    assert [path for path, _ in bridge.calls] == ['/control/claim', '/control/heartbeat']
+    assert browser.post('/api/control/goal', headers=headers, json={'x': 1, 'y': 2, 'yaw': 0}).status_code == 409
+    assert browser.post('/api/control/claim', headers=headers, json={'source': 'autonomous'}).status_code == 200

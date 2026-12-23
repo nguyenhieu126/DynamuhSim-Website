@@ -38,6 +38,8 @@ export function AppLayout() {
     mode,
     canOperate,
     connection,
+    link,
+    dataAgeMs,
     snapshot,
     selectedDriveMode,
     selectDriveMode,
@@ -162,6 +164,13 @@ export function AppLayout() {
             >
               {mode === "demo" ? "DEMO" : connection}
             </Badge>}
+            {!managingUsers && mode === "live" && link !== "CONNECTED" && (
+              <span title="Backend ↔ Jetson data link. DEGRADED: showing last data while reconnecting; control still requires fresh sensors.">
+                <Badge tone={link === "DEGRADED" || link === "CONNECTING" ? "amber" : "red"}>
+                  {link}{link === "DEGRADED" && dataAgeMs != null ? ` · ${(dataAgeMs / 1000).toFixed(1)} s` : ""}
+                </Badge>
+              </span>
+            )}
           </div>
           <div className="header-controls">
             {canOperate && <div className="segmented ownership" aria-label="Requested drive mode">

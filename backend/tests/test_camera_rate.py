@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace as NS
 
 import pytest
@@ -25,9 +26,10 @@ def test_concurrent_viewers_share_channel_fetches_and_failures():
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("fps,expected", [(None,5), (2,2), (5,5), (15,5), (30,5)])
+@pytest.mark.parametrize("fps,expected", [(None,6), (2,2), (5,5), (15,15), (30,30)])
 def test_encoder_uses_remaining_preview_budget(monkeypatch, fps, expected):
-    monkeypatch.delenv("PBL6_CAMERA_FPS", raising=False)
+    for name in ("PBL6_CAMERA_FPS", "PBL6_NETWORK_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
     clock=[0.]
     waits=[]
     monkeypatch.setattr(camera,'time',NS(monotonic=lambda:clock[0]))
@@ -36,7 +38,8 @@ def test_encoder_uses_remaining_preview_budget(monkeypatch, fps, expected):
     def encode(*args):
         clock[0]+=.02
         return b'\xff\xd8frame'
-    worker=camera.CameraFrames(cache,encoder=encode,fps=fps)
+    worker=camera.CameraFrames(cache,encoder=encode,fps=fps,clock=lambda:clock[0])
+    worker.wanted['rgb']=0.  # a viewer is watching: on-demand encoding is active
     class Stop:
         def is_set(self): return len(waits)>=3
         def wait(self,delay):
@@ -72,7 +75,9 @@ def test_camera_freshness_does_not_build_full_snapshot(monkeypatch, channel):
 
     monkeypatch.setattr(cache, 'snapshot', unexpected_snapshot)
     assert fetch.read(channel) == b'\xff\xd8jpeg'
-    now += 1.01
+    now += 1.01  # a short stall while driving must not blank the preview
+    assert fetch.read(channel) == b'\xff\xd8jpeg'
+    now += 2.
     assert fetch.read(channel) is None
 
 
@@ -98,7 +103,7 @@ def test_preview_rates_and_channel_cache(monkeypatch):
 
 
 @pytest.mark.parametrize("channel,encoding,channels,width,height", [
-    ("rgb", "rgb8", 3, 416, 312), ("depth", "16UC1", 2, 320, 240),
+    ("rgb", "rgb8", 3, 480, 360), ("depth", "16UC1", 2, 480, 360),
 ])
 def test_preview_is_bounded_without_mutating_ros_image(channel, encoding, channels, width, height):
     cv2 = pytest.importorskip("cv2")
@@ -108,3 +113,24 @@ def test_preview_is_bounded_without_mutating_ros_image(channel, encoding, channe
     jpeg = camera.encode_image(msg, channel)
     assert cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR).shape[:2] == (height, width)
     assert msg.data is data and (msg.width, msg.height) == (640, 480)
+
+
+def test_slow_consumer_gets_a_frame_after_idle():
+    """ThingsBoard reads every 10 s, longer than idle_s: read_wait must wait for the encode."""
+    from jetson_bridge.telemetry import TelemetryCache
+    cache = TelemetryCache()
+    cache.ros_ok = True
+    cache.graph_at = cache.clock()
+    worker = camera.CameraFrames(cache, encoder=lambda *_: b'\xff\xd8frame', fps=20)
+    now = time.time()
+    stamp = NS(sec=int(now), nanosec=int(now % 1 * 1e9))
+    worker.start()
+    try:
+        worker.submit('rgb', NS(width=1, height=1, data=b'abc', header=NS(stamp=stamp)))
+        deadline = time.monotonic() + 2
+        while 'rgb' not in worker.parked and time.monotonic() < deadline:
+            time.sleep(.01)
+        assert worker.read('rgb') is None
+        assert worker.read_wait('rgb') == b'\xff\xd8frame'
+    finally:
+        worker.close()
