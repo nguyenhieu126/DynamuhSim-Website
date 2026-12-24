@@ -6,12 +6,13 @@ import { TelemetryChart } from "../components/charts/TelemetryChart";
 import { HardwareDiagnostics } from "../components/robot/HardwareDiagnostics";
 import { LidarView } from "../components/mapping/LidarView";
 import { CameraViewer } from "../components/camera/CameraViewer";
+import { sensorStateLabel } from "../services/vietnamese";
 const ranges = [
-  ["Live (10s)", 10],
-  ["1 min", 60],
-  ["5 min", 300],
-  ["15 min", 900],
-  ["1 h", 3600],
+  ["10 giây", 10],
+  ["1 phút", 60],
+  ["5 phút", 300],
+  ["15 phút", 900],
+  ["1 giờ", 3600],
 ] as const;
 export default function SensorsTelemetry() {
   const { telemetry: t, mode, snapshot } = useRobot();
@@ -24,12 +25,12 @@ export default function SensorsTelemetry() {
       <div className="page-heading">
         <Activity />
         <div>
-          <h1>Sensors & Telemetry</h1>
-          <p>Real-time sensor data, robot state and system telemetry</p>
+          <h1>Cảm biến</h1>
+          <p>Dữ liệu cảm biến và trạng thái robot theo thời gian thực</p>
         </div>
       </div>
       <div className="telemetry-filters">
-        <span>Time Range:</span>
+        <span>Khoảng thời gian:</span>
         <div className="segmented">
           {ranges.map(([label, sec]) => (
             <button
@@ -42,21 +43,21 @@ export default function SensorsTelemetry() {
           ))}
         </div>
         <label>
-          Topics:{" "}
+          Hiển thị:{" "}
           <select value={topics} onChange={(e) => setTopics(e.target.value)}>
-            <option value="all">All Sensors</option>
-            <option value="imu">IMU & Encoders</option>
-            <option value="vision">LiDAR & Vision</option>
-            <option value="power">Power Diagnostics</option>
+            <option value="all">Tất cả</option>
+            <option value="imu">IMU và encoder</option>
+            <option value="vision">LiDAR và camera</option>
+            <option value="power">Tình trạng hệ thống</option>
           </select>
         </label>
         <Badge tone={mode === "demo" ? "purple" : "neutral"}>
-          {mode === "demo" ? "Simulated feedback" : "Measured feedback"}
+          {mode === "demo" ? "Mô phỏng" : "Số liệu đo thật"}
         </Badge>
       </div>
       {showIMU && (
         <div className="grid grid-two">
-          <Card title="IMU – Acceleration (m/s²)" icon={Activity}>
+          <Card title="IMU – Gia tốc (m/s²)" icon={Activity}>
             <TelemetryChart
               seconds={seconds}
               unit="m/s²"
@@ -67,7 +68,7 @@ export default function SensorsTelemetry() {
               ]}
             />
           </Card>
-          <Card title="IMU – Angular Velocity (rad/s)" icon={Activity}>
+          <Card title="IMU – Vận tốc góc (rad/s)" icon={Activity}>
             <TelemetryChart
               seconds={seconds}
               unit="rad/s"
@@ -82,25 +83,25 @@ export default function SensorsTelemetry() {
       )}
       {showVision && (
         <div className="grid grid-two">
-          <Card title="LiDAR Scan (2D)" icon={Radar}>
+          <Card title="Quét LiDAR (2D)" icon={Radar}>
             <div className="lidar-detail">
               <LidarView />
               <dl>
                 <div>
-                  <dt>Range</dt>
-                  <dd>{t?.lidar ? `${t.lidar.min}–${t.lidar.max} m` : "N/A"}</dd>
+                  <dt>Tầm đo</dt>
+                  <dd>{t?.lidar ? `${t.lidar.min}–${t.lidar.max} m` : "—"}</dd>
                 </div>
                 <div>
-                  <dt>Scan rate</dt>
+                  <dt>Tần số quét</dt>
                   <dd>{num(t?.lidar?.rate, 1, "Hz")}</dd>
                 </div>
                 <div>
-                  <dt>Points / scan</dt>
-                  <dd>{t?.lidar?.ranges.length ?? "N/A"}</dd>
+                  <dt>Số điểm mỗi lượt</dt>
+                  <dd>{t?.lidar?.ranges.length ?? "—"}</dd>
                 </div>
                 <div>
-                  <dt>FOV</dt>
-                  <dd>{mode === "demo" ? "360°" : t?.lidar?.angleIncrement ? num(Math.abs(t.lidar.angleIncrement) * Math.max(0, t.lidar.ranges.length - 1) * 180 / Math.PI, 1, "°") : "N/A"}</dd>
+                  <dt>Góc quét</dt>
+                  <dd>{mode === "demo" ? "360°" : t?.lidar?.angleIncrement ? num(Math.abs(t.lidar.angleIncrement) * Math.max(0, t.lidar.ranges.length - 1) * 180 / Math.PI, 1, "°") : "—"}</dd>
                 </div>
               </dl>
             </div>
@@ -110,7 +111,7 @@ export default function SensorsTelemetry() {
       )}
       {showIMU && (
         <div className="grid grid-two">
-          <Card title="Wheel Encoders – RPM" icon={Gauge}>
+          <Card title="Encoder bánh xe – RPM" icon={Gauge}>
             <TelemetryChart
               seconds={seconds}
               unit="RPM"
@@ -120,37 +121,36 @@ export default function SensorsTelemetry() {
               }))}
             />
           </Card>
-          <Card title="Motor – Command vs Feedback" icon={Gauge}>
+          <Card title="Motor – Lệnh và thực tế" icon={Gauge}>
             <TelemetryChart
               seconds={seconds}
               unit="m/s · rad/s"
               series={[
-                { key: "cmdVx", label: "Cmd vₓ", dashed: true },
-                { key: "fbVx", label: "Feedback vₓ" },
-                { key: "cmdVy", label: "Cmd vᵧ", dashed: true },
-                { key: "fbVy", label: "Feedback vᵧ" },
-                { key: "cmdWz", label: "Cmd ω", dashed: true },
-                { key: "fbWz", label: "Feedback ω" },
+                { key: "cmdVx", label: "Lệnh vₓ", dashed: true },
+                { key: "fbVx", label: "Đo vₓ" },
+                { key: "cmdVy", label: "Lệnh vᵧ", dashed: true },
+                { key: "fbVy", label: "Đo vᵧ" },
+                { key: "cmdWz", label: "Lệnh ω", dashed: true },
+                { key: "fbWz", label: "Đo ω" },
               ]}
             />
             <p className="small muted">
-              Commanded velocity vs {mode === "demo" ? "simulated" : "measured"}{" "}
-              feedback. History contains only samples received during this
-              session; longer ranges fill over time.
+              So sánh vận tốc ra lệnh và vận tốc đo được. Biểu đồ chỉ có dữ liệu từ lúc
+              mở trang, nên khoảng dài sẽ đầy dần.
             </p>
           </Card>
         </div>
       )}
       <div className="grid telemetry-summary">
-        <Card title="Sensor Health" icon={Activity}>
+        <Card title="Tình trạng cảm biến" icon={Activity}>
           <dl>
-            {[["lidar", "LiDAR"], ["rgb", "RGB Camera"], ["depth", "Depth Camera"], ["imu", "IMU"], ["encoders", "Encoders (×4)"]].map(
+            {[["lidar", "LiDAR"], ["rgb", "Camera RGB"], ["depth", "Camera độ sâu"], ["imu", "IMU"], ["encoders", "Encoder (×4)"]].map(
               ([key, name]) => (
                 <div key={name}>
                   <dt>{name}</dt>
                   <dd>
                     <Badge tone="neutral">
-                      {mode === "demo" ? "Not connected" : snapshot?.sensors?.[key]?.state ?? "UNAVAILABLE"}
+                      {mode === "demo" ? "Chưa kết nối" : sensorStateLabel[snapshot?.sensors?.[key]?.state ?? "UNAVAILABLE"]}
                     </Badge>
                   </dd>
                 </div>
@@ -159,7 +159,7 @@ export default function SensorsTelemetry() {
           </dl>
           <HardwareDiagnostics />
         </Card>
-        <Card title="ROS 2 Node Status" icon={Cpu}>
+        <Card title="Các node ROS 2" icon={Cpu}>
           <dl>
             {(mode === "live" ? snapshot?.bridge?.nodes ?? [] : [
               "slam_toolbox",
@@ -171,25 +171,25 @@ export default function SensorsTelemetry() {
               <div key={name}>
                 <dt className="mono">/{name}</dt>
                 <dd>
-                  <Badge>{snapshot?.bridge?.nodes.includes(name) ? "Discovered" : "Unavailable"}</Badge>
+                  <Badge>{snapshot?.bridge?.nodes.includes(name) ? "Đang chạy" : "Không thấy"}</Badge>
                 </dd>
               </div>
             ))}
           </dl>
         </Card>
-        <Card title="Robot State (Summary)" icon={Camera}>
+        <Card title="Tóm tắt trạng thái robot" icon={Camera}>
           <DataTable
-            columns={["Property", "Value"]}
+            columns={["Thông số", "Giá trị"]}
             rows={[
-              ["State", snapshot?.status.state ?? "OFFLINE"],
-              ["Jetson temperature", num(snapshot?.status.temperature, 1, "°C")],
-              ["Linear velocity", num(t?.velocity?.vx, 2, "m/s")],
-              ["Angular velocity", num(t?.velocity?.wz, 2, "rad/s")],
+              ["Trạng thái", { DEMO: "Demo", OFFLINE: "Mất kết nối", CONNECTING: "Đang kết nối", STOPPED: "Đang dừng", MANUAL: "Lái tay", AUTONOMOUS: "Tự hành", FAULT: "Có lỗi" }[snapshot?.status.state ?? "OFFLINE"]],
+              ["Nhiệt độ Jetson", num(snapshot?.status.temperature, 1, "°C")],
+              ["Vận tốc thẳng", num(t?.velocity?.vx, 2, "m/s")],
+              ["Vận tốc góc", num(t?.velocity?.wz, 2, "rad/s")],
               [
-                "Pose (estimated)",
+                "Vị trí (ước tính)",
                 t?.pose
                   ? `(${t.pose.x.toFixed(2)}, ${t.pose.y.toFixed(2)}, ${t.pose.yaw.toFixed(1)}°)`
-                  : "N/A",
+                  : "—",
               ],
             ]}
           />

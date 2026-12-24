@@ -1,511 +1,220 @@
-import {
-  Compass,
-  Flag,
-  Layers,
-  LocateFixed,
-  Map,
-  Play,
-  Save,
-  Upload,
-  X,
-} from "lucide-react";
-import { useEffect, useState } from "react";
+import { Flag, Layers, LocateFixed, Navigation, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
-import { Badge, Button, Card, Notice, num } from "../components/common/UI";
+import { Button, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
+import { describeControlProblem, readableReason } from "../services/controlMessages";
+import { showToast } from "../services/toasts";
 import { CameraViewer } from "../components/camera/CameraViewer";
-import { RoomRecognitionPanel } from "../components/room/RoomRecognition";
 import type { RobotPose } from "../types/robot";
+
 const LAST_POSE_KEY = "pbl6-last-robot-pose";
+const round = (pose: RobotPose): RobotPose => ({
+  x: Number(pose.x.toFixed(2)), y: Number(pose.y.toFixed(2)), yaw: Number(pose.yaw.toFixed(0)),
+});
+const isPose = (pose: RobotPose) => [pose.x, pose.y, pose.yaw].every(Number.isFinite)
+  && Math.abs(pose.x) <= 100 && Math.abs(pose.y) <= 100 && Math.abs(pose.yaw) <= 180;
 const loadSavedPose = (): RobotPose => {
   try {
-    const raw = localStorage.getItem(LAST_POSE_KEY);
-    if (!raw) return { x: 0.0, y: 0.0, yaw: 0 };
-    const v = JSON.parse(raw);
-    if ([v?.x, v?.y, v?.yaw].every(Number.isFinite)) {
-      return {
-        x: Number(Number(v.x).toFixed(2)),
-        y: Number(Number(v.y).toFixed(2)),
-        yaw: Number(Number(v.yaw).toFixed(0)),
-      };
-    }
+    const saved = JSON.parse(localStorage.getItem(LAST_POSE_KEY) ?? "null");
+    const pose = { x: Number(saved?.x), y: Number(saved?.y), yaw: Number(saved?.yaw) };
+    if (isPose(pose)) return round(pose);
   } catch {
-    // ignore storage failures
+    // Storage is optional.
   }
-  return { x: 0.0, y: 0.0, yaw: 0 };
+  return { x: 0, y: 0, yaw: 0 };
 };
-const saveLastPose = (p: RobotPose) => {
-  if (![p.x, p.y, p.yaw].every(Number.isFinite)) return;
+const saveLastPose = (pose: RobotPose) => {
+  if (!isPose(pose)) return;
   try {
-    localStorage.setItem(
-      LAST_POSE_KEY,
-      JSON.stringify({
-        x: Number(p.x.toFixed(2)),
-        y: Number(p.y.toFixed(2)),
-        yaw: Number(p.yaw.toFixed(0)),
-      }),
-    );
+    localStorage.setItem(LAST_POSE_KEY, JSON.stringify(round(pose)));
   } catch {
-    // ignore storage failures
+    // Storage is optional.
   }
 };
 
+const layerNames = { keepout: "Vùng cấm", costmap: "Costmap", people: "Người và hướng đi", objects: "Vật thể phát hiện" } as const;
+type Layer = keyof typeof layerNames;
+
+function PoseFields({ value, onChange, disabled, onFocus, onBlur }: {
+  value: RobotPose; onChange: (pose: RobotPose) => void; disabled?: boolean; onFocus?: () => void; onBlur?: () => void;
+}) {
+  return (
+    <div className="pose-fields">
+      {(["x", "y", "yaw"] as const).map((axis, i) => (
+        <label key={axis}>
+          {["X (m)", "Y (m)", "Hướng (°)"][i]}
+          <input type="number" step={i === 2 ? 5 : 0.1} min={i === 2 ? -180 : -100} max={i === 2 ? 180 : 100}
+            value={Number.isNaN(value[axis]) ? "" : value[axis]} disabled={disabled} onFocus={onFocus} onBlur={onBlur}
+            onChange={(e) => onChange({ ...value, [axis]: e.target.valueAsNumber })} />
+        </label>
+      ))}
+    </div>
+  );
+}
+
 export default function MappingNavigation() {
-  const { mode, telemetry: t, owner, selectedDriveMode, claim, snapshot, canOperate } = useRobot();
-  const [view, setView] = useState("map");
-  const [clickTarget, setClickTarget] = useState<"goal" | "initialpose">("goal");
-  const [showKeepout, setShowKeepout] = useState(true);
-  const [showCostmap, setShowCostmap] = useState(false);
-  const [showAiHumans, setShowAiHumans] = useState(true);
-  const [showFusedObjects, setShowFusedObjects] = useState(true);
+  const { telemetry: t, owner, controlState, snapshot, canOperate, navigateTo, cancelNavigation } = useRobot();
+  const nav = t?.navigation;
+  const [view, setView] = useState<"map" | "lidar">("map");
+  const [clickTarget, setClickTarget] = useState<"goal" | "start">("goal");
+  const [layers, setLayers] = useState<Record<Layer, boolean>>({ keepout: true, costmap: false, people: true, objects: true });
   const [showCamera, setShowCamera] = useState(false);
-  const [dismissedResult, setDismissedResult] = useState<string | null>(null);
-  const navResult = mode === "live" ? (t?.navigation.result ?? null) : null;
-  const navResultTone = navResult
-    ? navResult.toLowerCase().startsWith("succeeded")
-      ? "ok"
-      : navResult.toLowerCase().startsWith("canceled")
-        ? "warn"
-        : "fail"
-    : null;
+  const [goal, setGoal] = useState<RobotPose | null>(null);
+  const [startPose, setStartPose] = useState<RobotPose>(loadSavedPose);
+  const [editingStart, setEditingStart] = useState(false);
+  const [sending, setSending] = useState(false);
+  const layerMenu = useRef<HTMLDetailsElement>(null);
+
   useEffect(() => {
-    if (navResult && navResult !== dismissedResult) {
-      setDismissedResult(null);
-    }
-  }, [navResult]);
-  const [goal, setGoal] = useState<RobotPose>({ x: 1.0, y: 0.0, yaw: 0 });
-  const [initialPose, setInitialPose] = useState<RobotPose>(loadSavedPose);
-  const [editingInit, setEditingInit] = useState(false);
-  const [staged, setStaged] = useState<RobotPose | null>(null);
-  const [feedback, setFeedback] = useState("");
+    if (!t?.pose || !nav?.localized) return;
+    saveLastPose(t.pose);
+    if (!editingStart) setStartPose(round(t.pose));
+  }, [t?.pose?.x, t?.pose?.y, t?.pose?.yaw, nav?.localized, editingStart]);
   useEffect(() => {
-    if (mode !== "live" || !t?.pose || !t.navigation.localized) return;
-    const live: RobotPose = {
-      x: Number(t.pose.x.toFixed(2)),
-      y: Number(t.pose.y.toFixed(2)),
-      yaw: Number(t.pose.yaw.toFixed(0)),
+    const outside = (event: PointerEvent) => {
+      if (layerMenu.current?.open && !layerMenu.current.contains(event.target as Node)) layerMenu.current.open = false;
     };
-    saveLastPose(live);
-    if (!editingInit) setInitialPose(live);
-  }, [mode, t?.pose?.x, t?.pose?.y, t?.pose?.yaw, t?.navigation.localized, editingInit]);
-  useEffect(() => {
-    if (!canOperate || mode !== "demo" || owner !== "autonomous") setStaged(null);
-  }, [mode, owner, canOperate]);
-  const canEditGoal = canOperate && selectedDriveMode === "autonomous" && owner === "autonomous" &&
-    (mode === "demo" || (snapshot?.status.ownership === "autonomous" && t?.navigation.goalSubmissionEnabled === true));
-  const start = () => {
-    if (!canOperate) return;
-    if (mode === "live") {
-      if (!canEditGoal) return;
-      void operatorControl.goal(goal).then(result=>setFeedback(result.message)).catch(e=>setFeedback(String(e)));
-      return;
-    }
-    if (owner === "manual") return;
-    if (
-      ![goal.x, goal.y, goal.yaw].every(Number.isFinite) ||
-      Math.abs(goal.x) > 20 ||
-      Math.abs(goal.y) > 20 ||
-      Math.abs(goal.yaw) > 180
-    ) {
-      setFeedback("Goal must be within ±20 m and yaw within ±180°.");
-      return;
-    }
-    claim("autonomous");
-    setStaged({ ...goal });
-    setFeedback(
-      "DEMO goal staged locally. The map shows an illustrative path; no Nav2 goal was sent.",
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
+
+  const remoteOwner = snapshot?.status.ownership ?? null;
+  const running = owner === "autonomous" || remoteOwner === "autonomous";
+  const busy = sending || controlState === "acquiring" || controlState === "recovering";
+  const blocker = !canOperate ? "Chỉ tài khoản Quản trị viên và Người vận hành được gửi mục tiêu."
+    : !snapshot || snapshot.source === "unavailable" ? "Robot không trả lời."
+    : !t?.map ? "Chưa nhận được bản đồ từ robot."
+    : !nav?.nav2 ? "Nav2 chưa chạy trên robot."
+    : !nav.localized || nav.poseAvailable === false ? "Robot chưa biết mình ở đâu. Hãy đặt vị trí bắt đầu trên bản đồ."
+    : !snapshot.status.controlVerified ? readableReason(snapshot.control?.reason)
+    : !owner && remoteOwner ? "Người khác đang điều khiển."
+    : null;
+
+  const go = async () => {
+    if (!goal || !isPose(goal) || blocker || busy) return;
+    setSending(true);
+    try { await navigateTo(goal); } finally { setSending(false); }
+  };
+  const sendStart = (pose: RobotPose) => {
+    if (!canOperate || running || !isPose(pose)) return;
+    saveLastPose(pose);
+    setStartPose(pose);
+    setEditingStart(false);
+    void operatorControl.initialPose(pose).then(
+      () => showToast({ key: "start-pose", tone: "success", title: "Đã gửi vị trí bắt đầu", detail: "Kiểm tra các điểm LiDAR đã khớp với tường chưa." }),
+      (problem) => showToast({ key: "start-pose", tone: "error", title: "Chưa đặt được vị trí bắt đầu", detail: describeControlProblem(problem).detail }),
     );
   };
-  const cancel = () => {
-    if (!canOperate) return;
-    if (mode === "live" && !canEditGoal) return;
-    if (mode === "live") { void operatorControl.cancelGoal().then(r=>setFeedback(r.message)).catch(e=>setFeedback(String(e))); setStaged(null); void claim(null); return; }
-    setStaged(null);
-    claim(null);
-    setFeedback("Demo goal canceled. No hardware command sent.");
-  };
-  const save = () => {
-    if (!canOperate || mode !== "demo") return;
-    try {
-      localStorage.setItem(
-        "pbl6-demo-map",
-        JSON.stringify({ version: 1, name: "lab_map.demo", goal }),
-      );
-      setFeedback(
-        "Demo map selection and goal saved in this browser. No ROS map was saved.",
-      );
-    } catch {
-      setFeedback("Unable to save: browser storage unavailable.");
+  const pick = (picked: { x: number; y: number; yaw?: number }) => {
+    if (clickTarget === "start") {
+      sendStart({ x: picked.x, y: picked.y, yaw: picked.yaw ?? startPose.yaw });
+      setClickTarget("goal");
+      return;
     }
+    // Without a drag, face the way the robot will arrive.
+    const travel = t?.pose && Math.hypot(picked.x - t.pose.x, picked.y - t.pose.y) > 0.05
+      ? Math.round((Math.atan2(picked.y - t.pose.y, picked.x - t.pose.x) * 180) / Math.PI) : goal?.yaw ?? 0;
+    setGoal({ x: picked.x, y: picked.y, yaw: picked.yaw ?? travel });
   };
-  const load = () => {
-    if (!canOperate || mode !== "demo") return;
-    try {
-      const raw = localStorage.getItem("pbl6-demo-map");
-      if (!raw) throw new Error("No saved demo map in this browser.");
-      const v = JSON.parse(raw);
-      if (
-        v.version !== 1 ||
-        ![v.goal?.x, v.goal?.y, v.goal?.yaw].every(Number.isFinite) ||
-        Math.abs(v.goal.x) > 20 ||
-        Math.abs(v.goal.y) > 20 ||
-        Math.abs(v.goal.yaw) > 180
-      )
-        throw new Error("Invalid demo map settings.");
-      setGoal(v.goal);
-      setFeedback("Demo map selection loaded locally.");
-    } catch (e) {
-      setFeedback(e instanceof Error ? e.message : "Unable to load map.");
-    }
-  };
+
   return (
-    <div className="page-stack">
-      <div className="page-heading">
-        <Map />
-        <div>
-          <h1>Mapping & Navigation</h1>
-          <p>
-            2D SLAM map, robot localization and autonomous navigation (ROS 2
-            Nav2)
-          </p>
-        </div>
-        <Badge tone="neutral">
-          Nav2 {t?.navigation.nav2 ? "confirmed" : "unavailable"}
-        </Badge>
-      </div>
-      {!canOperate && <Notice>An Admin or Operator role is required to change maps or navigation goals.</Notice>}
-      <div className="grid mapping-grid">
-        <div className="page-stack">
-          <Card
-            title="2D Map (SLAM)"
-            icon={Map}
-            action={
-              <>
-                <div className="segmented">
-                  <button
-                    className={view === "map" ? "active" : ""}
-                    onClick={() => setView("map")}
-                  >
-                    2D Map
-                  </button>
-                  <button
-                    className={view === "lidar" ? "active" : ""}
-                    onClick={() => setView("lidar")}
-                  >
-                    LiDAR View
-                  </button>
+    <div className="map-layout">
+      <div className="map-main">
+        <div className="map-toolbar">
+          {view === "map" && (
+            <div className="choice" role="group" aria-label="Bấm lên bản đồ để">
+              <button type="button" aria-pressed={clickTarget === "goal"} onClick={() => setClickTarget("goal")}>
+                <Flag size={15} aria-hidden="true" /> Đặt mục tiêu
+              </button>
+              <button type="button" aria-pressed={clickTarget === "start"} disabled={!canOperate || running} onClick={() => setClickTarget("start")}>
+                <LocateFixed size={15} aria-hidden="true" /> Đặt vị trí bắt đầu
+              </button>
+            </div>
+          )}
+          <span className="map-tip">
+            {view === "lidar" ? "Khoảng cách LiDAR đo quanh robot."
+              : clickTarget === "start" ? "Bấm vào chỗ robot đang đứng, kéo để chỉnh hướng."
+              : "Bấm vào điểm đến, kéo để chỉnh hướng khi tới nơi."}
+          </span>
+          <div className="map-options">
+            {view === "map" && (
+              <details className="layer-menu" ref={layerMenu}>
+                <summary><Layers size={15} aria-hidden="true" /> Lớp hiển thị</summary>
+                <div>
+                  {(Object.keys(layerNames) as Layer[]).map((layer) => (
+                    <label key={layer}>
+                      <input type="checkbox" checked={layers[layer]} onChange={() => setLayers({ ...layers, [layer]: !layers[layer] })} />
+                      {layerNames[layer]}
+                    </label>
+                  ))}
                 </div>
-                {mode === "live" && view === "map" && (
-                  <div className="segmented">
-                    <button
-                      className={clickTarget === "goal" ? "active" : ""}
-                      onClick={() => setClickTarget("goal")}
-                    >
-                      Click: Goal
-                    </button>
-                    <button
-                      className={clickTarget === "initialpose" ? "active" : ""}
-                      onClick={() => setClickTarget("initialpose")}
-                    >
-                      Click: Initial Pose
-                    </button>
-                  </div>
-                )}
-                {mode === "live" && view === "map" && (
-                  <div className="segmented">
-                    <button
-                      className={showKeepout ? "active" : ""}
-                      onClick={() => setShowKeepout((v) => !v)}
-                      title="Toggle Keepout Mask overlay"
-                    >
-                      Keepout
-                    </button>
-                    <button
-                      className={showCostmap ? "active" : ""}
-                      onClick={() => setShowCostmap((v) => !v)}
-                      title="Toggle Nav2 Global Costmap overlay"
-                    >
-                      Costmap
-                    </button>
-                    <button
-                      className={showAiHumans ? "active" : ""}
-                      onClick={() => setShowAiHumans((v) => !v)}
-                      title="Toggle AI Human Detection & Social-STGCNN trajectory"
-                    >
-                      AI Humans{t?.socialTracks?.length ? ` (${t.socialTracks.length})` : ""}
-                    </button>
-                    <button
-                      className={showFusedObjects ? "active" : ""}
-                      onClick={() => setShowFusedObjects((v) => !v)}
-                      title="Toggle E09.4 LiDAR + RGB-D Fused Static/Dynamic Objects"
-                    >
-                      Fused{t?.fusedObjects?.length ? ` (${t.fusedObjects.length})` : ""}
-                    </button>
-                    <button
-                      className={showCamera ? "active" : ""}
-                      onClick={() => setShowCamera((v) => !v)}
-                      title="Toggle Live Camera (with YOLO bounding boxes) in this tab"
-                    >
-                      Camera
-                    </button>
-                  </div>
-                )}
-                <Badge>{mode === "demo" ? "lab_map.demo" : t?.map ? "ROS map" : "No map"}</Badge>
-              </>
-            }
-          >
-            {navResult && navResult !== dismissedResult && navResultTone && (
-              <div className={`nav-result-banner nav-result-banner--${navResultTone}`} role="status">
-                <span>
-                  {navResultTone === "ok"
-                    ? `Navigation SUCCEEDED · ${navResult} — Final camera snapshot sent to server.`
-                    : navResultTone === "warn"
-                      ? `Navigation CANCELED · ${navResult}`
-                      : `Navigation FAILED · ${navResult} — Final camera snapshot sent to server.`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setDismissedResult(navResult)}
-                  style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", fontWeight: 700 }}
-                  aria-label="Dismiss result banner"
-                >
-                  ✕
-                </button>
-              </div>
+              </details>
             )}
-            {view === "map" ? (
-              <MapViewer
-                goal={mode === "live" ? goal : null}
-                initialPose={null}
-                showKeepout={showKeepout}
-                showCostmap={showCostmap}
-                showAiHumans={showAiHumans}
-                showFusedObjects={showFusedObjects}
-                onSelectPose={
-                  mode === "live"
-                    ? (picked) => {
-                        if (clickTarget === "initialpose") {
-                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? initialPose.yaw };
-                          setInitialPose(next);
-                          saveLastPose(next);
-                          setEditingInit(false);
-                          if (canOperate && owner !== "autonomous") {
-                            setFeedback(`Sending Initial Pose (${next.x}, ${next.y}, ${next.yaw}°)...`);
-                            void operatorControl
-                              .initialPose(next)
-                              .then((r) => setFeedback(r.message))
-                              .catch((e) => setFeedback(String(e)));
-                          } else {
-                            setFeedback(`Initial pose selected: (${next.x}, ${next.y}, ${next.yaw}°).`);
-                          }
-                        } else {
-                          const autoYaw = t?.pose && Math.hypot(picked.x - t.pose.x, picked.y - t.pose.y) > 0.05
-                            ? Number(((Math.atan2(picked.y - t.pose.y, picked.x - t.pose.x) * 180) / Math.PI).toFixed(0))
-                            : goal.yaw;
-                          const next = { x: picked.x, y: picked.y, yaw: picked.yaw ?? autoYaw };
-                          setGoal(next);
-                          setFeedback(`Goal selected: (${next.x}, ${next.y}, ${next.yaw}°). Click "Send verified goal" after acquiring Autonomous.`);
-                        }
-                      }
-                    : undefined
-                }
-              />
-            ) : <LidarView />}
-            <div className="map-legend">
-              <span>□ Free space</span>
-              <span>■ Occupied wall</span>
-              <span>▧ Unknown</span>
-              <span className="red-text">• LiDAR points</span>
-              <span className="blue-text">▲ Robot pose</span>
-              {mode === "live" && showKeepout && <span style={{ color: "#dc2626" }}>▧ Keepout</span>}
-              {mode === "live" && showCostmap && <span style={{ color: "#0891b2" }}>■ Inscribed</span>}
-              {mode === "live" && showCostmap && <span style={{ color: "#c026d3" }}>■ Lethal</span>}
-              {mode === "live" && showAiHumans && (
-                <span style={{ color: "#059669" }}>
-                  ● AI {t?.aiAvailable ? `LIVE (${t.socialTracks?.length ?? 0} in FOV)` : "OFF"}
-                </span>
-              )}
-              {mode === "live" && showAiHumans && <span style={{ color: "#ea580c" }}>➔ AI Forecast</span>}
-              {mode === "live" && showFusedObjects && <span style={{ color: "#0284c7" }}>◌ Static Obj</span>}
-              {mode === "live" && showFusedObjects && <span style={{ color: "#e11d48" }}>● Dynamic Obj</span>}
-              {mode === "live" && <span>➔ Purple: Goal · Scroll to zoom · Right-drag or Hand to pan</span>}
-              {mode === "demo" && <span className="green-text">━ Trajectory</span>}
-              {mode === "demo" && <span className="blue-text">┄ Planned path · ◉ Goal</span>}
-            </div>
-            {feedback && <Notice>{feedback}</Notice>}
-          </Card>
-          {showCamera && <CameraViewer variant="ai" />}
-          <div className="card map-status">
-            <div>
-              <Layers />{" "}
-              <span>
-                Map Info
-                <b>
-                  {mode === "demo"
-                    ? "384 × 384 @ 0.05 m/cell · demo"
-                    : t?.map ? `${t.map.width} × ${t.map.height} @ ${t.map.resolution} m/cell · ${t.map.frame}` : "N/A · no occupancy grid received"}
-                </b>
-              </span>
-            </div>
-            {[
-              ["Mapping (SLAM)", t?.navigation.mapping],
-              ["Localization", t?.navigation.localized],
-              ["Navigation (Nav2)", t?.navigation.nav2],
-            ].map(([name, on]) => (
-              <div key={String(name)}>
-                <Compass />
-                <span>
-                  {name}
-                  <b>{on ? "Backend confirmed" : "Unavailable"}</b>
-                </span>
-              </div>
-            ))}
+            <Button aria-pressed={view === "lidar"} onClick={() => setView(view === "map" ? "lidar" : "map")}>{view === "map" ? "Xem LiDAR" : "Xem bản đồ"}</Button>
+            <Button aria-pressed={showCamera} onClick={() => setShowCamera(!showCamera)}>{showCamera ? "Ẩn camera" : "Hiện camera"}</Button>
           </div>
         </div>
-        <div className="page-stack">
-          <Card title="Robot Pose (map frame)" icon={LocateFixed}>
-            <div className="grid grid-three pose-tiles">
-              {(["x", "y", "yaw"] as const).map((k, i) => (
-                <div key={k}>
-                  <span>{["X (m)", "Y (m)", "Yaw (°)"][i]}</span>
-                  <strong className="mono">
-                    {num(t?.pose?.[k], i === 2 ? 1 : 3)}
-                  </strong>
-                </div>
-              ))}
-            </div>
-          </Card>
-          <Card
-            title="Navigation Status"
-            icon={Compass}
-            action={
-              <Badge tone={staged ? "purple" : "neutral"}>
-                {staged ? "Demo goal staged" : mode === "demo" ? "Idle / unavailable" : t?.navigation.status ?? "Unavailable"}
-              </Badge>
-            }
-          >
-            <ol className="nav-steps">
-              <li className={staged ? "done" : ""}>
-                Goal {staged ? "staged locally" : "not requested"}
-              </li>
-              <li>Path planner · {t?.navigation.plannedPath?.length ? "observed path" : "unavailable"}</li>
-              <li>Nav2 execution · {mode === "live" ? t?.navigation.status ?? "unavailable" : "unavailable"}</li>
-              <li>Goal reached · not confirmed</li>
-            </ol>
-            {mode === "live" && <p className="small muted">Map TF pose: {t?.navigation.poseAvailable ? "available" : "N/A"} · Localization: {t?.navigation.localized ? "AMCL covariance accepted" : "unverified"} · Active goal: {t?.navigation.activeGoalId ?? "N/A"} · Cancellation: {t?.navigation.cancellation ?? "N/A"}. Distance remaining: {num(t?.navigation.distanceRemaining, 2, "m")} · Result: {t?.navigation.result ?? "N/A"}. {t?.navigation.goalSubmissionEnabled ? "Operator goal gate ready" : "Goal submission locked"}.</p>}
-            {staged && (
-              <p className="mono small">
-                Demo goal: ({staged.x}, {staged.y}, {staged.yaw}°)
-              </p>
-            )}
-          </Card>
-          {mode === "live" && (
-            <Card title="Initial Pose (AMCL 2D Estimate)" icon={LocateFixed}>
-              <div className="grid grid-three">
-                {(["x", "y", "yaw"] as const).map((k, i) => (
-                  <label key={k} className="field">
-                    {["X (m)", "Y (m)", "Yaw (°)"][i]}
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={i === 2 ? -180 : -20}
-                      max={i === 2 ? 180 : 20}
-                      value={initialPose[k]}
-                      onFocus={() => setEditingInit(true)}
-                      onBlur={() => setEditingInit(false)}
-                      onChange={(e) => {
-                        setEditingInit(true);
-                        setInitialPose({ ...initialPose, [k]: e.target.valueAsNumber });
-                      }}
-                      disabled={!canOperate || owner === "autonomous"}
-                    />
-                  </label>
-                ))}
-              </div>
-              <div className="button-row">
-                <Button
-                  disabled={!canOperate || owner === "autonomous" || !t?.navigation.nav2}
-                  onClick={() => {
-                    saveLastPose(initialPose);
-                    setEditingInit(false);
-                    void operatorControl
-                      .initialPose(initialPose)
-                      .then((r) => setFeedback(r.message))
-                      .catch((e) => setFeedback(String(e)));
-                  }}
-                >
-                  <LocateFixed size={16} />
-                  Set Initial Pose
-                </Button>
-              </div>
-            </Card>
-          )}
-          <Card title="Goal (NavigateToPose)" icon={Flag}>
-            <div className="grid grid-three">
-              {(["x", "y", "yaw"] as const).map((k, i) => (
-                <label key={k} className="field">
-                  {["X (m)", "Y (m)", "Yaw (°)"][i]}
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={i === 2 ? -180 : -20}
-                    max={i === 2 ? 180 : 20}
-                    value={goal[k]}
-                    onChange={(e) =>
-                      setGoal({ ...goal, [k]: e.target.valueAsNumber })
-                    }
-                    disabled={!canEditGoal}
-                  />
-                </label>
-              ))}
-            </div>
-            {mode === "live" && <Button disabled={!canOperate || selectedDriveMode !== "autonomous" || owner !== null || snapshot?.status.ownership === "manual"} onClick={()=>void claim("autonomous")}>Acquire autonomous control</Button>}
-            <div className="button-row">
-              <Button
-                variant="primary"
-                disabled={!canEditGoal}
-                onClick={start}
-              >
-                <Play size={16} />
-                {mode === "demo" ? "Preview Goal" : "Send verified goal"}
-              </Button>
-              <Button disabled={!canOperate || (mode === "demo" ? !staged : !canEditGoal)} onClick={cancel}>
-                <X size={16} />
-                Cancel Goal
-              </Button>
-            </div>
-            {owner === "manual" && (
-              <Notice>
-                Release manual ownership before staging an autonomous demo goal.
-              </Notice>
-            )}
-          </Card>
-          <RoomRecognitionPanel />
-          <Card title="Map Management" icon={Layers}>
-            <div className="button-row">
-              <Button
-                variant="primary"
-                disabled={!canOperate || mode !== "demo"}
-                onClick={save}
-              >
-                <Save size={16} />
-                Save Map
-              </Button>
-              <Button disabled={!canOperate || mode !== "demo"} onClick={load}>
-                <Upload size={16} />
-                Load Map
-              </Button>
-            </div>
-            <p className="muted small">
-              Demo map settings are stored in this browser. ROS map export and
-              import await a verified adapter.
-            </p>
-          </Card>
-          {feedback && <Notice>{feedback}</Notice>}
-        </div>
+        {view === "map" ? (
+          <MapViewer goal={goal} showKeepout={layers.keepout} showCostmap={layers.costmap}
+            showAiHumans={layers.people} showFusedObjects={layers.objects} onSelectPose={canOperate ? pick : undefined} />
+        ) : <LidarView />}
+        {view === "map" && (
+          <div className="map-key">
+            <span><i style={{ background: "#1769e0" }} /> Robot</span>
+            <span><i style={{ background: "#9333ea" }} /> Mục tiêu</span>
+            <span><i style={{ background: "#ef4444" }} /> LiDAR</span>
+            {layers.keepout && <span><i className="hatched" /> Vùng cấm</span>}
+            {layers.costmap && <span><i style={{ background: "#0891b2" }} /> Costmap</span>}
+            {layers.people && <span><i style={{ background: "#10b981" }} /> Người{t?.aiAvailable ? ` (${t.socialTracks?.length ?? 0})` : " (AI chưa chạy)"}</span>}
+            {layers.objects && <span><i style={{ background: "#e11d48" }} /> Vật thể ({t?.fusedObjects?.length ?? 0})</span>}
+            {t?.map && <span className="map-size">{(t.map.width * t.map.resolution).toFixed(1)} × {(t.map.height * t.map.resolution).toFixed(1)} m</span>}
+          </div>
+        )}
+        {showCamera && <CameraViewer variant="ai" />}
       </div>
+      <aside className="map-panel" aria-label="Điều hướng">
+        <section className={running ? "running" : ""}>
+          <h2>{running ? "Đang di chuyển" : "Đi tới một điểm"}</h2>
+          {running ? (
+            <>
+              <p className="map-distance">{nav?.distanceRemaining != null ? <><strong>{nav.distanceRemaining.toFixed(1)}</strong> m nữa tới nơi</> : "Đang tìm đường…"}</p>
+              <Button disabled={owner !== "autonomous"} onClick={cancelNavigation}><X size={16} aria-hidden="true" /> Hủy hành trình</Button>
+              {owner !== "autonomous" && <p className="muted small">Do người khác khởi động. Ai cũng bấm STOP được.</p>}
+            </>
+          ) : (
+            <>
+              <PoseFields value={goal ?? { x: NaN, y: NaN, yaw: NaN }} disabled={!canOperate} onChange={setGoal} />
+              <Button variant="primary" disabled={!goal || !isPose(goal) || !!blocker || busy} onClick={() => void go()}>
+                <Navigation size={16} aria-hidden="true" /> {busy ? "Đang bắt đầu…" : "Đi tới"}
+              </Button>
+              <p className="muted small" role="status">
+                {blocker ?? (!goal ? "Hãy bấm chọn điểm đến trên bản đồ." : owner === "manual" ? "Robot sẽ chuyển từ lái tay sang tự hành." : "Robot bắt đầu chạy khi bạn bấm Đi tới.")}
+              </p>
+            </>
+          )}
+        </section>
+        <section>
+          <h2>Vị trí robot</h2>
+          <dl className="position">
+            <div><dt>X</dt><dd>{num(t?.pose?.x, 2, "m")}</dd></div>
+            <div><dt>Y</dt><dd>{num(t?.pose?.y, 2, "m")}</dd></div>
+            <div><dt>Hướng</dt><dd>{num(t?.pose?.yaw, 0, "°")}</dd></div>
+          </dl>
+          <ul className="checks">
+            {([["Đã định vị trên bản đồ", nav?.localized], ["Tạo bản đồ (SLAM)", nav?.mapping], ["Nav2", nav?.nav2]] as const).map(([name, on]) =>
+              <li key={name} className={on ? "on" : ""}><i aria-hidden="true" />{name}<span>{on ? "Có" : "Chưa"}</span></li>)}
+          </ul>
+          <details className="start-pose">
+            <summary>Nhập vị trí bắt đầu bằng số</summary>
+            <PoseFields value={startPose} disabled={!canOperate || running} onFocus={() => setEditingStart(true)} onBlur={() => setEditingStart(false)}
+              onChange={(pose) => { setEditingStart(true); setStartPose(pose); }} />
+            <Button disabled={!canOperate || running || !nav?.nav2 || !isPose(startPose)} onClick={() => sendStart(startPose)}>Đặt vị trí bắt đầu</Button>
+          </details>
+        </section>
+      </aside>
     </div>
   );
 }

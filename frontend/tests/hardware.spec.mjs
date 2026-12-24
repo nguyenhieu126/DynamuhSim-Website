@@ -33,33 +33,40 @@ test('partial live telemetry renders on all pages, fresh sensors survive missing
   });
   await page.route('**/api/control/stop', route=>route.fulfill({json:{requested:true,acknowledged:false,simulated:false,message:'STOP requested; physical STOP unconfirmed'}}));
   await page.goto('/');
-  await expect(page.locator('.metric').filter({hasText:'Speed'})).toContainText('N/A');
+  await expect(page.locator('.metric').filter({hasText:'Tốc độ'})).toContainText('—');
   await expect(page.locator('canvas')).toBeVisible();
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
-  await expect(page.getByRole('button',{name:'Auto',exact:true})).toBeEnabled();
   await page.route('**/api/control/session', route=>route.fulfill({json:{csrf:'test-csrf'}}));
-  await page.route('**/api/control/claim', route=>route.fulfill({status:423,json:{detail:'Robot not ready'}}));
-  for(const [name,url] of [['Manual Control','/manual-control'],['Mapping & Navigation','/mapping-navigation'],['AI Monitoring','/ai-monitoring'],['Sensors & Telemetry','/sensors-telemetry'],['Settings','/settings']]) {
+  await page.route('**/api/control/claim', route=>route.fulfill({status:423,json:{detail:'Control not ready: imu: Stale data'}}));
+  for(const [name,url] of [['Điều khiển tay','/manual-control'],['Bản đồ & Điều hướng','/mapping-navigation'],['Giám sát AI','/ai-monitoring'],['Cảm biến','/sensors-telemetry'],['Cài đặt','/settings']]) {
     await page.getByRole('link',{name,exact:true}).click();await expect(page).toHaveURL(new RegExp(url+'$'));
-    if(name==='Manual Control') {
-      const acquire=page.getByRole('button',{name:'Acquire live manual control'});
-      await expect(acquire).toBeDisabled();
-      await page.getByRole('button',{name:'Manual',exact:true}).click();
-      await acquire.click();
-      await expect(page.getByRole('alert')).toContainText('Robot not ready');
-      await expect(page.getByRole('button',{name:'Forward (W)',exact:true})).toBeDisabled();
-      await page.getByRole('button',{name:'Auto',exact:true}).click();
+    if(name==='Điều khiển tay') {
+      const take=page.getByRole('button',{name:'Nhận quyền lái',exact:true});
+      await expect(take).toBeDisabled();
+      current.status.controlVerified=true;
+      await take.click();
+      // A refusal is a message that can be closed, never a red banner with an HTTP code.
+      const message=page.locator('.toast');
+      await expect(message).toContainText('Robot chưa sẵn sàng');
+      await expect(page.locator('body')).not.toContainText('HTTP 423');
+      await expect(page.getByRole('button',{name:'Tiến (W)',exact:true})).toBeDisabled();
+      await message.getByRole('button',{name:'Đóng thông báo'}).click();
+      await expect(message).toHaveCount(0);
+      current.status.controlVerified=false;
     }
-    if(name==='Mapping & Navigation') await expect(page.getByRole('button',{name:'Send verified goal',exact:true})).toBeDisabled();
-    if(name==='AI Monitoring') await expect(page.getByText('AI inference unavailable', {exact:true})).toBeVisible();
-    if(name==='Settings') await expect(page.getByText(/Provider: jetson_ros/)).toBeVisible();
+    if(name==='Bản đồ & Điều hướng') {
+      await expect(page.getByRole('button',{name:'Đi tới',exact:true})).toBeDisabled();
+      await expect(page.getByText('Nav2 chưa chạy trên robot.')).toBeVisible();
+    }
+    if(name==='Giám sát AI') await expect(page.getByText('AI chưa chạy', {exact:true})).toBeVisible();
+    if(name==='Cài đặt') await expect(page.getByText(/Nguồn dữ liệu: jetson_ros/)).toBeVisible();
   }
   current={...current,source:'unavailable',telemetry:null,status:{...current.status,state:'OFFLINE',hardwareConnected:false,rosConnected:false},bridge:{...current.bridge,connected:false,error:'Jetson disconnected'}};
-  await expect(page.getByRole('alert')).toContainText('Jetson disconnected');
+  await expect(page.locator('.state-chip')).toHaveText('Mất kết nối robot');
+  await expect(page.locator('.state-chip')).toHaveAttribute('title',/Robot/);
   current=frame();
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toBeEnabled();
+  await expect(page.locator('.state-chip')).toHaveText('Đang dừng');
   await page.getByRole('button',{name:'STOP',exact:true}).click();
-  await expect(page.getByRole('alert').filter({hasText:/Physical STOP unconfirmed|STOP NOT ACKNOWLEDGED/i})).toBeVisible();
+  await expect(page.locator('.toast')).toContainText('nút dừng khẩn cấp');
   expect(errors).toEqual([]);
 });
 
@@ -95,20 +102,14 @@ test('authenticated Live manual uses bounded commands and release revokes the le
     releases.push(1);current.status.ownership=null;current.control.state='STOPPED';return r.fulfill({json:{requested:true,acknowledged:false}});
   });
   await page.goto('/manual-control');
-  const acquire=page.getByRole('button',{name:'Acquire live manual control',exact:true});
+  const acquire=page.getByRole('button',{name:'Nhận quyền lái',exact:true});
   await expect(page.getByLabel('Operator key',{exact:true})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Authenticate operator',exact:true})).toHaveCount(0);
-  await expect(acquire).toBeDisabled();
-  await page.getByRole('button',{name:'Manual',exact:true}).click();
-  await expect(page).toHaveURL(/\/manual-control$/);
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toHaveAttribute('aria-pressed','true');
-  const forward=page.getByRole('button',{name:'Forward (W)',exact:true});
+  const forward=page.getByRole('button',{name:'Tiến (W)',exact:true});
   await expect(forward).toBeDisabled();
-  await expect(acquire).toBeEnabled();
   await acquire.click();
   await expect(forward).toBeEnabled();
-  await page.getByRole('button',{name:'25%',exact:true}).click();
   await expect(page.locator('#speed')).toHaveValue('25');
+  await expect(page.getByRole('button',{name:'25%',exact:true})).toHaveAttribute('aria-pressed','true');
   const position=await forward.boundingBox();
   await page.mouse.move(position.x+position.width/2,position.y+position.height/2);
   await page.mouse.down();
@@ -116,19 +117,19 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await page.mouse.up();
   await expect.poll(()=>commands.at(-1)?.vx).toBe(0);
   await expect(forward).toBeEnabled();
-  await page.getByRole('button',{name:'Release control',exact:true}).click();
+  await page.getByRole('button',{name:'Trả quyền lái',exact:true}).click();
+  await expect(acquire).toBeEnabled();
   await expect.poll(()=>releases.length).toBeGreaterThan(0);
   await expect(forward).toBeDisabled();
   expect(commands.every(c=>Math.abs(c.vx)<=.10&&Math.abs(c.vy)<=.10&&Math.abs(c.wz)<=.30)).toBe(true);
   expect(commands.every(c=>Number.isInteger(c.sequence)&&Number.isFinite(c.issuedAtMs))).toBe(true);
   await acquire.click();await expect(forward).toBeEnabled();
+  // A telemetry reconnect pauses driving; control itself has its own link and stays.
+  const released=releases.length;
   disconnect();
-  await expect.poll(()=>releases.length).toBeGreaterThan(1);
   await expect.poll(()=>connections).toBeGreaterThan(1);
-  await expect(forward).toBeDisabled();
-  await expect(acquire).toBeEnabled();
-  await acquire.click();
   await expect(forward).toBeEnabled();
+  expect(releases.length).toBe(released);
   await page.locator('#speed').fill('75');
   await expect(page.locator('#speed')).toHaveValue('75');
   await forward.focus();
@@ -139,26 +140,13 @@ test('authenticated Live manual uses bounded commands and release revokes the le
   await expect.poll(()=>commands.at(-1)?.vx).toBe(0);
   await expect(forward).toBeEnabled();
   rejectHeartbeat=true;
-  const alert=page.getByRole('alert').filter({hasText:'imu: Stale data'});
-  await expect(alert).toBeVisible();
   await expect(forward).toBeDisabled();
-  await expect.poll(()=>releases.length).toBeGreaterThan(2);
-  await expect(alert).toBeVisible();
+  await expect.poll(()=>releases.length).toBeGreaterThan(released);
+  await expect(page.locator('.toast')).toContainText(/Chưa có dữ liệu mới từ IMU|robot đã dừng/i);
+  await expect(page.locator('#speed')).toHaveValue('25'); // Every new start is slow again.
   rejectHeartbeat=false;
-  await page.getByRole('button',{name:'Auto',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Auto',exact:true})).toHaveAttribute('aria-pressed','true');
-  await expect(page).toHaveURL(/\/manual-control$/);
-  await expect(forward).toBeDisabled();
-  await expect(acquire).toBeDisabled();
-  await page.getByRole('link',{name:'Mapping & Navigation',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeDisabled();
-  await page.getByRole('button',{name:'Acquire autonomous control'}).click();
-  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeEnabled();
-  await page.getByRole('button',{name:'Manual',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Manual',exact:true})).toHaveAttribute('aria-pressed','true');
-  await expect(page).toHaveURL(/\/mapping-navigation$/);
-  await expect(page.getByRole('button',{name:'Send verified goal'})).toBeDisabled();
-  await expect(page.locator('section').filter({has:page.getByRole('heading',{name:'Goal (NavigateToPose)',exact:true})}).getByLabel('X (m)',{exact:true})).toBeDisabled();
+  await page.getByRole('link',{name:'Bản đồ & Điều hướng',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Đi tới',exact:true})).toBeDisabled();
 });
 
 test('live camera streams frames without HTTP image requests or reconnecting on telemetry', async ({page}) => {
@@ -187,28 +175,28 @@ test('live camera streams frames without HTTP image requests or reconnecting on 
     ws.onClose(()=>{clearTimeout(timer);active.delete(ws);});
   });
   await page.goto('/');
-  await expect(page.getByAltText('Live rgb camera')).toBeVisible();
-  await expect(page.getByAltText('Live depth camera')).toHaveCount(0);
+  await expect(page.getByAltText('Camera RGB trực tiếp')).toBeVisible();
+  await expect(page.getByAltText('Camera độ sâu trực tiếp')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'RGB-D',exact:true})).toHaveCount(0);
   await expect.poll(channels).toEqual(['/ws/camera/rgb']);
   await expect.poll(()=>acks).toBeGreaterThan(4);
-  await expect(page.locator('.camera-hud')).toContainText(/LIVE · \d+\.\d FPS/);
+  await expect(page.locator('.camera-hud')).toContainText(/TRỰC TIẾP · \d+\.\d FPS/);
   await expect(page.getByRole('combobox',{name:'Data source',exact:true})).toHaveCount(0);
   const initialConnections=connections, initialAcks=acks;
   // React StrictMode may open/close an initial development connection.
   await expect.poll(()=>acks).toBeGreaterThan(initialAcks+6);
   expect(connections).toBe(initialConnections);expect(requests).toBe(0);
-  await page.getByRole('button',{name:'DEPTH',exact:true}).click();
-  await expect(page.getByAltText('Live rgb camera')).toHaveCount(0);
-  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  await page.getByRole('button',{name:'Độ sâu',exact:true}).click();
+  await expect(page.getByAltText('Camera RGB trực tiếp')).toHaveCount(0);
+  await expect(page.getByAltText('Camera độ sâu trực tiếp')).toBeVisible();
   await expect.poll(channels).toEqual(['/ws/camera/depth']);
   await page.setViewportSize({width:1100,height:800});
   await page.getByRole('button',{name:'RGB',exact:true}).click();
   await expect.poll(channels).toEqual(['/ws/camera/rgb']);
-  await page.getByRole('button',{name:'DEPTH',exact:true}).click();
+  await page.getByRole('button',{name:'Độ sâu',exact:true}).click();
   await expect.poll(channels).toEqual(['/ws/camera/depth']);
-  await expect(page.getByAltText('Live depth camera')).toBeVisible();
+  await expect(page.getByAltText('Camera độ sâu trực tiếp')).toBeVisible();
   paused=true;
-  await expect(page.getByAltText('Live depth camera')).toHaveCount(0);
-  await expect(page.getByText('Waiting for a fresh frame.')).toBeVisible();
+  await expect(page.getByAltText('Camera độ sâu trực tiếp')).toHaveCount(0);
+  await expect(page.getByText('Đang chờ khung hình mới.')).toBeVisible();
 });

@@ -6,7 +6,7 @@ export async function signIn(page) {
     "Authenticated E2E tests require a real test backend and isolated test-user credentials.");
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(process.env.PBL6_E2E_EMAIL);
-  await page.getByLabel("Password", { exact: true }).fill(process.env.PBL6_E2E_PASSWORD);
-  await page.getByRole("button", { name: "Sign In", exact: true }).click();
+  await page.getByLabel("Mật khẩu", { exact: true }).fill(process.env.PBL6_E2E_PASSWORD);
+  await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
   await expect(page.locator(".topbar")).toBeVisible();
 }

@@ -18,9 +18,8 @@ import {
   Metric,
   num,
 } from "../components/common/UI";
-import { EventList } from "../components/robot/EventList";
+import { objectLabel, riskLabel } from "../services/vietnamese";
 import { NotificationHistory } from "../components/notifications/NotificationHistory";
-import { RoomCaptureHistory } from "../components/room/RoomRecognition";
 function RiskView({
   selected,
   onSelect,
@@ -29,13 +28,13 @@ function RiskView({
   onSelect: (id: number) => void;
 }) {
   const { telemetry, mode } = useRobot();
-  if (!telemetry?.tracks.length) return <Empty title="No tracked objects" />;
+  if (!telemetry?.tracks.length) return <Empty title="Chưa theo dõi đối tượng nào" />;
   const positionedTracks = telemetry.tracks.filter((o) => o.position);
   if (!positionedTracks.length)
     return (
       <Empty
-        title="Robot-frame positions unavailable"
-        detail="Distance alone cannot determine a track position or trajectory."
+        title="Chưa có vị trí đối tượng"
+        detail="Chỉ có khoảng cách thì chưa vẽ được vị trí và hướng đi."
       />
     );
   return (
@@ -44,7 +43,7 @@ function RiskView({
         className="risk-view"
         viewBox="0 0 280 280"
         role="img"
-        aria-label={`${mode === "demo" ? "Simulated" : "Backend"} tracked objects and predicted trajectories in robot coordinates`}
+        aria-label={"Đối tượng đang theo dõi và hướng đi dự đoán quanh robot"}
       >
         <defs>
           <pattern
@@ -123,16 +122,15 @@ function RiskView({
           stroke="white"
         />
         <text x="140" y="273" fill="#a5bad4" fontSize="10" textAnchor="middle">
-          X (m) · Y (m) · {mode === "demo" ? "demo" : "backend positions"}
+          X (m) · Y (m) · so với robot
         </text>
       </svg>
       <div className="risk-legend">
-        <Badge tone="red">High risk</Badge>
-        <Badge tone="amber">Caution</Badge>
-        <Badge tone="green">Low risk</Badge>
+        <Badge tone="red">Nguy cơ cao</Badge>
+        <Badge tone="amber">Cần chú ý</Badge>
+        <Badge tone="green">Nguy cơ thấp</Badge>
         <p className="small muted">
-          Dashed lines: predicted trajectory when available. Demo risk values
-          are examples, not collision decisions.
+          Nét đứt là hướng đi dự đoán, khi có dữ liệu.
         </p>
       </div>
     </div>
@@ -141,7 +139,6 @@ function RiskView({
 export default function AIMonitoring() {
   const { mode, telemetry } = useRobot();
   const [selected, setSelected] = useState(1);
-  const [filter, setFilter] = useState("all");
   const tracks = mode === "demo" || telemetry?.aiAvailable ? telemetry?.tracks : undefined;
   const target = tracks?.find((o) => o.id === selected);
   const demo = mode === "demo";
@@ -150,51 +147,50 @@ export default function AIMonitoring() {
       <div className="page-heading">
         <Eye />
         <div>
-          <h1>AI Monitoring</h1>
+          <h1>Giám sát AI</h1>
           <p>
-            Human detection, object tracking and motion prediction for safe
-            navigation
+            Phát hiện người, theo dõi vật thể và dự đoán hướng đi
           </p>
         </div>
-        <Badge>AI inference unavailable</Badge>
+        <Badge tone={telemetry?.aiAvailable ? "green" : "neutral"}>{telemetry?.aiAvailable ? "AI đang chạy" : "AI chưa chạy"}</Badge>
       </div>
       <div className="grid grid-five">
         <Metric
           label="FPS"
           value={demo ? "30.1" : num(telemetry?.camera.fps, 1)}
-          detail={demo ? "Simulated display rate" : "Backend reported"}
+          detail={demo ? "Mô phỏng" : "Tốc độ hình từ robot"}
           icon={Camera}
         />
         <Metric
-          label="Detections"
-          value={tracks?.length ?? "N/A"}
-          detail={demo ? "Example detections" : "Backend detections"}
+          label="Phát hiện"
+          value={tracks?.length ?? "—"}
+          detail={demo ? "Mô phỏng" : "Trong khung hình"}
           icon={Crosshair}
         />
         <Metric
-          label="Tracked Objects"
-          value={tracks?.length ?? "N/A"}
-          detail={tracks?.map((o) => `#${o.id}`).join(", ") || "No tracks"}
+          label="Đang theo dõi"
+          value={tracks?.length ?? "—"}
+          detail={tracks?.map((o) => `#${o.id}`).join(", ") || "Chưa có"}
           icon={Users}
         />
         <Metric
-          label="Collision Risk"
-          value={demo ? "0.78" : (target?.risk ?? "N/A")}
-          detail={demo ? "High · simulated scenario" : "Backend classification"}
+          label="Nguy cơ va chạm"
+          value={demo ? "0.78" : (target ? riskLabel[target.risk] : "—")}
+          detail={demo ? "Mô phỏng" : "Của đối tượng đang chọn"}
           icon={ShieldAlert}
-          tone="red-text"
+          tone={demo || target?.risk === "High" ? "red-text" : undefined}
         />
         <Metric
-          label="Avg. Confidence"
+          label="Độ tin cậy TB"
           value={
             tracks?.length
               ? num(
                   tracks.reduce((sum, t) => sum + t.confidence, 0) /
                     tracks.length,
                 )
-              : "N/A"
+              : "—"
           }
-          detail={demo ? "Example confidence" : "Backend confidence"}
+          detail={demo ? "Mô phỏng" : "Trung bình các đối tượng"}
           icon={Target}
         />
       </div>
@@ -208,33 +204,33 @@ export default function AIMonitoring() {
         <div className="page-stack">
           {demo && <CameraViewer variant="ai" depthOnly />}
           <Card
-            title={`Detection Info · ${target ? `Selected ID #${selected}` : "No selection"}`}
+            title={`Chi tiết đối tượng${target ? ` #${selected}` : ""}`}
             icon={Users}
           >
             {target ? (
               <dl className="detection-info">
                 <div>
-                  <dt>Class</dt>
-                  <dd>{target.label}</dd>
+                  <dt>Loại</dt>
+                  <dd>{objectLabel(target.label)}</dd>
                 </div>
                 <div>
-                  <dt>Distance</dt>
+                  <dt>Khoảng cách</dt>
                   <dd>{num(target.distance, 2, "m")}</dd>
                 </div>
                 <div>
-                  <dt>Track ID</dt>
+                  <dt>Mã</dt>
                   <dd>#{target.id}</dd>
                 </div>
                 <div>
-                  <dt>Velocity (estimated)</dt>
+                  <dt>Vận tốc (ước tính)</dt>
                   <dd>{num(target.velocity, 2, "m/s")}</dd>
                 </div>
                 <div>
-                  <dt>Confidence</dt>
+                  <dt>Độ tin cậy</dt>
                   <dd>{num(target.confidence)}</dd>
                 </div>
                 <div>
-                  <dt>Collision risk</dt>
+                  <dt>Nguy cơ va chạm</dt>
                   <dd>
                     <Badge
                       tone={
@@ -245,24 +241,24 @@ export default function AIMonitoring() {
                             : "green"
                       }
                     >
-                      {target.risk}
+                      {riskLabel[target.risk]}
                     </Badge>
                   </dd>
                 </div>
               </dl>
             ) : (
-              <Empty title="No detection data" />
+              <Empty title="Chưa chọn đối tượng" />
             )}
           </Card>
         </div>
       </div>
       <div className="grid ai-bottom">
-        <Card title="Top View & Risk Zone" icon={Layers}>
+        <Card title="Nhìn từ trên và vùng nguy hiểm" icon={Layers}>
           <RiskView selected={selected} onSelect={setSelected} />
         </Card>
-        <Card title="Tracked Objects" icon={Users}>
+        <Card title="Danh sách đối tượng" icon={Users}>
           <DataTable
-            columns={["ID", "Class", "Distance", "Velocity", "Risk", "Conf."]}
+            columns={["Mã", "Loại", "Khoảng cách", "Vận tốc", "Nguy cơ", "Tin cậy"]}
             rows={
               tracks?.map((o) => [
                 <button
@@ -271,7 +267,7 @@ export default function AIMonitoring() {
                 >
                   #{o.id}
                 </button>,
-                o.label,
+                objectLabel(o.label),
                 num(o.distance, 2, "m"),
                 num(o.velocity, 2, "m/s"),
                 <Badge
@@ -283,33 +279,17 @@ export default function AIMonitoring() {
                         : "amber"
                   }
                 >
-                  {o.risk}
+                  {riskLabel[o.risk]}
                 </Badge>,
                 num(o.confidence),
               ]) || []
             }
           />
           <p className="muted small">
-            Distance & velocity are estimates.{" "}
-            {demo
-              ? "All tracks are simulated."
-              : "No example tracks are inserted into live data."}
+            Khoảng cách và vận tốc là giá trị ước tính.
           </p>
         </Card>
-        <div className="page-stack">
-          <label className="event-filter">
-            Timeline filter
-            <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-              <option value="all">All events</option>
-              <option value="critical">Critical</option>
-              <option value="warning">Warnings</option>
-              <option value="info">Information</option>
-            </select>
-          </label>
-          <EventList title="Event Timeline" filter={filter} />
-        </div>
       </div>
-      <RoomCaptureHistory />
       <NotificationHistory />
     </div>
   );

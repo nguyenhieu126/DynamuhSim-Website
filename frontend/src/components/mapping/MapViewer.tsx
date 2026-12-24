@@ -50,8 +50,8 @@ export function MapViewer({
       />
     ) : (
       <Empty
-        title="Occupancy grid unavailable"
-        detail="No fresh ROS occupancy grid received."
+        title="Chưa có bản đồ"
+        detail="Robot chưa gửi bản đồ mới."
       />
     );
   return (

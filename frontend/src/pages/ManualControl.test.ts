@@ -1,43 +1,48 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import ManualControl from "./ManualControl";
 
 const robot = vi.hoisted(() => ({
-  mode: "live", canOperate: true, owner: null as string | null, selectedDriveMode: "manual" as string | null,
-  claimInProgress: false, claim: vi.fn(), selectDriveMode: vi.fn(), requestStop: vi.fn(),
-  snapshot: { status: { controlVerified: true }, control: { ready: true, reason: "Operator STOP requested" } },
+  canOperate: true, owner: null as string | null, controlState: "idle", link: "CONNECTED", telemetry: null,
+  takeControl: vi.fn(), releaseControl: vi.fn(),
+  snapshot: { status: { controlVerified: true, ownership: null as string | null, temperature: null },
+    control: { reason: "Control blocked: imu: Stale data", limits: [0.8, 0.8, 4] }, bridge: { error: null } },
 }));
-
 vi.mock("../contexts/RobotContext", () => ({ useRobot: () => robot }));
 vi.mock("../hooks/useManualControl", () => ({ useManualControl: () => ({ enabled: robot.owner === "manual" }) }));
-vi.mock("../components/robot/RobotSummary", () => ({ WheelTable: () => null }));
 vi.mock("../components/camera/CameraViewer", () => ({ CameraViewer: () => null }));
+const render = () => renderToStaticMarkup(createElement(ManualControl));
+const forwardDisabled = /<button[^>]*aria-label="Tiến \(W\)"[^>]*disabled/;
+const take = (attribute: string) => new RegExp(`<button${attribute}[^>]*>Nhận quyền lái</button>`);
 
-it("distinguishes Manual selection from acquiring and holding control", () => {
-  const render = () => renderToStaticMarkup(createElement(ManualControl));
-  const selected = render();
-  expect(selected).not.toMatch(/Robot Status|Navigation Goal|Safety Timeout/);
-  expect(selected).toContain("Manual selected");
-  expect(selected).toContain("Ready to acquire");
-  expect(selected).toMatch(/<input(?=[^>]*id="speed")(?![^>]*disabled)[^>]*>/);
-  expect(selected).toMatch(/<button(?![^>]*disabled)[^>]*>25%<\/button>/);
-  expect(selected).toContain("Acquire live manual control");
-  expect(selected).toMatch(/<button[^>]*key-w[^>]*disabled/);
-  expect(robot.claim).not.toHaveBeenCalled();
+beforeEach(() => {
+  Object.assign(robot, { owner: null, controlState: "idle", canOperate: true });
+  Object.assign(robot.snapshot.status, { controlVerified: true, ownership: null });
+});
 
-  robot.claimInProgress = true;
-  expect(render()).toContain("Acquiring control");
-  robot.claimInProgress = false;
+it("needs one step to take control and never does it by itself", () => {
+  expect(render()).toMatch(take("(?![^>]*disabled)"));
+  expect(render()).toMatch(forwardDisabled);
+  expect(robot.takeControl).not.toHaveBeenCalled();
   robot.owner = "manual";
-  const acquired = render();
-  expect(acquired).toContain("Manual control acquired");
-  expect(acquired).toContain("Release control");
-  expect(acquired).not.toMatch(/<button[^>]*key-w[^>]*disabled/);
+  expect(render()).toContain("Bạn đang có quyền lái");
+  expect(render()).toContain("Trả quyền lái");
+  expect(render()).not.toMatch(forwardDisabled);
+});
 
-  robot.owner = null;
-  robot.selectedDriveMode = null;
-  const unselected = render();
-  expect(unselected).toContain("Switch to Manual");
-  expect(unselected).toMatch(/<input(?=[^>]*id="speed")(?=[^>]*disabled)[^>]*>/);
+it("starts every session at 25 percent speed", () => {
+  expect(render()).toMatch(/<input(?=[^>]*id="speed")(?=[^>]*value="25")[^>]*>/);
+  expect(render()).toContain("25% · 0.20 m/s");
+});
+
+it("says in plain words why driving is not possible", () => {
+  robot.snapshot.status.controlVerified = false;
+  expect(render()).toContain("Chưa có dữ liệu mới từ IMU.");
+  expect(render()).toMatch(take("(?=[^>]*disabled)"));
+  robot.snapshot.status.controlVerified = true;
+  robot.snapshot.status.ownership = "manual";
+  expect(render()).toContain("Người khác đang lái.");
+  robot.canOperate = false;
+  expect(render()).toContain("Chỉ tài khoản Quản trị viên và Người vận hành được lái.");
 });

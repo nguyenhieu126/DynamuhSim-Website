@@ -4,6 +4,14 @@ export const notificationTypes = [
   "GOAL_REACHED", "NAVIGATION_FAILED", "ROBOT_DISCONNECTED", "COLLISION_WARNING",
   "LOW_BATTERY", "EMERGENCY_STOP", "SYSTEM_INFO", "ROOM_RECOGNIZED", "ROOM_UNVERIFIED",
 ] as const;
+/** What the system reports today. The list above only keeps older stored rows readable. */
+export const notificationLabels = {
+  GOAL_REACHED: "Đã đến mục tiêu", NAVIGATION_FAILED: "Không tới được mục tiêu",
+} as const;
+/** Worth interrupting for; anything else waits quietly behind the bell. */
+export const toastTypes: ReadonlySet<string> = new Set([
+  "GOAL_REACHED", "NAVIGATION_FAILED", "COLLISION_WARNING", "LOW_BATTERY", "EMERGENCY_STOP",
+]);
 export const notificationSeverities = ["SUCCESS", "INFO", "WARNING", "ERROR", "CRITICAL"] as const;
 
 export type NotificationItem = {
@@ -60,7 +68,7 @@ export function parseNotificationList(value: unknown): NotificationList | null {
 }
 
 export class NotificationAccountMismatch extends Error {
-  constructor() { super("The notification account changed. Refreshing your session."); }
+  constructor() { super("Tài khoản đã thay đổi. Đang tải lại phiên."); }
 }
 
 async function request(path: string, method: "GET" | "POST", signal?: AbortSignal) {
@@ -70,13 +78,13 @@ async function request(path: string, method: "GET" | "POST", signal?: AbortSigna
   });
   if (response.status === 401) window.dispatchEvent(new Event("pbl6:unauthorized"));
   if (response.status === 409) throw new NotificationAccountMismatch();
-  if (!response.ok) throw new Error("Notifications are unavailable. Please retry.");
+  if (!response.ok) throw new Error("Chưa tải được thông báo. Hãy thử lại.");
   return response.json();
 }
 
 export async function fetchNotifications(query: URLSearchParams, userId: string, signal?: AbortSignal): Promise<NotificationList> {
   const list = parseNotificationList(await request(`?${query}`, "GET", signal));
-  if (!list) throw new Error("Invalid notifications response.");
+  if (!list) throw new Error("Máy chủ trả về thông báo không hợp lệ.");
   if (list.user_id !== userId) throw new NotificationAccountMismatch();
   return list;
 }
@@ -86,7 +94,7 @@ export async function readNotification(userId: string, id?: string): Promise<{ u
   const result = await request(`${path}?expected_user_id=${encodeURIComponent(userId)}`, "POST");
   if (result?.user_id !== userId) throw new NotificationAccountMismatch();
   if (!Number.isInteger(result?.unread_count) || result.unread_count < 0) {
-    throw new Error("Invalid notifications response.");
+    throw new Error("Máy chủ trả về thông báo không hợp lệ.");
   }
   return result;
 }

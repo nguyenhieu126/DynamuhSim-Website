@@ -36,7 +36,7 @@ export function TelemetryChart({
     return (
       <Empty
         title={
-          connection === "CONNECTING" ? "Connecting…" : "Telemetry unavailable"
+          connection === "CONNECTING" ? "Đang kết nối…" : "Chưa có dữ liệu"
         }
         loading={connection === "CONNECTING"}
       />
@@ -46,7 +46,7 @@ export function TelemetryChart({
       style={{ height }}
       className="telemetry-chart"
       role="img"
-      aria-label={`${series.map((s) => s.label).join(", ")} in ${unit}`}
+      aria-label={`${series.map((s) => s.label).join(", ")}, đơn vị ${unit}`}
     >
       <ResponsiveContainer width="100%" height="100%">
         <LineChart

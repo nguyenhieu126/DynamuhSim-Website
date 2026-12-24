@@ -1,18 +1,20 @@
 import { useRobot } from "../../contexts/RobotContext";
+import { readableReason } from "../../services/controlMessages";
+import { sensorReason } from "../../services/vietnamese";
 import { Badge, num } from "../common/UI";
 
 export function HardwareDiagnostics() {
   const { mode, snapshot } = useRobot();
   if (mode === "demo") return null;
   return <div>
-    <p className="small muted">Provider: {snapshot?.bridge?.provider ?? "N/A"} · ROS domain: {snapshot?.bridge?.rosDomainId ?? "N/A"}. Configuration is backend-only; operator gate: {snapshot?.control?.ready ? "ready" : "locked"}.</p>
-    <p className="small muted">STOP request: {snapshot?.control?.requestedStopId ?? "none"} · Applied PWM zero observed: {snapshot?.control?.outputZeroObserved ? "yes" : "unconfirmed"} · Physical stop: unconfirmed.</p>
+    <p className="small muted">Nguồn dữ liệu: {snapshot?.bridge?.provider ?? "—"} · ROS domain: {snapshot?.bridge?.rosDomainId ?? "—"} · Cổng điều khiển: {snapshot?.control?.ready ? "sẵn sàng" : "đang khóa"}.</p>
+    <p className="small muted">Mã STOP gần nhất: {snapshot?.control?.requestedStopId ?? "không có"} · Motor đã về 0: {snapshot?.control?.outputZeroObserved ? "có" : "chưa xác nhận"}.</p>
     <dl>
       {Object.entries(snapshot?.sensors ?? {}).map(([name, sensor]) => <div key={name}>
-        <dt title={`${sensor.topic} · Last update: ${sensor.updatedAt ?? "N/A"}`}>{name}</dt>
-        <dd><Badge tone={sensor.valid ? "green" : "neutral"}>{sensor.valid ? "Fresh" : "N/A"}</Badge> {num(sensor.ageMs, 0, "ms")} · {sensor.reason}</dd>
+        <dt title={`${sensor.topic} · Cập nhật: ${sensor.updatedAt ?? "—"}`}>{name}</dt>
+        <dd><Badge tone={sensor.valid ? "green" : "neutral"}>{sensor.valid ? "Mới" : "Chưa có"}</Badge> {num(sensor.ageMs, 0, "ms")} · {sensorReason(sensor.reason)}</dd>
       </div>)}
     </dl>
-    <p className="small muted">{snapshot?.bridge?.error || "Physical motor stoppage remains unconfirmed."}</p>
+    {snapshot?.bridge?.error && <p className="small muted">{readableReason(snapshot.bridge.error)}</p>}
   </div>;
 }

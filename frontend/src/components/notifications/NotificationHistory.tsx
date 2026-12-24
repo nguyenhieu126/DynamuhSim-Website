@@ -3,7 +3,8 @@ import { Bell } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import { useNotifications } from "../../contexts/NotificationContext";
-import { fetchNotifications, notificationSeverities, notificationTypes, NotificationAccountMismatch, type NotificationList } from "../../services/notifications";
+import { fetchNotifications, notificationLabels, notificationSeverities, NotificationAccountMismatch, type NotificationList } from "../../services/notifications";
+import { errorText, severityLabel } from "../../services/vietnamese";
 import { Button, Card, Empty } from "../common/UI";
 import { NotificationRows } from "./NotificationList";
 
@@ -45,42 +46,42 @@ export function NotificationHistory() {
     }).catch(failure => {
       if (!controller.signal.aborted) {
         if (failure instanceof NotificationAccountMismatch) invalidateAccount();
-        else setError(failure instanceof Error ? failure.message : String(failure));
+        else setError(errorText(failure, "Chưa tải được thông báo. Hãy thử lại."));
       }
     });
     return () => controller.abort();
   }, [type, severity, read, offset, revision, accountMismatch, userId, invalidateAccount]);
 
-  return <Card id="notification-history" title="Notification history" icon={Bell}
-    action={<Button disabled={busy || !latest.unread_count} onClick={() => void markRead()}>Mark all as read</Button>}>
+  return <Card id="notification-history" title="Lịch sử thông báo" icon={Bell}
+    action={<Button disabled={busy || !latest.unread_count} onClick={() => void markRead()}>Đánh dấu đã đọc tất cả</Button>}>
     <div className="notification-filters">
-      <label>Type
+      <label>Loại
         <select value={type} onChange={e => { setType(e.target.value); setOffset(0); }}>
-          <option value="">All types</option>
-          {notificationTypes.map(value => <option key={value}>{value}</option>)}
+          <option value="">Tất cả các loại</option>
+          {Object.entries(notificationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
-      <label>Severity
+      <label>Mức độ
         <select value={severity} onChange={e => { setSeverity(e.target.value); setOffset(0); }}>
-          <option value="">All severities</option>
-          {notificationSeverities.map(value => <option key={value}>{value}</option>)}
+          <option value="">Tất cả mức độ</option>
+          {notificationSeverities.map(value => <option key={value} value={value}>{severityLabel[value]}</option>)}
         </select>
       </label>
-      <label>Read status
+      <label>Trạng thái đọc
         <select value={read} onChange={e => { setRead(e.target.value); setOffset(0); }}>
-          <option value="">All</option>
-          <option value="true">Read</option>
-          <option value="false">Unread</option>
+          <option value="">Tất cả</option>
+          <option value="true">Đã đọc</option>
+          <option value="false">Chưa đọc</option>
         </select>
       </label>
     </div>
     {(error || mutationError) && <p className="muted" role="alert">{error || mutationError}</p>}
     {!accountMismatch && list?.items.length ? <NotificationRows items={list.items} history /> :
-      <Empty loading={!list && !error} title={error ? "Notifications unavailable" : list ? "No notifications" : "Loading notifications"} detail={list ? "No notifications match the selected filters." : ""} />}
+      <Empty loading={!list && !error} title={error ? "Chưa tải được thông báo" : list ? "Không có thông báo" : "Đang tải thông báo"} detail={list ? "Không có thông báo nào khớp bộ lọc." : ""} />}
     {!accountMismatch && list && <div className="notification-pagination">
-      <Button disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - pageSize))}>Previous</Button>
-      <span>{list.total ? offset + 1 : 0}–{Math.min(offset + pageSize, list.total)} of {list.total}</span>
-      <Button disabled={offset + pageSize >= list.total} onClick={() => setOffset(value => value + pageSize)}>Next</Button>
+      <Button disabled={!offset} onClick={() => setOffset(value => Math.max(0, value - pageSize))}>Trước</Button>
+      <span>{list.total ? offset + 1 : 0}–{Math.min(offset + pageSize, list.total)} / {list.total}</span>
+      <Button disabled={offset + pageSize >= list.total} onClick={() => setOffset(value => value + pageSize)}>Sau</Button>
     </div>}
   </Card>;
 }

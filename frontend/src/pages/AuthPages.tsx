@@ -10,7 +10,7 @@ function validateFocus(event: FormEvent<HTMLFormElement>) {
   const form = event.currentTarget;
   requestAnimationFrame(() => form.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus());
 }
-const back = <Link to="/login">Back to Sign In</Link>;
+const back = <Link to="/login">Quay lại đăng nhập</Link>;
 
 type PendingVerification = { challenge_id: string; email: string; resend_after: number; delivery_status?: "queued" };
 const verificationKey = "pbl6-pending-verification";
@@ -34,10 +34,10 @@ export function Register() {
     e.preventDefault();
     if (busy) return;
     const next: Record<string, string> = {};
-    if (!values.name.trim() || values.name.trim().length > 255) next.name = "Enter your full name.";
-    if (!validEmail(values.email) || values.email.trim().length > 254) next.email = "Enter a valid email address.";
-    if (!validPassword(values.password) || values.password.length > 128) next.password = "Use 8–128 characters, mixed case, a number and symbol.";
-    if (!values.confirm || values.confirm !== values.password) next.confirm = "Passwords must match.";
+    if (!values.name.trim() || values.name.trim().length > 255) next.name = "Hãy nhập họ tên.";
+    if (!validEmail(values.email) || values.email.trim().length > 254) next.email = "Email không hợp lệ.";
+    if (!validPassword(values.password) || values.password.length > 128) next.password = "Dùng 8–128 ký tự, có chữ hoa, chữ thường, số và ký hiệu.";
+    if (!values.confirm || values.confirm !== values.password) next.confirm = "Hai mật khẩu phải giống nhau.";
     setErrors(next); setNotice("");
     if (Object.keys(next).length) { validateFocus(e); return; }
     setBusy(true);
@@ -47,15 +47,15 @@ export function Register() {
       setValues({ name: "", email: "", password: "", confirm: "" });
       navigate("/verify-email", { state: data });
     } catch (failure) {
-      setNotice(failure instanceof AuthError && failure.status === 429 ? "Please wait before trying again." : "Unable to create account. Please try again.");
+      setNotice(failure instanceof AuthError && failure.status === 429 ? "Hãy chờ một chút rồi thử lại." : "Không tạo được tài khoản. Hãy thử lại.");
     } finally { setBusy(false); }
   }
-  return <AuthLayout compact title="Create Account" description="Create an account and verify your email." footer={<>Already have an account? <Link to="/login">Sign In</Link></>}>
+  return <AuthLayout compact title="Tạo tài khoản" description="Tạo tài khoản rồi xác minh email." footer={<>Đã có tài khoản? <Link to="/login">Đăng nhập</Link></>}>
     <form noValidate onSubmit={submit} aria-busy={busy}>
       <fieldset disabled={busy} className="auth-fields">
-        {([['name', 'Full name', 'text', 'name'], ['email', 'Email', 'email', 'email'], ['password', 'Password', 'password', 'new-password'], ['confirm', 'Confirm password', 'password', 'new-password']] as const).map(([key, label, type, autoComplete]) => <AuthField key={key} id={`register-${key}`} label={label} type={type} autoComplete={autoComplete} required maxLength={key === "name" ? 255 : key === "email" ? 254 : 128} value={values[key]} error={errors[key]} onChange={e => { setValues({ ...values, [key]: e.target.value }); setErrors({ ...errors, [key]: "" }); setNotice(""); }} />)}
-        <p className="auth-password-hint">8+ characters, upper &amp; lower case, number and symbol.</p>
-        <Button type="submit" className="pbl6-login-submit">{busy ? "Creating account…" : "Create Account"}</Button>
+        {([['name', 'Họ tên', 'text', 'name'], ['email', 'Email', 'email', 'email'], ['password', 'Mật khẩu', 'password', 'new-password'], ['confirm', 'Nhập lại mật khẩu', 'password', 'new-password']] as const).map(([key, label, type, autoComplete]) => <AuthField key={key} id={`register-${key}`} label={label} type={type} autoComplete={autoComplete} required maxLength={key === "name" ? 255 : key === "email" ? 254 : 128} value={values[key]} error={errors[key]} onChange={e => { setValues({ ...values, [key]: e.target.value }); setErrors({ ...errors, [key]: "" }); setNotice(""); }} />)}
+        <p className="auth-password-hint">Ít nhất 8 ký tự, có chữ hoa, chữ thường, số và ký hiệu.</p>
+        <Button type="submit" className="pbl6-login-submit">{busy ? "Đang tạo tài khoản…" : "Tạo tài khoản"}</Button>
       </fieldset>
       {notice && <AuthFeedback error>{notice}</AuthFeedback>}
     </form>
@@ -69,21 +69,21 @@ export function ForgotPassword() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || cooldown) return;
-    if (!validEmail(email) || email.trim().length > 254) { setError("Enter a valid email address."); validateFocus(e); return; }
+    if (!validEmail(email) || email.trim().length > 254) { setError("Email không hợp lệ."); validateFocus(e); return; }
     setBusy(true); setError(""); setNotice("");
     try {
       await authRequest("forgot-password", { email: email.trim() });
       setCooldown(60);
-      setNotice("If your email is registered and verified, you will receive a password reset link. Check your spam folder too.");
+      setNotice("Nếu email đã đăng ký và xác minh, bạn sẽ nhận được liên kết đặt lại mật khẩu. Hãy xem cả thư rác.");
     } catch (failure) {
       if (failure instanceof AuthError && failure.status === 429) setCooldown(60);
-      setError(failure instanceof AuthError && failure.status === 429 ? "Please wait before requesting another email." : "Unable to send request. Please try again.");
+      setError(failure instanceof AuthError && failure.status === 429 ? "Hãy chờ một chút trước khi yêu cầu email mới." : "Không gửi được yêu cầu. Hãy thử lại.");
     } finally { setBusy(false); }
   }
-  return <AuthLayout compact title="Forgot Password" description="Receive a password reset link by email." footer={back}>
+  return <AuthLayout compact title="Quên mật khẩu" description="Nhận liên kết đặt lại mật khẩu qua email." footer={back}>
     <form noValidate aria-busy={busy} onSubmit={submit}>
       <AuthField id="recovery-email" label="Email" type="email" autoComplete="email" maxLength={254} required disabled={busy} value={email} error={error} onChange={e => { setEmail(e.target.value); setError(""); setNotice(""); }} />
-      <Button type="submit" className="pbl6-login-submit" disabled={busy || cooldown > 0}>{busy ? "Sending…" : cooldown ? `Send Again (${cooldown}s)` : "Send Reset Link"}</Button>
+      <Button type="submit" className="pbl6-login-submit" disabled={busy || cooldown > 0}>{busy ? "Đang gửi…" : cooldown ? `Gửi lại (${cooldown}s)` : "Gửi liên kết"}</Button>
       {notice && <AuthFeedback>{notice}</AuthFeedback>}
     </form>
   </AuthLayout>;
@@ -112,7 +112,7 @@ export function VerifyEmail() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || !pending) return;
-    if (!validOtp(code)) { setError("Enter exactly six digits."); validateFocus(e); return; }
+    if (!validOtp(code)) { setError("Hãy nhập đủ 6 chữ số."); validateFocus(e); return; }
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await authRequest("verify-email", { challenge_id: pending.challenge_id, code });
@@ -121,7 +121,7 @@ export function VerifyEmail() {
       setCode("");
       navigate("/login", { replace: true, flushSync: true });
     } catch (failure) {
-      setError(failure instanceof AuthError && failure.status === 400 ? "The code is invalid or has expired." : "Unable to verify email. Please try again.");
+      setError(failure instanceof AuthError && failure.status === 400 ? "Mã không đúng hoặc đã hết hạn." : "Không xác minh được email. Hãy thử lại.");
     } finally { setBusy(false); }
   }
   async function resend() {
@@ -129,19 +129,19 @@ export function VerifyEmail() {
     setBusy(true); setError(""); setNotice("");
     try {
       const data: PendingVerification = await authRequest("resend-verification", { challenge_id: pending.challenge_id });
-      saveVerification(data); setPending(data); setCooldown(data.resend_after); setCode(""); setNotice("Check your inbox for a new code, including spam.");
+      saveVerification(data); setPending(data); setCooldown(data.resend_after); setCode(""); setNotice("Đã gửi mã mới. Hãy xem hộp thư, cả thư rác.");
     } catch (failure) {
       if (failure instanceof AuthError && failure.status === 429) setCooldown(60);
-      setError(failure instanceof AuthError && failure.status === 429 ? "Please wait before requesting another email." : "Unable to send code. Please try again.");
+      setError(failure instanceof AuthError && failure.status === 429 ? "Hãy chờ một chút trước khi yêu cầu email mới." : "Không gửi được mã. Hãy thử lại.");
     } finally { setBusy(false); }
   }
-  return <AuthLayout compact title="Verify Your Email" description="Enter the six-digit code. It expires in 5 minutes." footer={back}>
-    {!pending ? <AuthFeedback><Link to="/register">Create an account</Link> to receive a verification code.</AuthFeedback> : <>
-      <p className="auth-info">Check <strong>{pending.email}</strong>, including spam.</p>
+  return <AuthLayout compact title="Xác minh email" description="Nhập mã 6 chữ số. Mã hết hạn sau 5 phút." footer={back}>
+    {!pending ? <AuthFeedback><Link to="/register">Tạo tài khoản</Link> để nhận mã xác minh.</AuthFeedback> : <>
+      <p className="auth-info">Hãy xem hộp thư <strong>{pending.email}</strong>, cả thư rác.</p>
       <form noValidate aria-busy={busy} onSubmit={submit}>
-        <AuthField id="verify-code" label="Verification code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} error={error} disabled={busy} onChange={e => { setCode(e.target.value.replace(/\D/g, "").slice(0, 6)); setError(""); setNotice(""); }} />
-        <Button type="submit" className="pbl6-login-submit" disabled={busy}>{busy ? "Please wait…" : "Verify Email"}</Button>
-        <Button type="button" className="auth-resend" disabled={cooldown > 0 || busy} onClick={() => void resend()}>{cooldown ? `Resend Code (${cooldown}s)` : "Resend Code"}</Button>
+        <AuthField id="verify-code" label="Mã xác minh" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" required value={code} error={error} disabled={busy} onChange={e => { setCode(e.target.value.replace(/\D/g, "").slice(0, 6)); setError(""); setNotice(""); }} />
+        <Button type="submit" className="pbl6-login-submit" disabled={busy}>{busy ? "Đang kiểm tra…" : "Xác minh email"}</Button>
+        <Button type="button" className="auth-resend" disabled={cooldown > 0 || busy} onClick={() => void resend()}>{cooldown ? `Gửi lại mã (${cooldown}s)` : "Gửi lại mã"}</Button>
         {notice && <AuthFeedback>{notice}</AuthFeedback>}
       </form>
     </>}
@@ -159,8 +159,8 @@ export function ResetPassword() {
     e.preventDefault();
     if (busy || !validLink) return;
     const next: Record<string, string> = {};
-    if (!validPassword(password) || password.length > 128) next.password = "Use 8–128 characters, mixed case, a number and symbol.";
-    if (!confirm || password !== confirm) next.confirm = "Passwords must match.";
+    if (!validPassword(password) || password.length > 128) next.password = "Dùng 8–128 ký tự, có chữ hoa, chữ thường, số và ký hiệu.";
+    if (!confirm || password !== confirm) next.confirm = "Hai mật khẩu phải giống nhau.";
     setErrors(next); setNotice("");
     if (Object.keys(next).length) { validateFocus(e); return; }
     setBusy(true);
@@ -171,18 +171,18 @@ export function ResetPassword() {
       await refresh();
       navigate("/login", { replace: true, state: { passwordReset: true } });
     } catch (failure) {
-      setNotice(failure instanceof AuthError && failure.status === 400 ? "The link is invalid or has expired." : "Unable to reset password. Please try again.");
+      setNotice(failure instanceof AuthError && failure.status === 400 ? "Liên kết không đúng hoặc đã hết hạn." : "Không đổi được mật khẩu. Hãy thử lại.");
     } finally { setBusy(false); }
   }
-  return <AuthLayout compact title="Reset Password" description="Choose a new password for your PBL6 account." footer={back}>
-    {!validLink ? <AuthFeedback error>The link is invalid. <Link to="/forgot-password">Request a new link</Link></AuthFeedback> : <form noValidate aria-busy={busy} onSubmit={submit}>
+  return <AuthLayout compact title="Đặt lại mật khẩu" description="Chọn mật khẩu mới cho tài khoản PBL6." footer={back}>
+    {!validLink ? <AuthFeedback error>Liên kết không hợp lệ. <Link to="/forgot-password">Yêu cầu liên kết mới</Link></AuthFeedback> : <form noValidate aria-busy={busy} onSubmit={submit}>
       <fieldset disabled={busy} className="auth-fields">
-        <AuthField id="reset-password" label="New password" type="password" autoComplete="new-password" maxLength={128} required value={password} error={errors.password} onChange={e => { setPassword(e.target.value); setErrors({ ...errors, password: "" }); setNotice(""); }} />
-        <AuthField id="reset-confirm" label="Confirm password" type="password" autoComplete="new-password" maxLength={128} required value={confirm} error={errors.confirm} onChange={e => { setConfirm(e.target.value); setErrors({ ...errors, confirm: "" }); setNotice(""); }} />
-        <p className="auth-password-hint">8+ characters, upper &amp; lower case, number and symbol.</p>
-        <Button type="submit" className="pbl6-login-submit">{busy ? "Saving…" : "Reset Password"}</Button>
+        <AuthField id="reset-password" label="Mật khẩu mới" type="password" autoComplete="new-password" maxLength={128} required value={password} error={errors.password} onChange={e => { setPassword(e.target.value); setErrors({ ...errors, password: "" }); setNotice(""); }} />
+        <AuthField id="reset-confirm" label="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={128} required value={confirm} error={errors.confirm} onChange={e => { setConfirm(e.target.value); setErrors({ ...errors, confirm: "" }); setNotice(""); }} />
+        <p className="auth-password-hint">Ít nhất 8 ký tự, có chữ hoa, chữ thường, số và ký hiệu.</p>
+        <Button type="submit" className="pbl6-login-submit">{busy ? "Đang lưu…" : "Đặt lại mật khẩu"}</Button>
       </fieldset>
-      {notice && <AuthFeedback error>{notice} <Link to="/forgot-password">Request a new link</Link></AuthFeedback>}
+      {notice && <AuthFeedback error>{notice} <Link to="/forgot-password">Yêu cầu liên kết mới</Link></AuthFeedback>}
     </form>}
   </AuthLayout>;
 }

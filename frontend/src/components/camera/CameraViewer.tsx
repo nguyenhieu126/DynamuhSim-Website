@@ -3,6 +3,7 @@ import { Camera, Maximize2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRobot } from "../../contexts/RobotContext";
 import { Badge, Button, Card, Empty } from "../common/UI";
+import { objectLabel } from "../../services/vietnamese";
 import dashboardScene from "../../assets/dashboard-scene.png";
 import manualScene from "../../assets/manual-control-scene.png";
 import aiScene from "../../assets/ai-monitoring-scene.png";
@@ -35,10 +36,10 @@ export function CameraViewer({
   const root = useRef<HTMLDivElement>(null);
   const camera = telemetry?.camera;
   const title = view === "depth"
-    ? "Depth Camera"
+    ? "Camera độ sâu"
     : variant === "ai"
-      ? "RGB Camera · Detection & Tracking"
-      : "Live Camera";
+      ? "Camera RGB · Nhận diện"
+      : "Camera trực tiếp";
   const scene =
     variant === "manual"
       ? manualScene
@@ -76,14 +77,14 @@ export function CameraViewer({
                     setImageFailed(false);
                   }}
                 >
-                  {v.toUpperCase()}
+                  {v === "rgb" ? "RGB" : "Độ sâu"}
                 </button>
               ))}
             </div>
           )}
           <Button
             className="icon-button"
-            aria-label="Fullscreen camera"
+            aria-label="Xem camera toàn màn hình"
             onClick={() =>
               void root.current?.requestFullscreen().catch(() => {})
             }
@@ -99,8 +100,8 @@ export function CameraViewer({
       >
         {!available || imageFailed ? (
           <Empty
-            title={imageFailed ? "Camera stream error" : "Camera unavailable"}
-            detail="RGB and depth capabilities must be confirmed independently."
+            title={imageFailed ? "Lỗi luồng camera" : "Chưa có hình camera"}
+            detail="Robot hiện không gửi hình ảnh."
           />
         ) : (
           <>
@@ -136,8 +137,8 @@ export function CameraViewer({
                   />
                 ) : (
                   <Empty
-                    title="RGB stream unavailable"
-                    detail="Depth capability does not imply an RGB stream."
+                    title="Chưa có luồng RGB"
+                    detail="Robot chỉ đang gửi ảnh độ sâu."
                   />
                 )}
                 {rgbAvailable &&
@@ -147,7 +148,7 @@ export function CameraViewer({
                     .map((o) => (
                       <button
                         disabled={!selectable}
-                        aria-label={`Select ${o.label} ${o.id}`}
+                        aria-label={`Chọn ${objectLabel(o.label)} ${o.id}`}
                         key={o.id}
                         className={`detection-box ${o.risk.toLowerCase()} ${selected === o.id ? "selected" : ""}`}
                         style={{
@@ -159,7 +160,7 @@ export function CameraViewer({
                         onClick={() => onSelect?.(o.id)}
                       >
                         <span>
-                          #{o.id} {o.label} · {o.confidence.toFixed(2)}
+                          #{o.id} {objectLabel(o.label)} · {o.confidence.toFixed(2)}
                         </span>
                       </button>
                     ))}
@@ -181,14 +182,14 @@ export function CameraViewer({
                 ) : camera?.depth && camera.depthUrl ? (
                   <LiveCameraImage channel="depth" onFps={onFps} />
                 ) : (
-                  <Empty title="Depth stream unavailable" />
+                  <Empty title="Chưa có luồng độ sâu" />
                 )}
               </div>
             )}
             <div className="camera-hud">
               {mode === "demo"
                 ? "REFERENCE IMAGE · NOT A LIVE STREAM"
-                : `LIVE · ${fpsLabel}`}
+                : `TRỰC TIẾP · ${fpsLabel}`}
             </div>
           </>
         )}

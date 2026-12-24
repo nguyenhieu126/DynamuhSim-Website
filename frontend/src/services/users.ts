@@ -1,5 +1,6 @@
 import { AuthError } from "../contexts/AuthContext";
 import { API_BASE } from "./providers";
+import { apiMessage } from "./vietnamese";
 
 export const roles = ["ADMIN", "OPERATOR", "VIEWER"] as const;
 export const statuses = ["ACTIVE", "PENDING", "DISABLED"] as const;
@@ -40,6 +41,6 @@ export async function usersRequest<T>(path = "", body?: unknown, signal?: AbortS
   });
   if (response.status === 401) window.dispatchEvent(new Event("pbl6:unauthorized"));
   const data = await response.json().catch(() => null);
-  if (!response.ok) throw new AuthError(typeof data?.detail === "string" ? data.detail : "Unable to complete request. Please retry.", response.status);
+  if (!response.ok) throw new AuthError(apiMessage(data?.detail, "Không thực hiện được yêu cầu. Hãy thử lại."), response.status);
   return data as T;
 }

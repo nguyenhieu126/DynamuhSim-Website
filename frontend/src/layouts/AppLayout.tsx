@@ -8,258 +8,147 @@ import {
   Menu,
   Moon,
   Settings,
-  Shield,
-  Square,
   Sun,
   X,
   Users,
 } from "lucide-react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { Badge, Button, Notice } from "../components/common/UI";
+import { Button } from "../components/common/UI";
 import { ProfileMenu } from "../components/common/ProfileMenu";
+import { Toaster } from "../components/common/Toaster";
+import { ControlChip, RobotChip } from "../components/robot/ControlStatus";
 import { useAuth } from "../contexts/AuthContext";
 import { useNotifications } from "../contexts/NotificationContext";
 import { NotificationRows } from "../components/notifications/NotificationList";
-import { NotificationToast } from "../components/notifications/NotificationToast";
 const routes = [
-  ["/", "Dashboard", LayoutDashboard],
-  ["/manual-control", "Manual Control", Gamepad2],
-  ["/mapping-navigation", "Mapping & Navigation", Map],
-  ["/ai-monitoring", "AI Monitoring", Camera],
-  ["/sensors-telemetry", "Sensors & Telemetry", Activity],
-  ["/manage-users", "Manage Users", Users],
-  ["/settings", "Settings", Settings],
+  ["/", "Tổng quan", LayoutDashboard],
+  ["/manual-control", "Điều khiển tay", Gamepad2],
+  ["/mapping-navigation", "Bản đồ & Điều hướng", Map],
+  ["/ai-monitoring", "Giám sát AI", Camera],
+  ["/sensors-telemetry", "Cảm biến", Activity],
+  ["/manage-users", "Quản lý người dùng", Users],
+  ["/settings", "Cài đặt", Settings],
 ] as const;
+
+function NotificationBell({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
+  const { latest, loading, busy, error, markRead } = useNotifications();
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (!container.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open, setOpen]);
+  return (
+    <div className="notification-wrap" ref={container}>
+      <Button className="icon-button" aria-label="Thông báo" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Bell size={18} />
+        {latest.unread_count > 0 && <span className="notification-count">{latest.unread_count}</span>}
+      </Button>
+      {open && (
+        <div className="notification-popover">
+          <div className="notification-toolbar">
+            <strong>Thông báo</strong>
+            <button type="button" className="text-button" disabled={busy || !latest.unread_count} onClick={() => void markRead()}>
+              Đánh dấu đã đọc tất cả
+            </button>
+          </div>
+          {latest.items.length > 0 ? <NotificationRows items={latest.items.slice(0, 8)} /> :
+            <p className="muted">{loading ? "Đang tải…" : error || "Chưa có gì. Kết quả di chuyển sẽ hiện ở đây."}</p>}
+          <NavLink to="/ai-monitoring#notification-history" onClick={() => setOpen(false)}>Xem tất cả thông báo</NavLink>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AppLayout() {
-  const {
-    mode,
-    canOperate,
-    connection,
-    link,
-    dataAgeMs,
-    snapshot,
-    selectedDriveMode,
-    selectDriveMode,
-    requestStop,
-    stopMessage,
-    stopPending,
-    error,
-  } = useRobot();
+  const { snapshot, requestStop, stopPending } = useRobot();
   const { can } = useAuth();
-  const { latest, loading, busy, error: notificationError, markRead } = useNotifications();
   const { theme, setTheme } = useTheme();
   const [menu, setMenu] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const { pathname } = useLocation();
-  const managingUsers = pathname === "/manage-users";
   const navigation = routes.filter(([path]) => path !== "/manage-users" || can("manage_users"));
   const title = routes.find((r) => r[0] === pathname)?.[1] || "PBL6";
+  const devices = [
+    ["Jetson Orin Nano", snapshot?.bridge?.connected],
+    ["ESP32-S3", snapshot?.status.hardwareConnected],
+    ["ROS 2 Jazzy", snapshot?.status.rosConnected],
+  ] as const;
   return (
     <div className="app-shell">
       {menu && (
-        <button
-          className="sidebar-scrim"
-          aria-label="Close navigation"
-          onClick={() => setMenu(false)}
-        />
+        <button className="sidebar-scrim" aria-label="Đóng menu" onClick={() => setMenu(false)} />
       )}
       <aside className={`sidebar ${menu ? "open" : ""}`}>
         <div className="brand">
-          <img
-            className="brand-icon object-contain"
-            src="/assets/pbl6-logo-256.png"
-            width={48}
-            height={48}
-            alt="PBL6 robot logo"
-          />
+          <img className="brand-icon object-contain" src="/assets/pbl6-logo-256.png" width={36} height={36} alt="" />
           <div>
             <strong>PBL6</strong>
-            <span>
-              Robot Control &<br />
-              Monitoring System
-            </span>
+            <span>Bảng điều khiển robot</span>
           </div>
-          <button
-            className="mobile-close"
-            onClick={() => setMenu(false)}
-            aria-label="Close navigation"
-          >
+          <button className="mobile-close" onClick={() => setMenu(false)} aria-label="Đóng menu">
             <X />
           </button>
         </div>
-        <nav aria-label="Main navigation">
+        <nav aria-label="Menu chính">
           {navigation.map(([path, label, Icon]) => (
-            <NavLink
-              key={path}
-              to={path}
-              end={path === "/"}
-              onClick={() => setMenu(false)}
-              title={label}
-            >
-              <Icon size={21} />
+            <NavLink key={path} to={path} end={path === "/"} onClick={() => setMenu(false)} title={label}>
+              <Icon size={18} />
               <span>{label}</span>
             </NavLink>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          <img src="/assets/robot-wireframe1.png" alt="PBL6 Mecanum robot illustration" />
-          <div className="system-box">
-            <strong>
-              <Shield size={16} />{" "}
-              {mode === "demo" ? "Demo environment" : "System connections"}
-            </strong>
-            {["Jetson Orin Nano", "ESP32-S3", "ROS 2 Jazzy"].map((name, i) => (
-              <div key={name}>
-                <span>{name}</span>
-                <span>
-                  {i === 2
-                    ? snapshot?.status.rosConnected
-                      ? "Confirmed"
-                      : "Unavailable"
-                    : (i === 0 ? snapshot?.bridge?.connected : snapshot?.status.hardwareConnected)
-                      ? "Confirmed"
-                      : "Unavailable"}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <dl className="device-list" aria-label="Kết nối thiết bị">
+          {devices.map(([name, on]) => (
+            <div key={name}>
+              <dt><i className={on ? "on" : ""} aria-hidden="true" />{name}</dt>
+              <dd>{on ? "Kết nối" : "Mất"}</dd>
+            </div>
+          ))}
+        </dl>
       </aside>
       <div className="workspace">
         <header className="topbar">
           <div className="header-title">
-            <Button
-              className="mobile-menu icon-button"
-              onClick={() => setMenu(!menu)}
-              aria-label="Open navigation"
-            >
+            <Button className="mobile-menu icon-button" onClick={() => setMenu(!menu)} aria-label="Mở menu">
               <Menu size={20} />
             </Button>
-            <img
-              className="robot-avatar object-contain"
-              src="/assets/pbl6-logo-256.png"
-              width={39}
-              height={39}
-              alt="PBL6 robot logo"
-            />
-            <div>
-              <strong>{pathname === "/" ? "Robot PBL6-01" : title}</strong>
-              <span>
-                {pathname === "/"
-                  ? "Autonomous Mobile Robot (Mecanum)"
-                  : "Robot Control & Monitoring System"}
-              </span>
-            </div>
-            {!managingUsers && <Badge
-              tone={
-                mode === "demo"
-                  ? "purple"
-                  : connection === "OFFLINE" || connection === "FAULT"
-                    ? "red"
-                    : "blue"
-              }
-            >
-              {mode === "demo" ? "DEMO" : connection}
-            </Badge>}
-            {!managingUsers && mode === "live" && link !== "CONNECTED" && (
-              <span title="Backend ↔ Jetson data link. DEGRADED: showing last data while reconnecting; control still requires fresh sensors.">
-                <Badge tone={link === "DEGRADED" || link === "CONNECTING" ? "amber" : "red"}>
-                  {link}{link === "DEGRADED" && dataAgeMs != null ? ` · ${(dataAgeMs / 1000).toFixed(1)} s` : ""}
-                </Badge>
-              </span>
-            )}
+            <strong>{title}</strong>
+            <RobotChip />
           </div>
           <div className="header-controls">
-            {canOperate && <div className="segmented ownership" aria-label="Requested drive mode">
-              <button
-                className={selectedDriveMode === "autonomous" ? "active" : ""}
-                aria-pressed={selectedDriveMode === "autonomous"}
-                onClick={() => selectDriveMode("autonomous")}
-              >
-                Auto
-              </button>
-              <button
-                className={selectedDriveMode === "manual" ? "active" : ""}
-                aria-pressed={selectedDriveMode === "manual"}
-                onClick={() => selectDriveMode("manual")}
-              >
-                Manual
-              </button>
-            </div>}
-            <Button
-              variant="danger"
-              onClick={() => void requestStop()}
-              disabled={stopPending}
-            >
-              <Square size={15} fill="currentColor" />
+            <ControlChip />
+            <Button variant="danger" onClick={() => void requestStop()} disabled={stopPending}>
               {stopPending ? "STOP…" : "STOP"}
             </Button>
             <Button
               className="icon-button"
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+              aria-label={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
-              {theme === "dark" ? <Sun size={19} /> : <Moon size={19} />}
+              {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
             </Button>
-            <div className="notification-wrap">
-              <Button
-                className="icon-button"
-                aria-label="Notifications"
-                aria-expanded={notifications}
-                onClick={() => setNotifications(!notifications)}
-              >
-                <Bell size={19} />
-                {latest.unread_count > 0 && <span className="notification-count">
-                  {latest.unread_count}
-                </span>}
-              </Button>
-              {notifications && (
-                <div className="notification-popover">
-                  <strong>System notifications</strong>
-                  <p>
-                    {mode === "demo"
-                      ? "Demo environment active. All events are examples."
-                      : snapshot?.status.controlVerified ? "Operator authentication and fresh ownership required for Live control." : "Live control is locked pending operator safety acceptance."}
-                  </p>
-                  <div className="notification-toolbar">
-                    <Button disabled={busy || !latest.unread_count} onClick={() => void markRead()}>Mark all as read</Button>
-                  </div>
-                  {notificationError && <p role="alert">{notificationError}</p>}
-                  {latest.items.length > 0 ? <NotificationRows items={latest.items} /> :
-                    <p>{loading ? "Loading notifications…" : "No notifications"}</p>}
-                  <NavLink
-                    to="/ai-monitoring#notification-history"
-                    onClick={() => setNotifications(false)}
-                  >
-                    View event timeline
-                  </NavLink>
-                </div>
-              )}
-            </div>
+            <NotificationBell open={notifications} setOpen={setNotifications} />
             <ProfileMenu onOpen={() => setNotifications(false)} />
           </div>
         </header>
         <main>
-          {stopMessage && (
-            <Notice critical={mode === "live"}>{stopMessage}</Notice>
-          )}
-          {!managingUsers && error && <Notice critical>{error}</Notice>}
           <Outlet />
-          <footer>
-            <span>PBL6 · Mecanum Robotics Console</span>
-            {!managingUsers && <span>
-              {snapshot
-                ? `${mode === "demo" ? "Simulation" : "Backend"} updated ${new Date(snapshot.timestamp).toLocaleTimeString()}`
-                : "No telemetry received"}{" "}
-              · Physical E-stop required
-            </span>}
-          </footer>
         </main>
-        <NotificationToast />
       </div>
+      <Toaster />
     </div>
   );
 }

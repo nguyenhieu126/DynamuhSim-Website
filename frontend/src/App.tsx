@@ -31,11 +31,11 @@ const router = createBrowserRouter([
         element: (
           <>
             <Empty
-              title="Page not found"
-              detail="Choose a page from the navigation."
+              title="Không tìm thấy trang"
+              detail="Hãy chọn một trang trong menu."
             />
             <Button onClick={() => window.location.assign("/")}>
-              Dashboard
+              Về Tổng quan
             </Button>
           </>
         ),

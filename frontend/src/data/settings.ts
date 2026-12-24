@@ -45,20 +45,25 @@ export const numericBounds: Partial<
   watchdogTimeout: [0.2, 5],
   safetySpeed: [0.01, 2],
 };
+const fieldNames: Record<string, string> = {
+  maxSpeed: "Tốc độ tối đa", maxAcceleration: "Gia tốc tối đa", wheelRadius: "Bán kính bánh xe", robotLength: "Chiều dài robot",
+  robotWidth: "Chiều rộng robot", confidence: "Độ tin cậy", commandTimeout: "Thời gian chờ lệnh", watchdogTimeout: "Thời gian watchdog",
+  safetySpeed: "Tốc độ an toàn",
+};
 export function validateSettings(s: ConsoleSettings): string | null {
   if (
     typeof s.robotName !== "string" ||
     !s.robotName.trim() ||
     s.robotName.length > 48
   )
-    return "Robot name must contain 1–48 characters.";
+    return "Tên robot phải có 1–48 ký tự.";
   if (
     !["English", "Vietnamese"].includes(s.language) ||
     !["YOLOv8 (Human Detection)", "MobileNet-SSD", "Faster R-CNN"].includes(
       s.aiModel,
     )
   )
-    return "Invalid language or AI model.";
+    return "Ngôn ngữ hoặc mô hình AI không hợp lệ.";
   for (const [key, bounds] of Object.entries(numericBounds)) {
     const v = s[key as keyof ConsoleSettings];
     if (
@@ -67,17 +72,17 @@ export function validateSettings(s: ConsoleSettings): string | null {
       v < bounds[0] ||
       v > bounds[1]
     )
-      return `${key} must be between ${bounds[0]} and ${bounds[1]}.`;
+      return `${fieldNames[key] ?? key} phải từ ${bounds[0]} đến ${bounds[1]}.`;
   }
   if (
     ![s.tracking, s.prediction, s.autoStop].every((v) => typeof v === "boolean")
   )
-    return "Invalid toggle value.";
-  if (!s.autoStop) return "Auto stop on connection loss must remain enabled.";
+    return "Giá trị bật/tắt không hợp lệ.";
+  if (!s.autoStop) return "Phải bật tự dừng khi mất kết nối.";
   if (s.commandTimeout >= s.watchdogTimeout)
-    return "Watchdog timeout must exceed command timeout.";
+    return "Thời gian watchdog phải lớn hơn thời gian chờ lệnh.";
   if (s.safetySpeed > s.maxSpeed)
-    return "Safety speed cannot exceed maximum speed.";
+    return "Tốc độ an toàn không được lớn hơn tốc độ tối đa.";
   return null;
 }
 export function loadSettings(): ConsoleSettings {

@@ -5,7 +5,7 @@ describe("safety configuration", () => {
     expect(validateSettings(defaultSettings)).toBeNull());
   it("rejects disabled loss protection and invalid watchdog ordering", () => {
     expect(validateSettings({ ...defaultSettings, autoStop: false })).toMatch(
-      /Auto stop/,
+      /tự dừng/,
     );
     expect(
       validateSettings({
@@ -13,11 +13,11 @@ describe("safety configuration", () => {
         commandTimeout: 2,
         watchdogTimeout: 1,
       }),
-    ).toMatch(/Watchdog/);
+    ).toMatch(/watchdog/);
   });
   it("rejects speed above safety cap, nonfinite values and geometry errors", () => {
     expect(validateSettings({ ...defaultSettings, safetySpeed: 1.5 })).toMatch(
-      /Safety speed/,
+      /Tốc độ an toàn/,
     );
     expect(
       validateSettings({ ...defaultSettings, maxSpeed: NaN }),

@@ -97,6 +97,6 @@ export function LiveCameraImage({ channel, onFps }: { channel: "rgb" | "depth"; 
       clear();
     };
   }, [channel]);
-  return src ? <img ref={image} src={src} alt={`Live ${channel} camera`} />
-    : <Empty title="Camera stream unavailable" detail="Waiting for a fresh frame." />;
+  return src ? <img ref={image} src={src} alt={`Camera ${channel === "rgb" ? "RGB" : "độ sâu"} trực tiếp`} />
+    : <Empty title="Chưa nhận được hình camera" detail="Đang chờ khung hình mới." />;
 }

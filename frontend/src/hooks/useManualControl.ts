@@ -10,13 +10,18 @@ export const directions = {
 } as const;
 export type Direction = keyof typeof directions;
 export function useManualControl(speed: number) {
-  const { mode, owner, move, stopMove, authenticated, snapshot, canOperate, selectedDriveMode } = useRobot();
+  const { owner, controlState, link, move, stopMove, requestStop, snapshot, canOperate } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
   const held = useRef<Direction | null>(null);
   const moveRef = useRef(move);
   moveRef.current = move;
-  const enabled = canOperate && selectedDriveMode === "manual" && owner === "manual" && (mode === "demo" ||
-    (authenticated && snapshot?.status.controlVerified === true && snapshot.status.ownership === "manual"));
+  const enabled = canOperate && owner === "manual" && controlState === "active" &&
+    (link === "CONNECTED" || link === "DEGRADED") &&
+    snapshot?.status.controlVerified === true && snapshot.status.ownership === "manual";
+  const stopRef = useRef(requestStop);
+  stopRef.current = requestStop;
+  const drivingRef = useRef(false);
+  drivingRef.current = owner === "manual";
   const repeatTimer = useRef<number | undefined>(undefined);
   const keyUpTimer = useRef<number | undefined>(undefined);
   const clearRepeat = useCallback(() => {
@@ -47,12 +52,12 @@ export function useManualControl(speed: number) {
       if (!enabled) return;
       const [x, y, z] = directions[key];
       moveRef.current({
-        vx: (x * (mode === "demo" ? 0.8 : liveVx) * speed) / 100,
-        vy: (y * (mode === "demo" ? 0.8 : liveVy) * speed) / 100,
-        wz: (z * (mode === "demo" ? 1 : liveWz) * speed) / 100,
+        vx: (x * liveVx * speed) / 100,
+        vy: (y * liveVy * speed) / 100,
+        wz: (z * liveWz * speed) / 100,
       });
     },
-    [speed, mode, liveVx, liveVy, liveWz, enabled],
+    [speed, liveVx, liveVy, liveWz, enabled],
   );
   const sendRef = useRef(sendVelocity);
   sendRef.current = sendVelocity;
@@ -76,7 +81,8 @@ export function useManualControl(speed: number) {
   useEffect(() => {
     const editable = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
-      (["INPUT", "SELECT", "TEXTAREA"].includes(target.tagName) ||
+      ((target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range") ||
+        ["SELECT", "TEXTAREA"].includes(target.tagName) ||
         target.isContentEditable);
     const down = (event: KeyboardEvent) => {
       if (
@@ -86,6 +92,13 @@ export function useManualControl(speed: number) {
         event.altKey
       )
         return;
+      if (event.key === " " && drivingRef.current) {
+        // Before any focused button sees it: Space always means STOP while driving.
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void stopRef.current();
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key in directions) {
         event.preventDefault();
@@ -108,14 +121,14 @@ export function useManualControl(speed: number) {
     const pointerReleased = () => {
       if (held.current !== null) release();
     };
-    document.addEventListener("keydown", down);
+    document.addEventListener("keydown", down, true);
     document.addEventListener("keyup", up);
     window.addEventListener("blur", release);
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pointerup", pointerReleased);
     window.addEventListener("pointercancel", pointerReleased);
     return () => {
-      document.removeEventListener("keydown", down);
+      document.removeEventListener("keydown", down, true);
       document.removeEventListener("keyup", up);
       window.removeEventListener("blur", release);
       document.removeEventListener("visibilitychange", hidden);

@@ -2,27 +2,29 @@ import { Activity, Compass, Gauge, Map, Radar } from "lucide-react";
 import { Link } from "react-router-dom";
 import { RobotMetrics } from "../components/robot/RobotSummary";
 import { CameraViewer } from "../components/camera/CameraViewer";
-import { Card, Badge, DataTable, num } from "../components/common/UI";
+import { Card, Badge, DataTable, Empty, num } from "../components/common/UI";
 import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
 import { TelemetryChart } from "../components/charts/TelemetryChart";
-import { EventList } from "../components/robot/EventList";
+import { NotificationRows } from "../components/notifications/NotificationList";
+import { useNotifications } from "../contexts/NotificationContext";
 import { useRobot } from "../contexts/RobotContext";
 export default function Dashboard() {
   const { telemetry: t, mode, snapshot } = useRobot();
+  const { latest, loading } = useNotifications();
   return (
     <div className="page-stack">
       <RobotMetrics />
       <div className="grid dashboard-vision">
         <CameraViewer />
         <Card
-          title="SLAM Map (2D)"
+          title="Bản đồ"
           icon={Map}
-          action={<Link to="/mapping-navigation">Open map</Link>}
+          action={<Link to="/mapping-navigation">Mở bản đồ</Link>}
         >
           <MapViewer compact />
           <div className="pose-inline">
-            <span>Pose (map)</span>
+            <span>Vị trí robot</span>
             <span className="mono">
               x: {num(t?.pose?.x)} m · y: {num(t?.pose?.y)} m · θ:{" "}
               {num(t?.pose?.yaw, 1)}°
@@ -32,9 +34,9 @@ export default function Dashboard() {
       </div>
       <div className="grid dashboard-bottom">
         <Card
-          title="Sensors & Telemetry"
+          title="Cảm biến"
           icon={Activity}
-          action={<Link to="/sensors-telemetry">Details</Link>}
+          action={<Link to="/sensors-telemetry">Chi tiết</Link>}
         >
           <div className="grid sensor-subgrid">
             <div className="subcard">
@@ -42,20 +44,20 @@ export default function Dashboard() {
                 <Radar size={16} />
                 LiDAR{" "}
                 <Badge tone={mode === "demo" ? "purple" : "neutral"}>
-                  {mode === "demo" ? "SIM" : snapshot?.sensors?.lidar?.valid ? "LIVE" : "N/A"}
+                  {mode === "demo" ? "SIM" : snapshot?.sensors?.lidar?.valid ? "Trực tiếp" : "—"}
                 </Badge>
               </h3>
               <dl>
                 <div>
-                  <dt>Scan rate</dt>
+                  <dt>Tần số quét</dt>
                   <dd>{num(t?.lidar?.rate, 1, "Hz")}</dd>
                 </div>
                 <div>
-                  <dt>Points / scan</dt>
-                  <dd>{t?.lidar?.ranges.length ?? "N/A"}</dd>
+                  <dt>Số điểm mỗi lượt</dt>
+                  <dd>{t?.lidar?.ranges.length ?? "—"}</dd>
                 </div>
                 <div>
-                  <dt>Nearest obstacle</dt>
+                  <dt>Vật cản gần nhất</dt>
                   <dd>{num(t?.lidar?.nearest, 2, "m")}</dd>
                 </div>
               </dl>
@@ -68,14 +70,14 @@ export default function Dashboard() {
               </h3>
               <dl>
                 <div>
-                  <dt>Acceleration (m/s²)</dt>
+                  <dt>Gia tốc (m/s²)</dt>
                   <dd>
                     {t?.imu?.acceleration.map((n) => n.toFixed(2)).join(" / ") ||
-                      "N/A"}
+                      "—"}
                   </dd>
                 </div>
                 <div>
-                  <dt>Yaw</dt>
+                  <dt>Hướng</dt>
                   <dd>{num(t?.imu?.orientation?.[2], 1, "°")}</dd>
                 </div>
               </dl>
@@ -92,10 +94,10 @@ export default function Dashboard() {
             <div className="subcard">
               <h3>
                 <Gauge size={16} />
-                Encoder · 4 wheels
+                Encoder · 4 bánh
               </h3>
               <DataTable
-                columns={["Wheel", "RPM", "m/s"]}
+                columns={["Bánh", "RPM", "m/s"]}
                 rows={
                   t?.wheels.map((w) => [
                     w.wheel,
@@ -120,7 +122,10 @@ export default function Dashboard() {
             </div>
           </div>
         </Card>
-        <EventList />
+        <Card title="Kết quả gần đây" action={<Link to="/ai-monitoring#notification-history">Tất cả thông báo</Link>}>
+          {latest.items.length ? <NotificationRows items={latest.items.slice(0, 5)} />
+            : <Empty title={loading ? "Đang tải…" : "Chưa có gì"} detail="Kết quả các lần di chuyển sẽ hiện ở đây." loading={loading} />}
+        </Card>
       </div>
     </div>
   );

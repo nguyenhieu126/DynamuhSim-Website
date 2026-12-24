@@ -1,210 +1,145 @@
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  Bot,
-  Compass,
-  Gamepad2,
-  Gauge,
-  RotateCcw,
-  RotateCw,
-} from "lucide-react";
-import { useState } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw, RotateCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { useManualControl, type Direction } from "../hooks/useManualControl";
 import { CameraViewer } from "../components/camera/CameraViewer";
-import { WheelTable } from "../components/robot/RobotSummary";
-import { Badge, Button, Card, Notice, num } from "../components/common/UI";
+import { Button, num } from "../components/common/UI";
+import { readableReason } from "../services/controlMessages";
+
+// Same places as on the keyboard: Q W E above A S D.
 const keys = [
-  ["q", "Rotate Left", RotateCcw],
-  ["w", "Forward", ArrowUp],
-  ["e", "Rotate Right", RotateCw],
-  ["a", "Left", ArrowLeft],
-  ["d", "Right", ArrowRight],
-  ["s", "Backward", ArrowDown],
+  ["q", "Xoay trái", RotateCcw],
+  ["w", "Tiến", ArrowUp],
+  ["e", "Xoay phải", RotateCw],
+  ["a", "Sang trái", ArrowLeft],
+  ["s", "Lùi", ArrowDown],
+  ["d", "Sang phải", ArrowRight],
 ] as const;
-export default function ManualControl() {
-  const [speed, setSpeed] = useState(100);
-  const { active, press, release, enabled } = useManualControl(speed);
-  const {
-    mode,
-    canOperate,
-    owner,
-    selectedDriveMode,
-    selectDriveMode,
-    claim,
-    claimInProgress,
-    command,
-    telemetry: t,
-    snapshot,
-    requestStop,
-  } = useRobot();
-  const ownsManual = owner === "manual";
-  const manualSelected = selectedDriveMode === "manual";
-  const canAdjustSpeed = canOperate && manualSelected;
-  const liveReady = snapshot?.status.controlVerified === true;
-  const ownedElsewhere = mode === "live" && snapshot?.status.ownership != null && owner !== snapshot.status.ownership;
-  const canAcquire = canOperate && manualSelected && !claimInProgress && owner === null &&
-    !ownedElsewhere;
-  const canRelease = canOperate && ownsManual;
-  const controlBadge = !canOperate ? "Operator role required" : claimInProgress ? "Acquiring control" :
-    enabled ? "Manual control acquired" : ownsManual ? "Awaiting robot confirmation" :
-    canAcquire && (mode === "demo" || liveReady) ? "Ready to acquire" : "Robot not ready";
+const presets = [25, 50, 75, 100];
+/** The motors have no acceleration ramp, so every new driving session starts slow. */
+const START_SPEED = 25;
+/** Below this the motor controller lifts sideways and rotation to its own minimum speed. */
+const MOTOR_MINIMUM_PERCENT = 40;
+
+function Readouts() {
+  const { telemetry: t, snapshot } = useRobot();
+  const groups: [string, [string, string][]][] = [
+    ["Vận tốc", [
+      ["Tiến / lùi", num(t?.velocity?.vx, 2, "m/s")],
+      ["Đi ngang", num(t?.velocity?.vy, 2, "m/s")],
+      ["Xoay", num(t?.velocity?.wz, 2, "rad/s")],
+    ]],
+    ["Bánh xe", (["FL", "FR", "RL", "RR"] as const).map(wheel =>
+      [wheel, num(t?.wheels.find(item => item.wheel === wheel)?.rpm, 0, "rpm")])],
+    ["Robot", [
+      ["Hướng", num(t?.imu?.orientation?.[2], 0, "°")],
+      ["Vật cản", num(t?.lidar?.nearest, 2, "m")],
+      ["Jetson", num(snapshot?.status.temperature, 0, "°C")],
+    ]],
+  ];
   return (
-    <div className="page-stack">
-      {!canOperate && <Notice>An Admin or Operator role is required to control the robot.</Notice>}
-      <div className="grid manual-grid">
-        <div className="page-stack">
-          <CameraViewer variant="manual" />
-          <div className="grid velocity-wheels">
-            <Card title="Current Velocity" icon={Gauge}>
-              <div className="velocity-list">
-                {(["vx", "vy", "wz"] as const).map((k, i) => (
-                  <div key={k}>
-                    <i>{["vₓ", "vᵧ", "ω (yaw)"][i]}</i>
-                    <strong className="mono">
-                      {num(mode === "demo" ? command[k] : t?.velocity?.[k], 2)}{" "}
-                      <small>{i === 2 ? "rad/s" : "m/s"}</small>
-                    </strong>
-                  </div>
-                ))}
-              </div>
-            </Card>
-            <Card title="Motor / Wheel Status" icon={Gauge}>
-              <WheelTable />
-            </Card>
-          </div>
-        </div>
-        <div className="page-stack">
-          <Card
-            title="Drive Control"
-            icon={Gamepad2}
-            action={<Badge tone={enabled ? "green" : "purple"}>{controlBadge}</Badge>}
-          >
-            <div className="control-authorization">
-              <span role="status">
-                {!manualSelected ? "Select Manual to request drive control." :
-                  claimInProgress ? "Waiting for the robot to accept your request." :
-                  enabled ? "Hold a drive button or key to move." :
-                  ownsManual ? "Waiting for fresh control status from Jetson." :
-                  ownedElsewhere ? "Control is already held." :
-                  canAcquire && (mode === "demo" || liveReady) ? "Manual selected. Acquire control to enable driving." :
-                  snapshot?.control?.reason ?? "Live movement disabled"}
-              </span>
-              {canOperate && !manualSelected ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => selectDriveMode?.("manual")}
-                >
-                  Switch to Manual
-                </Button>
-              ) : null}
-              <Button
-                variant="primary"
-                disabled={!canAcquire && !canRelease}
-                onClick={() => void claim(ownsManual ? null : "manual")}
-              >
-                {ownsManual ? "Release control" : claimInProgress ? "Acquiring…" :
-                  mode === "demo" ? "Enable demo control" : "Acquire live manual control"}
-              </Button>
-            </div>
-            <div className="dpad" aria-label="Mecanum drive controls">
-              {keys.map(([key, label, Icon]) => (
-                <button
-                  key={key}
-                  className={`drive-key key-${key} ${active === key ? "held" : ""}`}
-                  disabled={!enabled}
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    press(key as Direction);
-                  }}
-                  onPointerUp={release}
-                  onPointerCancel={release}
-                  onKeyDown={(e) => {
-                    if ((e.key === " " || e.key === "Enter") && !e.repeat) {
-                      e.preventDefault();
-                      press(key);
-                    }
-                  }}
-                  onKeyUp={(e) => {
-                    if (e.key === " " || e.key === "Enter") release();
-                  }}
-                  onBlur={release}
-                >
-                  <Icon size={28} />
-                  <span>{label}</span>
-                  <kbd>({key.toUpperCase()})</kbd>
-                </button>
-              ))}
-              <button
-                className="dpad-center"
-                aria-label="Request STOP"
-                onClick={() => void requestStop()}
-              >
-                <Bot size={35} />
-              </button>
-            </div>
-            <div className="keyboard-hint">
-              <strong>Keyboard Hint</strong>
-              <p>
-                <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> Move ·{" "}
-                <kbd>Q</kbd> <kbd>E</kbd> Rotate
-              </p>
-              <span className="small muted">
-                Hold to move. Release to stop. One direction at a time.
-              </span>
-            </div>
-            <div className="speed-control">
-              <label htmlFor="speed">
-                <Gauge size={18} /> Speed{" "}
-                <strong className="mono">{speed}%</strong>
-              </label>
-              <input
-                id="speed"
-                type="range"
-                min="0"
-                max="100"
-                value={speed}
-                disabled={!canAdjustSpeed}
-                onChange={(e) => setSpeed(e.currentTarget.valueAsNumber)}
-              />
-              <div className="speed-presets">
-                {[25, 50, 60, 75, 100].map((v) => (
-                  <Button
-                    key={v}
-                    disabled={!canAdjustSpeed}
-                    variant={v === speed ? "primary" : "secondary"}
-                    onClick={() => setSpeed(v)}
-                  >
-                    {v}%
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </Card>
-          <Card title="Telemetry" icon={Compass}>
-            <div className="grid grid-four mini-metrics">
-              <div>
-                IMU yaw<strong>{num(t?.imu?.orientation?.[2], 1, "°")}</strong>
-              </div>
-              <div>
-                Accel |a|
-                <strong>
-                  {num(t?.imu ? Math.hypot(...t.imu.acceleration) : null, 2, "m/s²")}
-                </strong>
-              </div>
-              <div>
-                LiDAR<strong>{num(t?.lidar?.rate, 1, "Hz")}</strong>
-              </div>
-              <div>
-                Jetson temp
-                <strong>{num(snapshot?.status.temperature, 1, "°C")}</strong>
-              </div>
-            </div>
-          </Card>
-        </div>
+    <div className="readouts">
+      {groups.map(([name, values]) => (
+        <section key={name} aria-label={name}>
+          <h2>{name}</h2>
+          <dl>{values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export default function ManualControl() {
+  const [speed, setSpeed] = useState(START_SPEED);
+  const { active, press, release, enabled } = useManualControl(speed);
+  const { canOperate, owner, controlState, link, snapshot, takeControl, releaseControl } = useRobot();
+  // Whenever control ends, the next start is slow again, also after an automatic reconnect.
+  useEffect(() => {
+    if (owner === "manual") return () => setSpeed(START_SPEED);
+  }, [owner]);
+  const ready = snapshot?.status.controlVerified === true;
+  const elsewhere = !owner && snapshot?.status.ownership === "manual";
+  const navigating = owner === "autonomous" || (!owner && snapshot?.status.ownership === "autonomous");
+  const driving = owner === "manual";
+  const waiting = controlState === "acquiring" || controlState === "recovering";
+  const limit = snapshot?.control?.limits?.[0];
+
+  const status = !canOperate ? "Chỉ tài khoản Quản trị viên và Người vận hành được lái."
+    : controlState === "recovering" ? "Mất kết nối nên robot đã dừng. Đang kết nối lại…"
+    : controlState === "acquiring" ? "Đang chờ robot trả lời…"
+    : driving ? (enabled ? "Giữ phím để chạy, thả ra là dừng." : link === "CONNECTED" ? "Đang chờ robot xác nhận…" : "Đang chờ dữ liệu mới…")
+    : elsewhere ? "Người khác đang lái."
+    : navigating ? "Nhận quyền lái sẽ dừng hành trình tự động đang chạy."
+    : ready ? "Robot sẵn sàng." : readableReason(snapshot?.control?.reason ?? snapshot?.bridge?.error);
+
+  return (
+    <div className="drive-layout">
+      <div className="drive-main">
+        <CameraViewer variant="manual" />
+        <Readouts />
       </div>
+      <section className={`drive-panel ${driving ? "driving" : ""}`} aria-label="Lái robot">
+        <div className="drive-authority">
+          <h2>{driving ? "Bạn đang có quyền lái" : waiting ? "Chờ một chút" : "Lái robot"}</h2>
+          <p role="status">{status}</p>
+          {driving ? (
+            <Button onClick={releaseControl}>Trả quyền lái</Button>
+          ) : (
+            <Button variant="primary" disabled={!canOperate || waiting || elsewhere || !ready} onClick={() => void takeControl("manual")}>
+              {controlState === "acquiring" ? "Đang nhận quyền…" : controlState === "recovering" ? "Đang kết nối lại…" : "Nhận quyền lái"}
+            </Button>
+          )}
+        </div>
+        <div className="drive-keys" aria-label="Phím lái">
+          {keys.map(([key, label, Icon]) => (
+            <button
+              key={key}
+              type="button"
+              aria-label={`${label} (${key.toUpperCase()})`}
+              className={`drive-key ${active === key ? "held" : ""}`}
+              disabled={!enabled}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                press(key as Direction);
+              }}
+              onPointerUp={release}
+              onPointerCancel={release}
+              onContextMenu={(e) => e.preventDefault()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.repeat) {
+                  e.preventDefault();
+                  press(key);
+                }
+              }}
+              onKeyUp={(e) => {
+                if (e.key === "Enter") release();
+              }}
+              onBlur={release}
+            >
+              <kbd>{key.toUpperCase()}</kbd>
+              <Icon size={26} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+        <p className="drive-hint"><kbd>Space</kbd> dừng robot và trả quyền lái.</p>
+        <div className="drive-speed">
+          <label htmlFor="speed">Giới hạn tốc độ</label>
+          <output htmlFor="speed">{speed}%{limit ? ` · ${(limit * speed / 100).toFixed(2)} m/s` : ""}</output>
+          <input id="speed" type="range" min="5" max="100" step="5" value={speed} disabled={!canOperate}
+            onChange={(e) => setSpeed(e.currentTarget.valueAsNumber)} />
+          <div className="drive-presets">
+            {presets.map((value) => (
+              <button key={value} type="button" aria-pressed={value === speed} disabled={!canOperate} onClick={() => setSpeed(value)}>
+                {value}%
+              </button>
+            ))}
+          </div>
+          {speed < MOTOR_MINIMUM_PERCENT && (
+            <p>Ở mức này, đi ngang và xoay chạy theo tốc độ tối thiểu của motor nên nhanh hơn tiến / lùi.</p>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

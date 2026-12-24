@@ -5,13 +5,13 @@ export function LidarView({ compact = false }: { compact?: boolean }) {
   const { telemetry, mode } = useRobot();
   const id = useId();
   const scan = telemetry?.lidar;
-  if (!scan) return <Empty title="LiDAR unavailable" />;
+  if (!scan) return <Empty title="Chưa có dữ liệu LiDAR" />;
   return (
     <div className={`lidar-view ${compact ? "compact" : ""}`}>
       <svg
         viewBox="0 0 320 270"
         role="img"
-        aria-label={`${mode === "demo" ? "Simulated" : "Measured"} LiDAR scan in meters`}
+        aria-label={`Quét LiDAR ${mode === "demo" ? "mô phỏng" : "thực tế"}, đơn vị mét`}
       >
         <defs>
           <radialGradient id={id}>

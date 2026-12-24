@@ -2,9 +2,23 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { useRobot } from "./RobotContext";
 import { useAuth } from "./AuthContext";
 import {
-  collectNewNotifications, fetchNotifications, parseNotificationList, readNotification, NotificationAccountMismatch,
+  collectNewNotifications, fetchNotifications, parseNotificationList, readNotification, NotificationAccountMismatch, toastTypes,
   type NotificationItem, type NotificationList,
 } from "../services/notifications";
+import { errorText } from "../services/vietnamese";
+import { clearToasts, showToastOnce } from "../services/toasts";
+
+/** The backend pushes a list on every change and at least every 30 s. */
+const STREAM_TIMEOUT_MS = 45000;
+const UNAVAILABLE = "Chưa tải được thông báo. Hãy thử lại.";
+const toneOf = { SUCCESS: "success", INFO: "info", WARNING: "warning", ERROR: "error", CRITICAL: "error" } as const;
+
+function announce(item: NotificationItem) {
+  if (!toastTypes.has(item.type)) return;
+  const navigation = item.type === "GOAL_REACHED" || item.type === "NAVIGATION_FAILED";
+  // The tab that sent the goal has already said so; other tabs and operators learn it here.
+  showToastOnce({ key: navigation ? "navigation" : `notification:${item.type}`, tone: toneOf[item.severity], title: item.title, detail: item.message });
+}
 
 const emptyList: NotificationList = { user_id: "", items: [], total: 0, unread_count: 0 };
 
@@ -13,7 +27,6 @@ function useNotificationStore() {
   const { user } = useAuth();
   const userId = user?.id ?? "";
   const [latest, setLatest] = useState(emptyList);
-  const [toasts, setToasts] = useState<NotificationItem[]>([]);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -28,20 +41,13 @@ function useNotificationStore() {
   const cursor = useRef<ReturnType<typeof collectNewNotifications>["cursor"] | null>(null);
   const mutation = useRef(false);
   const mounted = useRef(false);
-  const timers = useRef(new Map<string, number>());
-  const dismiss = useCallback((id: string) => {
-    window.clearTimeout(timers.current.get(id));
-    timers.current.delete(id);
-    setToasts(old => old.filter(item => item.id !== id));
-  }, []);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       window.clearTimeout(streamTimeout.current);
-      for (const timer of timers.current.values()) window.clearTimeout(timer);
-      timers.current.clear();
+      clearToasts();
     };
   }, []);
 
@@ -51,11 +57,9 @@ function useNotificationStore() {
     setAccountMismatch(true);
     latestRef.current = emptyList;
     setLatest(emptyList);
-    setToasts([]);
-    for (const timer of timers.current.values()) window.clearTimeout(timer);
-    timers.current.clear();
+    clearToasts();
     setLoading(true);
-    setError("The notification account changed. Refreshing your session.");
+    setError("Tài khoản đã thay đổi. Đang tải lại phiên.");
     window.dispatchEvent(new Event("pbl6:unauthorized"));
   }, []);
 
@@ -77,19 +81,12 @@ function useNotificationStore() {
     if (serialized === signature.current) return;
     const result = collectNewNotifications(cursor.current, list.items);
     cursor.current = result.cursor;
-    if (result.newItems.length) {
-      setToasts(old => [...result.newItems, ...old]);
-      for (const item of result.newItems) {
-        if (item.severity !== "ERROR" && item.severity !== "CRITICAL") {
-          timers.current.set(item.id, window.setTimeout(() => dismiss(item.id), 5000));
-        }
-      }
-    }
+    for (const item of result.newItems) announce(item);
     signature.current = serialized;
     latestRef.current = list;
     setLatest(list);
     setRevision(old => old + 1);
-  }, [dismiss, invalidateAccount, userId]);
+  }, [invalidateAccount, userId]);
 
   const stream = snapshot?.notifications;
   useEffect(() => {
@@ -101,7 +98,7 @@ function useNotificationStore() {
     }
     setStreamAlive(true);
     window.clearTimeout(streamTimeout.current);
-    streamTimeout.current = window.setTimeout(() => setStreamAlive(false), 5000);
+    streamTimeout.current = window.setTimeout(() => setStreamAlive(false), STREAM_TIMEOUT_MS);
     if (!mutation.current) accept(list);
   }, [stream, accept, invalidateAccount, userId]);
 
@@ -124,7 +121,7 @@ function useNotificationStore() {
             return;
           }
           setLoading(false);
-          setError(String(failure instanceof Error ? failure.message : failure));
+          setError(errorText(failure, UNAVAILABLE));
         }
       } finally {
         inFlight = false;
@@ -157,7 +154,7 @@ function useNotificationStore() {
       return true;
     } catch (failure) {
       if (failure instanceof NotificationAccountMismatch) invalidateAccount();
-      else if (mounted.current) setError(failure instanceof Error ? failure.message : String(failure));
+      else if (mounted.current) setError(errorText(failure, UNAVAILABLE));
       return false;
     } finally {
       mutation.current = false;
@@ -165,7 +162,7 @@ function useNotificationStore() {
     }
   }, [accept, invalidateAccount, userId]);
 
-  return { latest, toasts, dismiss, revision, error, loading, busy, markRead, accountMismatch, invalidateAccount };
+  return { latest, revision, error, loading, busy, markRead, accountMismatch, invalidateAccount };
 }
 
 const NotificationContext = createContext<ReturnType<typeof useNotificationStore> | null>(null);

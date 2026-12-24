@@ -8,148 +8,168 @@ import {
   type ReactNode,
 } from "react";
 import { useAuth } from "./AuthContext";
-import { operatorControl } from "../services/control";
-import { demoProvider, liveProvider } from "../services/providers";
+import { ControlError, operatorControl } from "../services/control";
+import { describeControlProblem, navigationFailure } from "../services/controlMessages";
+import { liveProvider } from "../services/providers";
+import { dismissToast, showToast } from "../services/toasts";
 import type {
   ChartSample,
   DataMode,
   LinkState,
   Ownership,
+  RobotPose,
   RobotState,
   RobotVelocity,
   Snapshot,
 } from "../types/robot";
 
-const zero: RobotVelocity = { vx: 0, vy: 0, wz: 0 };
+/** idle -> acquiring -> active; a dropped link goes through recovering back to active or idle. */
+export type ControlState = "idle" | "acquiring" | "active" | "recovering";
+
+const mode: DataMode = "live";
+const TELEMETRY_STALE_MS = 5000;
+/** A robot left in manual mode by a tab nobody looks at is handed back after this long. */
+const HIDDEN_RELEASE_MS = 120000;
+const RECOVERY_DELAYS_MS = [300, 700, 1500, 3000, 4000];
+const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
+
 function useRobotStore() {
   const { user, can } = useAuth();
   const canOperate = can("operate_robot");
-  const [mode, setModeState] = useState<DataMode>("live");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [connection, setConnection] = useState<RobotState>("CONNECTING");
   const [link, setLink] = useState<LinkState>("CONNECTING");
   const [error, setError] = useState("");
-  const [controlError, setControlError] = useState("");
-  const [owner, setOwner] = useState<Ownership>(null);
-  const [selectedDriveMode, setSelectedDriveMode] = useState<Ownership>(null);
-  const [authenticated, setAuthenticated] = useState(false);
-  const modeRef = useRef(mode);
-  modeRef.current = mode;
-  const claimAt = useRef(0);
-  const claimGeneration = useRef(0);
-  const claimPending = useRef(false);
-  const [claimInProgress, setClaimInProgress] = useState(false);
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
-  const [command, setCommand] = useState(zero);
-  const commandRef = useRef(zero);
-  const [stopMessage, setStopMessage] = useState("");
+  const [owner, setOwnerState] = useState<Ownership>(null);
+  const [controlState, setControlState] = useState<ControlState>("idle");
   const [stopPending, setStopPending] = useState(false);
   const [history, setHistory] = useState<ChartSample[]>([]);
+  const ownerRef = useRef<Ownership>(null);
+  const claimedAt = useRef(0);
+  const mismatch = useRef({ count: 0, frame: "" });
   const lastReceipt = useRef(0);
-  const lastHeartbeat = useRef(0);
-  const halt = useCallback(() => {
-    claimGeneration.current++;
-    operatorControl.release();
-    if (modeRef.current === "live") setOwner(null);
-    commandRef.current = zero;
-    setCommand(zero);
+  /** Changes with every operator decision, so an older attempt can never override a newer one. */
+  const intent = useRef(0);
+  const loseRef = useRef<(problem: unknown) => void>(() => {});
+
+  const setOwner = useCallback((next: Ownership) => {
+    ownerRef.current = next;
+    setOwnerState(next);
   }, []);
-  const showNavigationEnd = useCallback((result?: string | null) => {
-    if (result && !result.toLowerCase().startsWith("succeeded")) {
-      setControlError(`Navigation ended: ${result}`);
+
+  /** Give up control now. Any running attempt to take it back ends too. */
+  const halt = useCallback(() => {
+    intent.current++;
+    void operatorControl.release();
+    setOwner(null);
+    setControlState("idle");
+  }, [setOwner]);
+
+  const announceEnd = useCallback((result?: string | null) => {
+    const text = (result ?? "").toLowerCase();
+    if (text.startsWith("cancel")) showToast({ key: "navigation", tone: "info", title: "Đã hủy hành trình" });
+    else if (!text || text.startsWith("succeeded")) showToast({ key: "navigation", tone: "success", title: "Robot đã đến mục tiêu" });
+    else showToast({ key: "navigation", tone: "error", title: "Robot không tới được mục tiêu", detail: navigationFailure(result) });
+  }, []);
+
+  /** One attempt. Resolves to false when the operator changed their mind meanwhile. */
+  const acquire = useCallback(async (source: Exclude<Ownership, null>, token: number) => {
+    const granted = await operatorControl.claim(source, problem => loseRef.current(problem), end => {
+      halt();
+      announceEnd(end.navigationResult);
+    });
+    if (!granted || token !== intent.current) {
+      if (granted) void operatorControl.release();
+      return false;
+    }
+    claimedAt.current = Date.now();
+    mismatch.current = { count: 0, frame: "" };
+    setOwner(source);
+    setControlState("active");
+    return true;
+  }, [announceEnd, halt, setOwner]);
+
+  /** Take manual control back after a hiccup. Speed stays zero until a drive key is pressed again. */
+  const recover = useCallback(async () => {
+    const token = intent.current;
+    setControlState("recovering");
+    showToast({ key: "control", tone: "warning", title: "Mất kết nối, robot đã dừng", detail: "Đang lấy lại quyền lái…" });
+    let problem: unknown;
+    for (const delay of RECOVERY_DELAYS_MS) {
+      await wait(delay);
+      if (token !== intent.current) return;
+      try {
+        if (await acquire("manual", token)) {
+          showToast({ key: "control", tone: "success", title: "Đã lấy lại quyền lái", detail: "Bấm lại phím lái để chạy tiếp." });
+        }
+        return;
+      } catch (failure) {
+        problem = failure;
+        if (!describeControlProblem(failure).retry) break;
+      }
+    }
+    if (token !== intent.current) return;
+    halt();
+    const { title, detail } = describeControlProblem(problem);
+    showToast({ key: "control", tone: "error", title, detail: `${detail} Bạn không còn quyền lái.` });
+  }, [acquire, halt]);
+
+  const lose = useCallback((problem: unknown) => {
+    const source = ownerRef.current;
+    if (!source) return;
+    halt();
+    const { title, detail, retry } = describeControlProblem(problem);
+    console.warn("Control ended:", problem);
+    if (source === "manual" && retry) { void recover(); return; }
+    showToast({
+      key: source === "autonomous" ? "navigation" : "control", tone: "warning", title,
+      detail: source === "autonomous" && retry ? "Robot đã dừng. Bấm Đi tới để tiếp tục." : detail,
+    });
+  }, [halt, recover]);
+  loseRef.current = lose;
+
+  useEffect(() => { halt(); }, [canOperate, user?.id, halt]);
+  // The provider unmounts on sign-out: never leave a run behind.
+  useEffect(() => () => { intent.current++; void operatorControl.release(); }, []);
+
+  /** Telemetry is only the second opinion on ownership; heartbeats are the first. A single frame
+   *  may predate the claim or repeat an old poll, so two new frames have to agree. */
+  const checkOwnership = useCallback((next: Snapshot) => {
+    const source = ownerRef.current;
+    if (!source) return;
+    const wrong = !next.status.controlVerified || next.status.ownership !== source;
+    if (!wrong) { mismatch.current = { count: 0, frame: "" }; return; }
+    const backendClaim = operatorControl.claimedAt();
+    const current = backendClaim !== null ? Date.parse(next.timestamp) > backendClaim + 100 : Date.now() - claimedAt.current > 1500;
+    if (!current || next.bridge?.link === "DEGRADED" || next.timestamp === mismatch.current.frame) return;
+    mismatch.current = { count: mismatch.current.count + 1, frame: next.timestamp };
+    if (mismatch.current.count < 2) return;
+    if (source === "autonomous" && next.control?.reason?.startsWith("Navigation finished")) {
+      halt();
+      announceEnd(next.telemetry?.navigation.result);
       return;
     }
-    setControlError("");
-    setStopMessage(result
-      ? "Goal reached. Re-acquire Autonomous to send another goal."
-      : "Autonomous run ended; re-acquire Autonomous to send another goal.");
-  }, []);
+    const blocked = Object.entries(next.sensors ?? {})
+      .filter(([name, sensor]) => ["diagnostics", "imu", "encoders"].includes(name) && !sensor.valid)
+      .map(([name, sensor]) => `${name}: ${sensor.reason}`).join("; ");
+    lose(new ControlError(423, blocked ? `Control not ready: ${blocked}` : next.control?.reason ?? ""));
+  }, [announceEnd, halt, lose]);
+
   const stopMove = useCallback(() => {
-    commandRef.current = zero;
-    setCommand(zero);
-    if (modeRef.current === "live" && ownerRef.current === "manual") {
-      void operatorControl.stopMotion().catch((e) => {
-        halt();
-        if (String(e).includes("401")) setAuthenticated(false);
-        setControlError(String(e));
-      });
-    }
+    if (ownerRef.current !== "manual") return;
+    void operatorControl.stopMotion().catch(problem => loseRef.current(problem));
   }, []);
-  useEffect(() => {
-    halt();
-    setOwner(null);
-    setSelectedDriveMode(null);
-    setAuthenticated(false);
-    setControlError("");
-  }, [canOperate, user?.id, halt]);
-  const setMode = useCallback(
-    (m: DataMode) => {
-      if (m !== "live") return;
-      halt();
-      setOwner(null);
-      setSnapshot(null);
-      setHistory([]);
-      setConnection("CONNECTING");
-      setError("");
-      setControlError("");
-      setStopMessage("");
-      setModeState(m);
-    },
-    [halt],
-  );
+
   useEffect(() => {
     setConnection("CONNECTING");
-    const provider = mode === "demo" ? demoProvider : liveProvider;
-    const dispose = provider.subscribe(
-      (data) => {
+    const dispose = liveProvider.subscribe(
+      (next) => {
         lastReceipt.current = Date.now();
-        let next = data;
-        if (mode === "demo" && next.telemetry) {
-          const v = commandRef.current;
-          // Mecanum inverse kinematics: r=0.048 m, half-length + half-width=0.31 m.
-          const { vx, vy, wz } = v;
-          const speeds = [
-            vx - vy - 0.31 * wz,
-            vx + vy + 0.31 * wz,
-            vx + vy - 0.31 * wz,
-            vx - vy + 0.31 * wz,
-          ];
-          next = {
-            ...next,
-            status: { ...next.status, moving: !!(vx || vy || wz) },
-            telemetry: {
-              ...next.telemetry,
-              velocity: v,
-              commanded: v,
-              wheels: next.telemetry.wheels.map((w, i) => ({
-                ...w,
-                velocity: speeds[i],
-                rpm: ((speeds[i] / 0.048) * 60) / (2 * Math.PI),
-              })),
-            },
-          };
-        }
         setSnapshot(next);
         setError(next.bridge?.error || "");
-        setConnection(mode === "demo" ? "DEMO" : next.status.state);
-        if (mode === "live" && ownerRef.current && (!next.status.controlVerified || (next.status.ownership !== ownerRef.current && Date.now()-claimAt.current > 500))) {
-          const failures = Object.entries(next.sensors ?? {})
-            .filter(([name, sensor]) => ["diagnostics", "imu", "encoders"].includes(name) && !sensor.valid)
-            .map(([name, sensor]) => `${name}: ${sensor.reason}`);
-          const reason = failures.join("; ") || next.bridge?.error || next.control?.reason || "Control ownership lost.";
-          if (ownerRef.current === "autonomous" && !failures.length && next.control?.reason?.startsWith("Navigation finished")) {
-            showNavigationEnd(next.telemetry?.navigation.result);
-          } else {
-            setControlError(reason);
-          }
-          halt();
-        }
-        if (next.source === "unavailable") {
-          halt();
-          setOwner(null);
-          setHistory([]);
-        }
+        setConnection(next.status.state);
+        checkOwnership(next);
+        if (next.source === "unavailable") setHistory([]);
         const t = next.telemetry;
         if (t)
           setHistory((old) =>
@@ -178,156 +198,156 @@ function useRobotStore() {
           );
       },
       (message) => {
-        halt();
-        setOwner(null);
+        // The display link and the control link are separate. Stop moving without a picture of the
+        // robot, but keep control: heartbeats report on their own when it is really gone.
+        stopMove();
         setError(message);
-        setSnapshot(null);
-        setHistory([]);
-        setConnection("OFFLINE");
+        if (!lastReceipt.current) setConnection("OFFLINE");
       },
       setLink,
     );
     const freshness = window.setInterval(() => {
-      if (
-        mode === "live" &&
-        lastReceipt.current &&
-        Date.now() - lastReceipt.current > 5000
-      ) {
-        halt();
-        setOwner(null);
+      if (lastReceipt.current && Date.now() - lastReceipt.current > TELEMETRY_STALE_MS) {
+        lastReceipt.current = 0;
+        loseRef.current(new ControlError(503));
         setSnapshot(null);
         setHistory([]);
         setConnection("OFFLINE");
         setLink("OFFLINE");
-        setError("Telemetry stale (>5 s). Live values unavailable.");
       }
     }, 1000);
     return () => {
       dispose();
       window.clearInterval(freshness);
     };
-  }, [mode, halt, showNavigationEnd]);
+  }, [checkOwnership, stopMove]);
+
   useEffect(() => {
-    const haltManualOnly = () => {
-      if (ownerRef.current === "manual") halt();
+    let hiddenTimer: number | undefined;
+    // Leaving the window stops the robot; it no longer costs you control.
+    const visibility = () => {
+      window.clearTimeout(hiddenTimer);
+      if (!document.hidden) return;
+      stopMove();
+      hiddenTimer = window.setTimeout(() => {
+        if (ownerRef.current !== "manual") return;
+        halt();
+        showToast({ key: "control", tone: "info", title: "Đã trả quyền lái", detail: "Trang này chạy nền quá 2 phút." });
+      }, HIDDEN_RELEASE_MS);
     };
-    const stopOnHidden = () => {
-      if (document.hidden && ownerRef.current === "manual") halt();
-    };
-    window.addEventListener("blur", haltManualOnly);
+    window.addEventListener("blur", stopMove);
     window.addEventListener("pagehide", halt);
-    document.addEventListener("visibilitychange", stopOnHidden);
-    const watchdog = window.setInterval(() => {
-      if (modeRef.current === "demo" && Date.now() - lastHeartbeat.current > 500) halt();
-    }, 100);
+    document.addEventListener("visibilitychange", visibility);
     return () => {
-      window.removeEventListener("blur", haltManualOnly);
+      window.clearTimeout(hiddenTimer);
+      window.removeEventListener("blur", stopMove);
       window.removeEventListener("pagehide", halt);
-      document.removeEventListener("visibilitychange", stopOnHidden);
-      window.clearInterval(watchdog);
+      document.removeEventListener("visibilitychange", visibility);
     };
+  }, [halt, stopMove]);
+
+  const move = useCallback((velocity: RobotVelocity) => {
+    if (!canOperate || ownerRef.current !== "manual" || document.hidden) return;
+    void operatorControl.move(velocity).catch(problem => loseRef.current(problem));
+  }, [canOperate]);
+
+  const takeControl = useCallback(async (source: Exclude<Ownership, null>) => {
+    if (!canOperate) return false;
+    halt();
+    const token = intent.current;
+    setControlState("acquiring");
+    try {
+      const granted = await acquire(source, token);
+      if (granted) dismissToast("control");
+      return granted;
+    } catch (problem) {
+      if (token !== intent.current) return false;
+      halt();
+      console.warn("Control refused:", problem);
+      const { title, detail, retry, dropped } = describeControlProblem(problem);
+      showToast({
+        key: "control", tone: "warning",
+        title: dropped ? "Chưa nhận được quyền điều khiển" : title,
+        detail: dropped ? "Máy chủ hoặc robot chưa trả lời. Hãy thử lại." : detail,
+        action: retry ? { label: "Thử lại", run: () => void takeControlRef.current(source) } : undefined,
+      });
+      return false;
+    }
+  }, [acquire, canOperate, halt]);
+  const takeControlRef = useRef(takeControl);
+  takeControlRef.current = takeControl;
+
+  const releaseControl = useCallback(() => {
+    halt();
+    dismissToast("control");
   }, [halt]);
-  const move = (velocity: RobotVelocity) => {
-    if (!canOperate) return;
-    if (owner !== "manual" || document.hidden) return;
-    if (mode === "live") {
-      if (!authenticated || !snapshot?.status.controlVerified) return;
-      lastHeartbeat.current = Date.now();
-      setStopMessage((prev) => (prev ? "" : prev));
-      void operatorControl.move(velocity).catch(e => { halt(); if (String(e).includes("401")) setAuthenticated(false); setControlError(String(e)); });
-      return;
-    }
-    lastHeartbeat.current = Date.now();
-    setStopMessage((prev) => (prev ? "" : prev));
-    commandRef.current = velocity;
-    setCommand(velocity);
-  };
-  const selectDriveMode = (next: Exclude<Ownership, null>) => {
-    if (!canOperate || next === selectedDriveMode) return;
-    halt();
-    setControlError("");
-    setStopMessage("");
-    setSelectedDriveMode(next);
-  };
-  const claim = async (next: Ownership) => {
-    if (next && next !== selectedDriveMode) return;
-    if (claimPending.current) return;
-    halt();
-    setStopMessage("");
-    if (!canOperate) { setOwner(null); return; }
-    if (mode === "demo") { setOwner(next); return; }
-    if (!next) return;
-    const generation = claimGeneration.current;
-    claimPending.current = true;
-    setClaimInProgress(true);
+
+  /** One action: take autonomous control when needed, then send the goal. */
+  const navigateTo = useCallback(async (goal: RobotPose) => {
+    if (ownerRef.current !== "autonomous" && !(await takeControlRef.current("autonomous"))) return false;
+    const token = intent.current;
     try {
-      if (!authenticated) await operatorControl.authenticate();
-      if (generation !== claimGeneration.current) return;
-      setAuthenticated(true);
-      setControlError("");
-      if (await operatorControl.claim(next, error => {
-        halt();
-        const msg = String(error);
-        if (msg.includes("401")) setAuthenticated(false);
-        setControlError(msg);
-      }, end => {
-        halt();
-        showNavigationEnd(end.navigationResult);
-      })) {
-        if (generation !== claimGeneration.current) { operatorControl.release(); return; }
-        claimAt.current=Date.now(); setOwner(next);
-      }
-    } catch (e) {
-      setAuthenticated(false); setControlError(String(e));
-    } finally {
-      claimPending.current = false;
-      setClaimInProgress(false);
+      await operatorControl.goal(goal);
+      showToast({ key: "navigation", tone: "info", title: "Đã gửi mục tiêu", detail: `x ${goal.x.toFixed(2)} m, y ${goal.y.toFixed(2)} m` });
+      return true;
+    } catch (problem) {
+      if (token !== intent.current) return false; // Already ended and announced.
+      halt();
+      const { title, detail, dropped } = describeControlProblem(problem);
+      showToast({ key: "navigation", tone: "error", title: dropped ? "Chưa gửi được mục tiêu" : title, detail });
+      return false;
     }
-  };
-  const requestStop = async () => {
+  }, [halt]);
+
+  /** Releasing control is a STOP on the robot, so this works even when navigation itself is broken. */
+  const cancelNavigation = useCallback(() => {
+    if (ownerRef.current !== "autonomous") return;
     halt();
-    setOwner(null);
-    setSelectedDriveMode(null);
+    showToast({ key: "navigation", tone: "info", title: "Đã hủy hành trình" });
+  }, [halt]);
+
+  const requestStop = useCallback(async () => {
+    halt();
     setStopPending(true);
-    setStopMessage("STOP requested. Awaiting acknowledgment…");
     try {
-      const result = await (
-        mode === "demo" ? demoProvider : liveProvider
-      ).requestStop();
-      setStopMessage(result.message);
-      if (result.delivered === false) setConnection("FAULT");
-    } catch (e) {
-      setStopMessage(e instanceof Error ? e.message : "STOP NOT ACKNOWLEDGED");
+      const result = await liveProvider.requestStop();
+      if (result.delivered === false) throw new Error(result.message);
+      showToast({ key: "stop", tone: "info", title: "Đã gửi STOP tới robot", detail: "Nếu robot vẫn chạy, hãy dùng nút dừng khẩn cấp trên robot." });
+    } catch {
       setConnection("FAULT");
+      showToast({
+        key: "stop", tone: "error", sticky: true, title: "STOP không tới được robot",
+        detail: "Hãy dùng ngay nút dừng khẩn cấp trên robot.",
+        action: { label: "Gửi lại STOP", run: () => void requestStopRef.current() },
+      });
     } finally {
       setStopPending(false);
     }
-  };
+  }, [halt]);
+  const requestStopRef = useRef(requestStop);
+  requestStopRef.current = requestStop;
+
   return {
     canOperate,
-    mode,
-    setMode,
+    mode: mode as DataMode,
     snapshot,
     telemetry: snapshot?.telemetry ?? null,
     connection,
     /** Data-path health, independent from robot state: DEGRADED shows last data with its age. */
-    link: mode === "demo" ? ("CONNECTED" as LinkState) : link,
+    link,
     dataAgeMs: snapshot?.bridge?.lastContactAgeMs ?? null,
-    error: controlError || error,
+    error,
     owner,
-    selectedDriveMode,
-    selectDriveMode,
-    claim,
-    claimInProgress,
-    command,
+    controlState,
+    takeControl,
+    releaseControl,
+    navigateTo,
+    cancelNavigation,
     move,
     stopMove,
-    halt,
     requestStop,
-    stopMessage,
     stopPending,
     history,
-    authenticated,
   };
 }
 type RobotContextValue = ReturnType<typeof useRobotStore>;

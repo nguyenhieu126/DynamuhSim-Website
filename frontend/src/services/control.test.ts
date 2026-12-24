@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { operatorControl } from './control';
+import { ControlError, MANUAL_HEARTBEAT_INTERVAL_MS as BEAT, operatorControl } from './control';
 
 vi.mock('./providers', () => ({ API_BASE: '' }));
 
@@ -36,7 +36,7 @@ it('renews immediately after a slow heartbeat without waiting for the next inter
   expect(onLost).not.toHaveBeenCalled();
 });
 
-it('sends idle heartbeats within 75 ms to leave room in the downstream lease', async () => {
+it('sends idle heartbeats at a steady interval well inside the downstream lease', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('window', { setTimeout, clearTimeout });
   const sent: number[] = [];
@@ -47,9 +47,9 @@ it('sends idle heartbeats within 75 ms to leave room in the downstream lease', a
 
   await operatorControl.authenticate();
   await operatorControl.claim('manual', vi.fn());
-  await vi.advanceTimersByTimeAsync(76);
+  await vi.advanceTimersByTimeAsync(BEAT + 1);
   expect(sent).toHaveLength(2);
-  expect(sent[1] - sent[0]).toBeLessThanOrEqual(75);
+  expect(sent[1] - sent[0]).toBeLessThanOrEqual(BEAT);
 });
 
 it('waits for an old motion to finish before acquiring again', async () => {
@@ -121,8 +121,8 @@ it('timestamps heartbeats with the backend clock returned by claim', async () =>
 
   await operatorControl.authenticate();
   await operatorControl.claim('manual', vi.fn());
-  await vi.advanceTimersByTimeAsync(51);
-  expect(sent).toEqual([3_000_000, 3_000_050]);
+  await vi.advanceTimersByTimeAsync(BEAT + 1);
+  expect(sent).toEqual([3_000_000, 3_000_000 + BEAT]);
 });
 
 it('sends a new heartbeat before a slow reply on a negotiated lease', async () => {
@@ -139,10 +139,10 @@ it('sends a new heartbeat before a slow reply on a negotiated lease', async () =
   }));
   await operatorControl.authenticate();
   await operatorControl.claim('manual', vi.fn());
-  await vi.advanceTimersByTimeAsync(51);
+  await vi.advanceTimersByTimeAsync(BEAT + 1);
   expect(sent).toEqual([
     { at: 0, controlId: 'negotiated-test-lease' },
-    { at: 50, controlId: 'negotiated-test-lease' },
+    { at: BEAT, controlId: 'negotiated-test-lease' },
   ]);
   await operatorControl.release();
   await vi.advanceTimersByTimeAsync(200);
@@ -174,5 +174,53 @@ it('keeps the lease when heartbeats arrive on time but their replies take 420 ms
   await vi.advanceTimersByTimeAsync(1150);
 
   expect(onLost).not.toHaveBeenCalled();
-  expect(arrivals.slice(0, 7)).toEqual([0, 50, 100, 150, 200, 250, 300]);
+  expect(arrivals.slice(0, 7)).toEqual([0, 1, 2, 3, 4, 5, 6].map(n => n * BEAT));
+});
+
+async function claimWith(heartbeat: (n: number) => Response | Promise<Response>, claim: object = {}) {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  let beats = 0;
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  vi.stubGlobal('fetch', vi.fn(async (path: string, options?: RequestInit) => {
+    calls.push({ path: path.split('/').pop()!, body: JSON.parse(String(options?.body)) });
+    if (path.endsWith('/heartbeat')) return heartbeat(++beats);
+    return new Response(JSON.stringify({ csrf: 'test', parallelFrames: true, acquired: true,
+      controlId: 'negotiated-test-lease', validForMs: 1000, ...claim }), { status: 200 });
+  }));
+  const onLost = vi.fn();
+  await operatorControl.authenticate();
+  await operatorControl.claim('manual', onLost);
+  return { onLost, calls };
+}
+const accepted = (data: object = {}) => new Response(JSON.stringify({ accepted: true, ...data }), { status: 200 });
+
+it('survives lost frames while others are confirmed, and reports a link silent for one lease', async () => {
+  let down = false;
+  const { onLost } = await claimWith(n => {
+    if (down || n % 3 === 0) throw new TypeError('Failed to fetch');
+    return accepted();
+  });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(onLost).not.toHaveBeenCalled();
+  down = true;
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(onLost).toHaveBeenCalledTimes(1);
+});
+
+it('treats a rejection as final at once and names the run it releases', async () => {
+  const { onLost, calls } = await claimWith(n => n < 3 ? accepted()
+    : new Response(JSON.stringify({ detail: 'Control dead-man expired' }), { status: 423 }));
+  await vi.advanceTimersByTimeAsync(3 * BEAT);
+  expect(onLost).toHaveBeenCalledTimes(1);
+  expect(onLost.mock.calls[0][0]).toBeInstanceOf(ControlError);
+  expect(calls.at(-1)).toEqual({ path: 'release', body: { controlId: 'negotiated-test-lease' } });
+});
+
+it('follows the backend clock so a long session never stamps frames in the future', async () => {
+  const drift = 1.0002; // Browser clock runs 200 ppm fast: 120 ms after ten minutes.
+  const { calls } = await claimWith(() => accepted({ backendTimeMs: 5_000_000 + performance.now() / drift }), { backendTimeMs: 5_000_000 });
+  await vi.advanceTimersByTimeAsync(600_000);
+  const last = calls.filter(call => call.path === 'heartbeat').at(-1)!;
+  expect(Number(last.body.issuedAtMs) - (5_000_000 + performance.now() / drift)).toBeLessThan(1);
 });

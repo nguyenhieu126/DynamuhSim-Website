@@ -67,8 +67,8 @@ test("notification badge, realtime toast, account isolation and history are sync
   });
   const push = (notifications = recent(connectedAccount)) => connection.send(JSON.stringify({ ...telemetry(), notifications }));
   const badge = page.locator(".notification-count");
-  const bell = page.getByRole("button", { name: "Notifications", exact: true });
-  const toast = page.locator(".notification-toast");
+  const bell = page.getByRole("button", { name: "Thông báo", exact: true });
+  const toast = page.locator(".toast");
   await page.goto("/");
   await expect(page.locator(".topbar")).toBeVisible();
   await expect.poll(() => optIn).toBe("1");
@@ -79,64 +79,62 @@ test("notification badge, realtime toast, account isolation and history are sync
   push();
   await expect(badge).toHaveText("1");
   await expect(toast).toContainText("Goal one");
-  await toast.getByRole("button", { name: "Close notification" }).click();
+  await toast.getByRole("button", { name: "Đóng thông báo" }).click();
   expect(reads).toBe(0);
   await expect(badge).toHaveText("1");
   push();
   await expect(toast).toHaveCount(0);
-  records.a.unshift(newItem("two", "CRITICAL"));
+  records.a.unshift({ ...newItem("two", "CRITICAL"), type: "EMERGENCY_STOP" });
   push();
   await expect(badge).toHaveText("2");
   await expect(toast).toContainText("Goal two");
   await expect(page.getByRole("button", { name: "STOP", exact: true })).toBeVisible();
-  for (const label of ["Manual Control", "Mapping & Navigation"]) {
+  for (const label of ["Điều khiển tay", "Bản đồ & Điều hướng"]) {
     await page.getByRole("link", { name: label, exact: true }).click();
     await expect(toast).toBeVisible();
     await expect.poll(() => page.evaluate(() => {
-      const toastRect = document.querySelector(".notification-toasts").getBoundingClientRect();
-      return Array.from(document.querySelectorAll("main button, main input, main select, main .map-viewer, .topbar button"))
+      const toastRect = document.querySelector(".toaster").getBoundingClientRect();
+      return Array.from(document.querySelectorAll("main button, main input, main select, main .map-viewer, .topbar button, .sidebar nav a"))
         .map(element => element.getBoundingClientRect())
         .filter(rect => rect.width && rect.height)
         .every(rect => toastRect.right <= rect.left || toastRect.left >= rect.right ||
           toastRect.bottom <= rect.top || toastRect.top >= rect.bottom);
     })).toBe(true);
   }
-  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await page.getByRole("link", { name: "Tổng quan", exact: true }).click();
 
   await bell.click();
   const dropdown = page.locator(".notification-popover");
-  await expect(dropdown).toContainText("Live control is locked");
   await expect(dropdown).toContainText("Goal one");
   await expect(badge).toHaveText("2");
   await page.screenshot({ path: "test-results/notification-light.png" });
   const stale = recent(account);
-  await dropdown.locator(".notification-row").filter({ hasText: "Goal one" }).getByRole("button", { name: "Mark as read" }).click();
+  await dropdown.locator(".notification-row").filter({ hasText: "Goal one" }).getByRole("button", { name: "Đánh dấu đã đọc" }).click();
   await expect(badge).toHaveText("1");
   push(stale);
   await page.waitForTimeout(300);
   await expect(badge).toHaveText("1");
-  await dropdown.getByRole("link", { name: "View event timeline" }).click();
+  await dropdown.getByRole("link", { name: "Xem tất cả thông báo" }).click();
   const history = page.locator("#notification-history");
-  await expect(history).toContainText("Read");
-  await expect(history).toContainText("Email: PENDING");
-  await history.getByLabel("Severity").selectOption("CRITICAL");
+  await expect(history).toContainText("Goal one");
+  await expect(history).toContainText("Email: đang gửi");
+  await history.getByLabel("Mức độ").selectOption("CRITICAL");
   await expect(history).not.toContainText("Goal one");
-  await history.getByRole("button", { name: "Mark all as read" }).click();
+  await history.getByRole("button", { name: "Đánh dấu đã đọc tất cả" }).click();
   await expect(badge).toHaveCount(0);
-  await expect(history.getByRole("button", { name: "Mark as read", exact: true })).toHaveCount(0);
+  await expect(history.getByRole("button", { name: "Đánh dấu đã đọc", exact: true })).toHaveCount(0);
   const previousConnection = connection;
   connection.close();
   await expect.poll(() => connection !== previousConnection).toBe(true);
   await expect(badge).toHaveCount(0);
-  await expect(toast).toHaveCount(1); // Critical notification still requires explicit dismissal.
-  await toast.getByRole("button", { name: "Close notification" }).click();
+  await expect(toast).toHaveCount(0, { timeout: 9000 }); // Every notification hides by itself.
 
   await page.reload();
   await expect(page.locator(".topbar")).toBeVisible();
   await expect(history).toContainText("Goal two");
   await expect(badge).toHaveCount(0);
   await expect(toast).toHaveCount(0);
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.getByRole("button", { name: "Chuyển sang giao diện tối" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await bell.click();
   await expect(dropdown).toBeVisible();

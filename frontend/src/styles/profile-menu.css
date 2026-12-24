@@ -24,10 +24,9 @@
   flex-shrink: 0;
   width: 36px;
   height: 36px;
-  border: 2px solid #ddd6fe;
   border-radius: 50%;
-  background: linear-gradient(135deg, #7c3aed, #4f00e8);
-  color: #fff;
+  background: var(--soft);
+  color: var(--text);
   font-size: 13px;
   font-weight: 700;
 }

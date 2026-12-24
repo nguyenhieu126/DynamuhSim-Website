@@ -79,13 +79,13 @@ export function Metric({
         {label}
       </div>
       <div className={`metric-value ${tone || ""}`}>{value}</div>
-      <div className="muted small">{detail || "N/A"}</div>
+      <div className="muted small">{detail || "—"}</div>
     </div>
   );
 }
 export function Empty({
-  title = "No data available",
-  detail = "Waiting for a verified backend data source.",
+  title = "Chưa có dữ liệu",
+  detail = "Đang chờ dữ liệu từ robot.",
   loading = false,
 }: {
   title?: string;
@@ -148,9 +148,9 @@ export function DataTable({
           ))}
         </tbody>
       </table>
-      {rows.length === 0 && <Empty title="No records" />}
+      {rows.length === 0 && <Empty title="Không có mục nào" />}
     </div>
   );
 }
 export const num = (n: number | null | undefined, decimals = 2, unit = "") =>
-  n == null ? "N/A" : `${n.toFixed(decimals)}${unit ? ` ${unit}` : ""}`;
+  n == null ? "—" : `${n.toFixed(decimals)}${unit ? ` ${unit}` : ""}`;

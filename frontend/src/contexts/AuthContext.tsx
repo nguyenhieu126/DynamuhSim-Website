@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { operatorControl } from "../services/control";
 import { API_BASE } from "../services/providers";
+import { apiMessage } from "../services/vietnamese";
 
 export type Permission = "view_data" | "operate_robot" | "edit_settings" | "manage_users" | "emergency_stop";
 export type AuthUser = { id: string; email: string; full_name: string; role: "ADMIN" | "OPERATOR" | "VIEWER"; permissions: Permission[] };
@@ -14,37 +15,54 @@ async function request(path: string, body?: unknown) {
     ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const data = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw new AuthError(typeof data?.detail === "string" ? data.detail : "Authentication service is unavailable. Please retry.", response.status);
+  if (!response.ok) throw new AuthError(apiMessage(data?.detail, "Dịch vụ đăng nhập chưa sẵn sàng. Hãy thử lại."), response.status);
   return data;
 }
 function verifiedUser(data: unknown): AuthUser {
   const user = data as AuthUser | null;
-  if (!user || typeof user.id !== "string" || typeof user.email !== "string" || typeof user.full_name !== "string" || !["ADMIN", "OPERATOR", "VIEWER"].includes(user.role) || !Array.isArray(user.permissions) || !user.permissions.every(permission => ["view_data", "operate_robot", "edit_settings", "manage_users", "emergency_stop"].includes(permission))) throw new Error("Invalid authentication response.");
+  if (!user || typeof user.id !== "string" || typeof user.email !== "string" || typeof user.full_name !== "string" || !["ADMIN", "OPERATOR", "VIEWER"].includes(user.role) || !Array.isArray(user.permissions) || !user.permissions.every(permission => ["view_data", "operate_robot", "edit_settings", "manage_users", "emergency_stop"].includes(permission))) throw new Error("Máy chủ trả về dữ liệu đăng nhập không hợp lệ.");
   return user;
 }
 function useAuthStore() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
+  /** Set only when a session ends on its own, so the sign-in page can say why it appeared. */
+  const [expired, setExpired] = useState(false);
   const generation = useRef(0);
+  const signedIn = useRef(false);
+  signedIn.current = user !== null;
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = verifiedUser(await request("me"));
-      if (version === generation.current) { setUser(result); setError(""); }
+      const check = () => request("me").then(verifiedUser);
+      // Another tab may be replacing the session cookie at this very moment: ask twice before
+      // sending a working operator back to the sign-in page.
+      const result = await check().catch(async failure => {
+        if (!signedIn.current || !(failure instanceof AuthError) || failure.status !== 401) throw failure;
+        await new Promise(resolve => window.setTimeout(resolve, 800));
+        return check();
+      });
+      if (version === generation.current) { setUser(result); setError(""); setExpired(false); }
     } catch (failure) {
       if (version === generation.current) {
         // Only a definite 401 ends the session. A slow database, backend restart or Wi-Fi drop
         // keeps the signed-in user; the 60 s poll checks again.
         const signedOut = failure instanceof AuthError && failure.status === 401;
-        if (signedOut) setUser(null);
-        setError(signedOut ? "" : "Cannot verify your session. Check that the backend is running, then retry.");
+        if (signedOut) { setExpired(signedIn.current); setUser(null); }
+        setError(signedOut ? "" : "Chưa kiểm tra được phiên đăng nhập.");
       }
     } finally {
       if (version === generation.current) setChecking(false);
     }
   }, []);
   useEffect(() => { void refresh(); return () => { generation.current++; }; }, [refresh]);
+  // Opening the site while the server or database wakes up: keep trying instead of asking to sign in.
+  useEffect(() => {
+    if (!error || user) return;
+    const timer = window.setInterval(() => void refresh(), 3000);
+    return () => window.clearInterval(timer);
+  }, [error, user, refresh]);
   useEffect(() => {
     const changed = () => { void refresh(); };
     const visible = () => { if (document.visibilityState === "visible") changed(); };
@@ -60,23 +78,23 @@ function useAuthStore() {
     try {
       const result = verifiedUser(await request("login", { email, password, remember }));
       if (version === generation.current) {
-        setUser(result); setError(""); setChecking(false);
+        setUser(result); setError(""); setChecking(false); setExpired(false);
         try { localStorage.setItem("pbl6-auth-change", String(Date.now())); } catch { /* Storage is optional. */ }
       }
     } catch (failure) {
       setChecking(false);
-      throw failure instanceof Error ? failure : new Error("Sign in failed. Please retry.");
+      throw failure instanceof Error ? failure : new Error("Không đăng nhập được. Hãy thử lại.");
     }
   }
   async function logout() {
     generation.current++;
     await Promise.race([operatorControl.release(), new Promise(resolve => window.setTimeout(resolve, 1000))]);
     await request("logout", {});
-    setUser(null); setError(""); setChecking(false);
+    setUser(null); setError(""); setChecking(false); setExpired(false);
     try { localStorage.setItem("pbl6-auth-change", String(Date.now())); } catch { /* Storage is optional, never an authentication source. */ }
   }
   const can = useCallback((permission: Permission) => Boolean(user?.permissions.includes(permission)), [user]);
-  return { user, checking, error, refresh, login, logout, can };
+  return { user, checking, error, expired, refresh, login, logout, can };
 }
 const AuthContext = createContext<ReturnType<typeof useAuthStore> | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {

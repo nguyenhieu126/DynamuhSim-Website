@@ -1,0 +1,42 @@
+import { useRobot } from "../../contexts/RobotContext";
+import { readableReason } from "../../services/controlMessages";
+import type { RobotState } from "../../types/robot";
+
+const STATE_LABEL: Record<RobotState, string> = {
+  DEMO: "Demo", OFFLINE: "Mất kết nối robot", CONNECTING: "Đang kết nối…", STOPPED: "Đang dừng",
+  MANUAL: "Lái tay", AUTONOMOUS: "Tự hành", FAULT: "Có lỗi",
+};
+
+/** Robot and link in one place, so a short network pause never needs its own banner. */
+export function RobotChip() {
+  const { connection, link, dataAgeMs, error } = useRobot();
+  const paused = link === "RECONNECTING" || link === "DEGRADED";
+  const offline = !paused && (link === "OFFLINE" || connection === "OFFLINE");
+  const tone = connection === "FAULT" ? "bad" : paused ? "warn" : offline || link === "CONNECTING" ? "off" : "ok";
+  const label = connection === "FAULT" ? STATE_LABEL.FAULT : paused ? "Đang kết nối lại…" : offline ? STATE_LABEL.OFFLINE : STATE_LABEL[connection];
+  const age = paused && dataAgeMs != null ? ` Dữ liệu đã cũ ${(dataAgeMs / 1000).toFixed(1)} giây.` : "";
+  return <span className={`state-chip ${tone}`} role="status" title={error ? `${readableReason(error)}${age}` : undefined}><i aria-hidden="true" />{label}</span>;
+}
+
+/** Who is driving, on every page, with the way out next to it. */
+export function ControlChip() {
+  const { canOperate, owner, controlState, snapshot, releaseControl, cancelNavigation } = useRobot();
+  if (!canOperate) return null;
+  const elsewhere = !owner && controlState === "idle" && snapshot?.status.ownership != null;
+  const label = controlState === "acquiring" ? "Đang nhận quyền…"
+    : controlState === "recovering" ? "Đang lấy lại quyền…"
+    : owner === "manual" ? "Bạn đang lái"
+    : owner === "autonomous" ? "Đang tự hành"
+    : elsewhere ? "Người khác đang lái" : null;
+  if (!label) return null;
+  return (
+    <div className={`control-chip ${owner ? "mine" : ""}`} role="status">
+      <span>{label}</span>
+      {(owner || controlState !== "idle") && !elsewhere && (
+        <button type="button" onClick={owner === "autonomous" ? cancelNavigation : releaseControl}>
+          {owner === "manual" ? "Trả quyền" : "Hủy"}
+        </button>
+      )}
+    </div>
+  );
+}

@@ -410,7 +410,7 @@ export function LiveMap({
           ctx.stroke();
           drawArrowHead(tipX, tipY, dirRad, "#065f46", Math.max(4, humanR * 0.95));
         }
-        const tag = `#${tr.id}${tr.warming ? " WARM" : tr.held ? " STILL" : " AI"}`;
+        const tag = `#${tr.id}${tr.warming ? " ĐANG NHẬN" : tr.held ? " ĐỨNG YÊN" : " AI"}`;
         const fontSize = Math.max(8, Math.round(humanR * 1.7));
         ctx.font = `bold ${fontSize}px sans-serif`;
         const tw = ctx.measureText(tag).width;
@@ -524,47 +524,47 @@ export function LiveMap({
             cursor: panMode ? "grab" : onSelectPose ? "crosshair" : "default",
           }}
           role="img"
-          aria-label="Measured ROS occupancy grid; robot pose shown only when map TF is fresh"
+          aria-label="Bản đồ ROS và vị trí robot"
         />
       </div>
       {!compact && (
         <div className="map-tools">
           <Button
             className="icon-button"
-            aria-label={expanded ? "Exit big map view" : "Open big map view"}
-            title={expanded ? "Close big map (Esc)" : "Open big map view"}
+            aria-label={expanded ? "Thu nhỏ bản đồ" : "Phóng to bản đồ"}
+            title={expanded ? "Thu nhỏ bản đồ (Esc)" : "Phóng to bản đồ"}
             onClick={() => setExpanded((v) => !v)}
           >
             {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </Button>
           <Button
             className="icon-button"
-            aria-label="Zoom in"
-            title="Zoom in (or scroll wheel)"
+            aria-label="Phóng to"
+            title="Phóng to (hoặc lăn chuột)"
             onClick={() => zoomAt(1.35)}
           >
             <Plus size={18} />
           </Button>
           <Button
             className="icon-button"
-            aria-label="Zoom out"
-            title="Zoom out (or scroll wheel)"
+            aria-label="Thu nhỏ"
+            title="Thu nhỏ (hoặc lăn chuột)"
             onClick={() => zoomAt(1 / 1.35)}
           >
             <Minus size={18} />
           </Button>
           <Button
             className="icon-button"
-            aria-label="Reset zoom and center"
-            title="Reset zoom (1x)"
+            aria-label="Về giữa bản đồ"
+            title="Về giữa bản đồ"
             onClick={resetView}
           >
             <LocateFixed size={16} />
           </Button>
           <Button
             className={`icon-button ${panMode ? "active" : ""}`}
-            aria-label="Toggle pan mode"
-            title={panMode ? "Pan mode ON (left-drag moves map)" : "Pan mode OFF (right-drag or toggle to pan)"}
+            aria-label="Kéo bản đồ"
+            title={panMode ? "Đang bật kéo bản đồ" : "Bật kéo bản đồ (hoặc giữ chuột phải)"}
             onClick={() => setPanMode((v) => !v)}
           >
             <Hand size={16} />
@@ -573,9 +573,9 @@ export function LiveMap({
       )}
       <div className="map-demo">
         <Badge>
-          ROS map · {pose ? "TF pose" : "pose unavailable"}
+          Bản đồ ROS · {pose ? "có vị trí robot" : "chưa có vị trí robot"}
           {view.zoom > 1.01 ? ` · ${view.zoom.toFixed(1)}×` : ""}
-          {!compact && panMode ? " · Pan" : ""}
+          {!compact && panMode ? " · Đang kéo" : ""}
         </Badge>
       </div>
     </div>

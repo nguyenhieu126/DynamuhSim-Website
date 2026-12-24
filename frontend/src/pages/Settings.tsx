@@ -17,6 +17,8 @@ import { useBlocker } from "react-router-dom";
 import { useRobot } from "../contexts/RobotContext";
 import { useAuth } from "../contexts/AuthContext";
 import { settingsRequest } from "../services/settings";
+import { errorText } from "../services/vietnamese";
+import { showToast } from "../services/toasts";
 import { useTheme } from "../contexts/ThemeContext";
 import { HardwareDiagnostics } from "../components/robot/HardwareDiagnostics";
 import { API_BASE } from "../services/providers";
@@ -28,13 +30,13 @@ import {
   type ConsoleSettings,
 } from "../data/settings";
 const tabs = [
-  ["general", "General", SettingsIcon],
-  ["connections", "Connections", Link],
-  ["motion", "Motion", SlidersHorizontal],
-  ["sensors", "Sensors", Camera],
-  ["ai", "AI Configuration", Cpu],
-  ["safety", "Safety", Shield],
-  ["advanced", "Advanced", Code],
+  ["general", "Chung", SettingsIcon],
+  ["connections", "Kết nối", Link],
+  ["motion", "Chuyển động", SlidersHorizontal],
+  ["sensors", "Cảm biến", Camera],
+  ["ai", "AI", Cpu],
+  ["safety", "An toàn", Shield],
+  ["advanced", "Nâng cao", Code],
 ] as const;
 export default function Settings() {
   const { mode, snapshot, telemetry } = useRobot();
@@ -49,7 +51,6 @@ export default function Settings() {
   const savingRef = useRef(false);
   const [draft, setDraft] = useState(saved);
   const [message, setMessage] = useState("");
-  const [isError, setIsError] = useState(false);
   const [active, setActive] = useState("general");
   const dirty = loaded && canEdit && JSON.stringify(draft) !== JSON.stringify(saved);
   const moving =
@@ -81,7 +82,7 @@ export default function Settings() {
     settingsRequest(undefined, abort.signal).then(data => {
       if (!abort.signal.aborted && data) { setSaved(data); setDraft(data); setLoaded(true); }
     }).catch(failure => {
-      if (!abort.signal.aborted) { setIsError(true); setMessage(failure instanceof Error ? failure.message : "Unable to load settings. Please retry."); }
+      if (!abort.signal.aborted) { setMessage(errorText(failure, "Không tải được cài đặt. Hãy thử lại.")); }
     }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
     return () => abort.abort();
   }, [user?.id, retry]);
@@ -115,10 +116,9 @@ export default function Settings() {
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (savingRef.current) return;
-    setIsError(true);
-    if (!canEdit) { setMessage("Only Administrators can change system settings."); return; }
+    if (!canEdit) { setMessage("Chỉ quản trị viên được đổi cài đặt hệ thống."); return; }
     if (locked) {
-      setMessage(mode === "live" ? "Live hardware settings cannot be saved from this page." : "Stop demo motion before saving.");
+      setMessage(mode === "live" ? "Không lưu được cài đặt phần cứng từ trang này." : "Hãy dừng robot trước khi lưu.");
       return;
     }
     const error = validateSettings(draft);
@@ -127,32 +127,31 @@ export default function Settings() {
     try {
       await settingsRequest(draft);
       setSaved({ ...draft });
-      setMessage("Demo configuration saved on the server. No hardware settings were changed.");
-      setIsError(false);
+      setMessage("");
+      showToast({ key: "settings", tone: "success", title: "Đã lưu cài đặt trên máy chủ", detail: "Cài đặt phần cứng của robot không thay đổi." });
     } catch (failure) {
-      setMessage(failure instanceof Error ? failure.message : "Unable to save settings. Please retry.");
+      setMessage(errorText(failure, "Không lưu được cài đặt. Hãy thử lại."));
     } finally { savingRef.current = false; setSaving(false); }
   };
   const cancel = () => {
     setDraft({ ...saved });
-    setMessage("Unsaved changes canceled.");
-    setIsError(false);
+    setMessage("");
   };
   if (loading || !loaded) return <div className="page-stack">
-    <div className="page-heading"><SettingsIcon /><div><h1>Settings</h1><p>System configuration</p></div></div>
-    {loading ? <Empty loading title="Loading settings" detail="Fetching system configuration…" /> : <><Notice critical>{message}</Notice><Button onClick={() => setRetry(value => value + 1)}>Retry</Button></>}
+    <div className="page-heading"><SettingsIcon /><div><h1>Cài đặt</h1><p>Cấu hình hệ thống</p></div></div>
+    {loading ? <Empty loading title="Đang tải cài đặt" detail="Đang lấy cấu hình hệ thống…" /> : <><Notice critical>{message}</Notice><Button onClick={() => setRetry(value => value + 1)}>Thử lại</Button></>}
   </div>;
   return (
     <form onSubmit={event => void save(event)} className="page-stack">
       <div className="page-heading">
         <SettingsIcon />
         <div>
-          <h1>Settings</h1>
-          <p>Configure robot, devices, AI and system parameters</p>
+          <h1>Cài đặt</h1>
+          <p>Cấu hình robot, thiết bị, AI và hệ thống</p>
         </div>
-        {dirty && <Badge tone="amber">Unsaved changes</Badge>}
+        {dirty && <Badge tone="amber">Có thay đổi chưa lưu</Badge>}
       </div>
-      <div className="settings-tabs" aria-label="Settings sections">
+      <div className="settings-tabs" aria-label="Các mục cài đặt">
         {tabs.map(([id, name, Icon]) => (
           <Button
             key={id}
@@ -169,19 +168,19 @@ export default function Settings() {
           </Button>
         ))}
       </div>
-      {!canEdit && <Notice>Only Administrators can change system settings.</Notice>}
-      {message && <Notice critical={isError}>{message}</Notice>}
+      {!canEdit && <Notice>Chỉ quản trị viên được đổi cài đặt hệ thống.</Notice>}
+      {message && <Notice critical>{message}</Notice>}
       {mode === "live" && (
         <Notice>
-          Motor calibration and firmware safety parameters are managed on the robot.
+          Hiệu chỉnh motor và thông số an toàn được đặt trên robot, không đổi được ở đây.
         </Notice>
       )}
       <div className="grid settings-grid">
         <div className="page-stack">
-          <Card id="general" title="General Settings" icon={Info}>
-            <p className="muted small">Basic robot and system configuration</p>
+          <Card id="general" title="Cài đặt chung" icon={Info}>
+            <p className="muted small">Thông tin cơ bản của robot</p>
             <label className="setting-field">
-              Robot Name
+              Tên robot
               <input
                 required
                 maxLength={48}
@@ -190,51 +189,39 @@ export default function Settings() {
                 onChange={(e) => update("robotName", e.target.value)}
               />
             </label>
-            <label className="setting-field">
-              Language
-              <select
-                value={draft.language}
-                disabled={locked}
-                onChange={(e) => update("language", e.target.value)}
-              >
-                <option>English</option>
-                <option>Vietnamese</option>
-              </select>
-            </label>
             <div className="setting-field">
-              Theme
+              Giao diện
               <div className="segmented">
                 <button
                   type="button"
                   className={theme === "light" ? "active" : ""}
                   onClick={() => setTheme("light")}
                 >
-                  Light
+                  Sáng
                 </button>
                 <button
                   type="button"
                   className={theme === "dark" ? "active" : ""}
                   onClick={() => setTheme("dark")}
                 >
-                  Dark
+                  Tối
                 </button>
               </div>
             </div>
             <p className="small muted">
-              Theme applies immediately. Language is saved as a configuration
-              preference.
+              Đổi giao diện có hiệu lực ngay trên trình duyệt này.
             </p>
           </Card>
-          <Card id="connections" title="Connections" icon={Link}>
+          <Card id="connections" title="Kết nối" icon={Link}>
             <p className="muted small">
-              Connection status of system components
+              Trạng thái kết nối các thành phần
             </p>
             <div className="connection-list">
               {[
-                ["Jetson Orin Nano", "External robot computer"],
-                ["ESP32-S3", "USB Serial micro-ROS"],
-                ["Backend (API)", API_BASE || "Same-origin /api"],
-                ["ROS 2 (Jazzy)", "External ROS bridge"],
+                ["Jetson Orin Nano", "Máy tính trên robot"],
+                ["ESP32-S3", "micro-ROS qua USB"],
+                ["Máy chủ (API)", API_BASE || "Cùng địa chỉ, /api"],
+                ["ROS 2 (Jazzy)", "Cầu nối ROS"],
               ].map(([name, detail], i) => (
                 <div key={name}>
                   <Cpu size={22} />
@@ -245,100 +232,100 @@ export default function Settings() {
                   <Badge>
                     {i === 2
                       ? mode === "demo"
-                        ? "Not used"
+                        ? "Không dùng"
                         : snapshot
-                          ? "Available"
-                          : "Unavailable"
-                      : (i === 0 ? snapshot?.bridge?.connected : i === 1 ? snapshot?.status.hardwareConnected : snapshot?.status.rosConnected) ? "Confirmed" : "Unavailable"}
+                          ? "Kết nối"
+                          : "Mất kết nối"
+                      : (i === 0 ? snapshot?.bridge?.connected : i === 1 ? snapshot?.status.hardwareConnected : snapshot?.status.rosConnected) ? "Kết nối" : "Mất kết nối"}
                   </Badge>
                 </div>
               ))}
             </div>
             <HardwareDiagnostics />
           </Card>
-          <Card id="advanced" title="Advanced" icon={Code}>
+          <Card id="advanced" title="Nâng cao" icon={Code}>
             <dl>
               <div>
-                <dt>Robot ID</dt>
+                <dt>Mã robot</dt>
                 <dd className="mono">PBL6-01</dd>
               </div>
               <div>
-                <dt>Adapter</dt>
-                <dd>Not configured</dd>
+                <dt>Bộ chuyển cài đặt</dt>
+                <dd>Chưa cấu hình</dd>
               </div>
               <div>
-                <dt>Physical commands</dt>
-                <dd>Disabled</dd>
+                <dt>Lệnh phần cứng từ trang này</dt>
+                <dd>Tắt</dd>
               </div>
               <div>
-                <dt>Configuration storage</dt>
-                <dd>Server · demo only</dd>
+                <dt>Nơi lưu cấu hình</dt>
+                <dd>Máy chủ</dd>
               </div>
             </dl>
             <p className="muted small">
-              Connection URLs are configured through environment variables.
-              Secrets are never stored in browser settings.
+              Địa chỉ kết nối đặt trong biến môi trường. Mật khẩu và khóa không bao
+              giờ lưu trong trình duyệt.
             </p>
           </Card>
         </div>
         <div className="page-stack">
-          <Card id="motion" title="Motion Settings" icon={SlidersHorizontal}>
+          <Card id="motion" title="Chuyển động" icon={SlidersHorizontal}>
             <p className="muted small">
-              Robot motion parameters and mecanum wheel configuration
+              Thông số chuyển động và bánh mecanum
             </p>
             <div className="grid grid-two motion-fields">
               <div>
-                {numeric("maxSpeed", "Maximum Speed", "m/s")}
-                {numeric("maxAcceleration", "Maximum Acceleration", "m/s²")}
+                {numeric("maxSpeed", "Tốc độ tối đa", "m/s")}
+                {numeric("maxAcceleration", "Gia tốc tối đa", "m/s²")}
               </div>
               <div>
-                <h3>Mecanum Wheel Parameters</h3>
-                {numeric("wheelRadius", "Wheel Radius (r)", "m")}
-                {numeric("robotLength", "Robot Length (L)", "m")}
-                {numeric("robotWidth", "Robot Width (W)", "m")}
+                <h3>Thông số bánh mecanum</h3>
+                {numeric("wheelRadius", "Bán kính bánh (r)", "m")}
+                {numeric("robotLength", "Chiều dài robot (L)", "m")}
+                {numeric("robotWidth", "Chiều rộng robot (W)", "m")}
               </div>
             </div>
           </Card>
           <div className="grid grid-two">
-            <Card id="sensors" title="Sensors" icon={Camera}>
-              <p className="muted small">Sensor calibration and parameters</p>
+            <Card id="sensors" title="Cảm biến" icon={Camera}>
+              <p className="muted small">Hiệu chỉnh cảm biến</p>
               <div className="calibration-list">
                 {[
                   "LiDAR",
-                  "Depth Camera",
+                  "Camera độ sâu",
                   "IMU (ICM-20948)",
-                  "Wheel Encoder",
+                  "Encoder bánh xe",
                 ].map((name) => (
                   <div key={name}>
                     <span>{name}</span>
-                    <Badge>Unverified</Badge>
+                    <Badge>Chưa kiểm tra</Badge>
                     <Button
                       disabled
-                      title="Requires a connected and verified hardware calibration service"
+                      title="Cần dịch vụ hiệu chỉnh trên robot"
                     >
-                      Calibrate
+                      Hiệu chỉnh
                     </Button>
                   </div>
                 ))}
               </div>
             </Card>
-            <Card id="ai" title="AI Configuration" icon={Cpu}>
+            <Card id="ai" title="Cấu hình AI" icon={Cpu}>
               <label className="setting-field">
-                AI Model
+                Mô hình AI
                 <select
                   value={draft.aiModel}
                   disabled={locked}
                   onChange={(e) => update("aiModel", e.target.value)}
                 >
-                  <option>YOLOv8 (Human Detection)</option>
+                  <option value="YOLOv8 (Human Detection)">YOLOv8 (phát hiện người)</option>
                   <option>MobileNet-SSD</option>
                   <option>Faster R-CNN</option>
                 </select>
               </label>
               <label className="setting-field">
-                Confidence
+                Độ tin cậy
                 <input
-                  aria-label="Confidence threshold"
+                  aria-label="Ngưỡng tin cậy"
                   type="range"
                   min=".1"
                   max="1"
@@ -351,7 +338,7 @@ export default function Settings() {
               </label>
               {(["tracking", "prediction"] as const).map((key) => (
                 <label className="setting-field" key={key}>
-                  {key === "tracking" ? "Tracking" : "Motion Prediction"}
+                  {key === "tracking" ? "Theo dõi" : "Dự đoán hướng đi"}
                   <span>
                     <input
                       type="checkbox"
@@ -360,67 +347,63 @@ export default function Settings() {
                       disabled={locked}
                       onChange={(e) => update(key, e.target.checked)}
                     />
-                    {draft[key] ? "On" : "Off"}
+                    {draft[key] ? "Bật" : "Tắt"}
                   </span>
                 </label>
               ))}
               <p className="small muted">
-                Configuration preview. AI service is unavailable.
+                Chỉ để xem trước; dịch vụ AI cấu hình trên robot.
               </p>
             </Card>
           </div>
-          <Card id="safety" title="Safety" icon={Shield}>
-            <p className="muted small">Timeout, watchdog and safety limits</p>
-            <Notice critical={moving}>
+          <Card id="safety" title="An toàn" icon={Shield}>
+            <p className="muted small">Thời gian chờ, watchdog và giới hạn an toàn</p>
+            <Notice>
               {moving
-                ? "Safety settings locked: simulated robot is moving."
-                : "Safety settings lock while moving. Physical watchdog integration is pending."}
+                ? "Đang khóa vì robot đang chạy."
+                : "Các mục này tự khóa khi robot chạy."}
             </Notice>
             <div className="grid safety-grid">
               <div>
-                {numeric("commandTimeout", "Command Timeout", "s")}
-                {numeric("watchdogTimeout", "Watchdog Timeout", "s")}
+                {numeric("commandTimeout", "Thời gian chờ lệnh", "s")}
+                {numeric("watchdogTimeout", "Thời gian watchdog", "s")}
                 <label className="setting-field">
-                  Auto Stop on Loss
+                  Tự dừng khi mất kết nối
                   <span>
                     <input
                       type="checkbox"
                       role="switch"
                       checked={draft.autoStop}
                       disabled
-                      title="Required safety invariant"
+                      title="Bắt buộc bật để an toàn"
                     />
-                    On
+                    Bật
                   </span>
                 </label>
-                {numeric("safetySpeed", "Speed Limit (Safety)", "m/s")}
+                {numeric("safetySpeed", "Giới hạn tốc độ an toàn", "m/s")}
               </div>
               <div className="subcard">
-                <h3>Safety Status</h3>
+                <h3>Trạng thái an toàn</h3>
                 <dl>
                   <div>
-                    <dt>Robot motion</dt>
+                    <dt>Robot đang chạy</dt>
                     <dd>
                       <Badge>
                         {mode === "demo"
                           ? moving
-                            ? "Demo moving"
-                            : "Demo stopped"
-                          : "Unknown"}
+                            ? "Có"
+                            : "Không"
+                          : moving ? "Có" : snapshot?.status.moving === false ? "Không" : "Chưa rõ"}
                       </Badge>
                     </dd>
                   </div>
                   <div>
-                    <dt>Safety lock</dt>
-                    <dd>{locked ? "Locked" : "Unlocked"}</dd>
+                    <dt>Khóa an toàn</dt>
+                    <dd>{locked ? "Đang khóa" : "Đang mở"}</dd>
                   </div>
                   <div>
-                    <dt>UI watchdog</dt>
-                    <dd>0.5 s · demo</dd>
-                  </div>
-                  <div>
-                    <dt>Hardware watchdog</dt>
-                    <dd>Unverified</dd>
+                    <dt>Watchdog phần cứng</dt>
+                    <dd>Chưa kiểm tra</dd>
                   </div>
                 </dl>
               </div>
@@ -431,20 +414,20 @@ export default function Settings() {
               onClick={() => {
                 if (locked) return;
                 setDraft({ ...defaultSettings });
-                setMessage("Defaults loaded. Save to keep them.");
-                setIsError(false);
+                setMessage("");
+                showToast({ key: "settings", tone: "info", title: "Đã nạp giá trị mặc định", detail: "Bấm Lưu để giữ lại." });
               }}
               disabled={locked}
             >
               <Undo2 size={17} />
-              Reset
+              Mặc định
             </Button>
             <Button onClick={cancel} disabled={!dirty || saving}>
-              Cancel
+              Hủy
             </Button>
             <Button type="submit" variant="primary" disabled={!dirty || locked}>
               <Save size={17} />
-              {saving ? "Saving…" : "Save Changes"}
+              {saving ? "Đang lưu…" : "Lưu thay đổi"}
             </Button>
           </div>
         </div>
@@ -456,15 +439,15 @@ export default function Settings() {
           if (blocker.state === "blocked") blocker.reset();
         }}
       >
-        <h2>Unsaved settings</h2>
-        <p>Leave this page and discard your changes?</p>
+        <h2>Chưa lưu cài đặt</h2>
+        <p>Rời trang này và bỏ các thay đổi?</p>
         <div className="button-row">
           <Button
             onClick={() => {
               if (blocker.state === "blocked") blocker.reset();
             }}
           >
-            Keep editing
+            Tiếp tục sửa
           </Button>
           <Button
             variant="danger"
@@ -472,7 +455,7 @@ export default function Settings() {
               if (blocker.state === "blocked") blocker.proceed();
             }}
           >
-            Discard & leave
+            Bỏ và rời trang
           </Button>
         </div>
       </dialog>
