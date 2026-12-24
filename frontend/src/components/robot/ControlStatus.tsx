@@ -24,9 +24,16 @@ export function RobotChip() {
 
 /** Who is driving, on every page, with the way out next to it. */
 export function ControlChip() {
-  const { canOperate, owner, controlState, snapshot, releaseControl, cancelNavigation } = useRobot();
+  const { canOperate, owner, otherOwner, controlState, releaseControl, cancelNavigation, route } = useRobot();
   if (!canOperate) return null;
-  const elsewhere = !owner && controlState === "idle" && snapshot?.status.ownership != null;
+  // A route also holds between two stops, when nobody has control for a moment.
+  if (route && route.phase !== "paused") return (
+    <div className="control-chip mine" role="status">
+      <span>Lộ trình {route.index + 1}/{route.stops.length}</span>
+      <button type="button" onClick={cancelNavigation}>Tạm dừng</button>
+    </div>
+  );
+  const elsewhere = controlState === "idle" && otherOwner !== null;
   const label = controlState === "acquiring" ? "Đang nhận quyền…"
     : controlState === "recovering" ? "Đang lấy lại quyền…"
     : owner === "manual" ? "Bạn đang lái"

@@ -168,6 +168,14 @@ class RobotStatus(Model):
     dataState: Literal["DEMO", "LIVE", "OFFLINE", "STALE", "UNAVAILABLE", "FAULT"] = "UNAVAILABLE"
 
 
+class Room(Model):
+    """Room marked on the robot (semantic_map in the Hardware repository), map frame, degrees."""
+    name: str = Field(min_length=1, max_length=32)
+    x: float
+    y: float
+    yaw: float
+
+
 class Telemetry(Model):
     velocity: Velocity | None = None
     commanded: Velocity | None = None
@@ -184,6 +192,7 @@ class Telemetry(Model):
     socialTracks: list[SocialTrack] = Field(default_factory=list, max_length=64)
     fusedObjects: list[FusedObject] = Field(default_factory=list, max_length=128)
     aiAvailable: bool = False
+    rooms: list[Room] = Field(default_factory=list, max_length=300)
     navigation: Navigation = Field(default_factory=Navigation)
 
 

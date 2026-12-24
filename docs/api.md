@@ -67,6 +67,21 @@ curl -X PUT http://localhost:8000/api/settings \
 
 PUT thành công: `{"saved":true,"scope":"demo_only","hardware_changed":false}`. Lỗi validation trả 422, mode live hoặc motion không chắc stopped trả 423, lỗi lưu/đọc file trả 503. Named volume giữ dữ liệu khi recreate/down thông thường. UI demo không tự gọi API settings; nó lưu độc lập trong browser.
 
+## Điểm đã lưu và lộ trình
+
+| Method | Endpoint | Xác thực / quyền |
+| --- | --- | --- |
+| GET | `/api/places` | Cookie hoặc bearer; danh sách `{id, name, x, y, yaw, map, createdBy, createdAt}` |
+| POST | `/api/places` | Origin + `OPERATE_ROBOT`; `{name (1–40), x, y, yaw (độ), map}` → 201; trùng tên trên cùng bản đồ hoặc quá 500 điểm → 409 |
+| PUT | `/api/places/{id}` | Origin + `OPERATE_ROBOT`; `{name}`; 404 / 409 |
+| DELETE | `/api/places/{id}` | Origin + `OPERATE_ROBOT`; 204 / 404 |
+
+`map` do giao diện tính từ kích thước, độ phân giải và gốc tọa độ của bản đồ, nên một điểm chỉ hiện trên đúng bản đồ đã lưu nó. File `PBL6_PLACES_FILE` hỏng hoặc không ghi được trả 503 và không bị ghi đè.
+
+Phòng đánh dấu bằng công cụ của repo Hardware đến từ topic latched `/semantic_map/rooms` (`std_msgs/String`, JSON). Backend xin thêm bằng header `X-PBL6-Features: rooms`, bridge trả trong `telemetry.rooms`; bridge cũ bỏ qua header và danh sách phòng để trống. Website chỉ đọc, không sửa được các phòng này.
+
+Lộ trình nhiều điểm do trang web điều phối: mỗi điểm là một mục tiêu Nav2 riêng, có lần nhận quyền riêng. Từ điểm thứ hai, claim gửi `resume: true` nên máy chủ từ chối (409) nếu có người bấm STOP hoặc lái robot trong lúc nghỉ. `POST /api/control/goal` nhận thêm `waypoint: true` cho các điểm giữa đường: tới nơi thì không tạo thông báo hay email.
+
 ## Nhận diện số phòng
 
 Jetson đẩy một ảnh RGB khi robot tới goal Nav2; OCR chạy trên server. Hợp đồng, mã lỗi và lệnh `curl`: [room-recognition.md](room-recognition.md).

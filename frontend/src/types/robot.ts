@@ -81,6 +81,13 @@ export interface FusedObject {
   heading: number | null;
   confidence: number | null;
 }
+/** Marked on the robot with the Hardware room tools; read-only here. */
+export interface Room {
+  name: string;
+  x: number;
+  y: number;
+  yaw: number;
+}
 export interface NavigationStatus {
   mapping: boolean;
   localized: boolean;
@@ -134,6 +141,7 @@ export interface Telemetry {
   socialTracks?: SocialTrack[];
   fusedObjects?: FusedObject[];
   aiAvailable?: boolean;
+  rooms?: Room[];
   navigation: NavigationStatus;
 }
 export interface SensorHealth {

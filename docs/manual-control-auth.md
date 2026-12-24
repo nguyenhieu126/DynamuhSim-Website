@@ -59,6 +59,8 @@ directions are therefore faster than the percentage suggests.
 | STOP, Space while driving, Release, sign-out, role change | Control ends at once |
 | No frame reaches the Jetson for one lease (1 s manual, 3 s autonomous) | The robot stops. Manual control is taken back automatically for up to ~10 s, at zero speed: a drive key must be pressed again. A navigation goal is never resumed; press Đi tới again |
 | One lost heartbeat, one slow poll, a database outage under 120 s | Nothing, as long as the Jetson keeps confirming frames |
+| A route of several stops loses control, or a stop fails | The robot stops and the route is paused with the reason. Only a person pressing Đi tiếp continues it, from the same stop |
+| Somebody presses STOP or drives while a route rests between two stops | The next claim is a continuation (`resume`) and is refused; the route is paused |
 | Window loses focus, telemetry WebSocket reconnects | Motion stops, control stays |
 | Tab hidden for 2 minutes in manual mode | Control is released with a message |
 | Another operator holds control | Claim is refused (409); control is never taken over |

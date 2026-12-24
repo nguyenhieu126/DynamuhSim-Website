@@ -1,5 +1,5 @@
 import { API_BASE } from './providers';
-import { schedule } from './ticker';
+import { schedule, sleep } from './ticker';
 import type { Ownership, RobotPose, RobotVelocity } from '../types/robot';
 
 export const MANUAL_HEARTBEAT_INTERVAL_MS = 120;
@@ -47,7 +47,6 @@ function syncClock(time: unknown, sentAt: number) {
   if (backendClock && rtt > Math.min(300, backendClock.rtt * 1.5 + 5)) return;
   backendClock = { time, receivedAt, rtt };
 }
-const pause = (ms: number) => new Promise<void>(resolve => { schedule(resolve, ms); });
 const stopHeartbeat = () => { cancelHeartbeat?.(); cancelHeartbeat = undefined; };
 
 async function send(path: string, body: unknown, { keepalive = false, timeoutMs = ACTION_TIMEOUT_MS } = {}) {
@@ -90,7 +89,7 @@ export const operatorControl = {
   /** Backend time of the current claim; telemetry older than this shows the previous owner. */
   claimedAt: () => claimedAt,
   async authenticate() {
-    await Promise.race([pendingRelease, pause(RELEASE_WAIT_MS)]);
+    await Promise.race([pendingRelease, sleep(RELEASE_WAIT_MS)]);
     const result = await send('session', {});
     csrf = result.csrf;
     supportsParallelFrames = result.parallelFrames === true;
@@ -101,7 +100,7 @@ export const operatorControl = {
     // The run id already separates old frames from the new run. Only a legacy backend without one
     // needs every old frame settled first; waiting for them on a bad link delayed taking control.
     if (controlId) { pendingControl.clear(); pendingCommands.clear(); }
-    await Promise.all([Promise.race([pendingRelease, pause(RELEASE_WAIT_MS)]), ...pendingControl]);
+    await Promise.all([Promise.race([pendingRelease, sleep(RELEASE_WAIT_MS)]), ...pendingControl]);
     if (attempt !== generation) return false;
     if (!csrf) await this.authenticate();
     if (attempt !== generation) return false;
@@ -201,7 +200,8 @@ export const operatorControl = {
     if (wasActive) pendingRelease = send('release', controlId ? { controlId } : {}, { keepalive: true }).catch(()=>{});
     return pendingRelease;
   },
-  goal(value: RobotPose) { return send('goal', value); },
+  /** A waypoint is a stop on a longer route: the server sends no notification for it. */
+  goal({ x, y, yaw }: RobotPose, waypoint = false) { return send('goal', { x, y, yaw, ...(waypoint ? { waypoint } : {}) }); },
   async initialPose(value: RobotPose) {
     if (!csrf) await this.authenticate();
     try {

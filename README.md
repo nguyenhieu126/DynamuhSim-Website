@@ -70,7 +70,7 @@ Các thư mục rỗng không được tạo module giả. `dist/`, `venv/`, `.v
 | --- | --- |
 | `/` | KPI robot, pin, tốc độ, mode; RGB/Depth; SLAM; LiDAR/IMU/encoder; cảnh báo |
 | `/manual-control` | Bấm Nhận quyền lái, giữ W/S tiến/lùi, A/D đi ngang, Q/E xoay; Space = STOP; tốc độ luôn bắt đầu ở 25% mỗi lần nhận quyền; số liệu bánh xe |
-| `/mapping-navigation` | Bấm lên bản đồ để chọn đích rồi bấm Đi tới (tự lấy quyền tự hành); đặt vị trí bắt đầu; lớp keep-out/costmap/người/vật thể; camera |
+| `/mapping-navigation` | Bấm lên bản đồ để chọn đích rồi bấm Đi tới (tự lấy quyền tự hành); **Điểm đã lưu**: bấm tên phòng hoặc điểm để đi ngay; **Nhiều điểm**: chọn các điểm theo thứ tự, nghỉ ở mỗi điểm, lặp lại, tạm dừng/đi tiếp; đặt vị trí bắt đầu; lớp keep-out/costmap/người/vật thể; camera |
 | `/ai-monitoring` | Bounding box demo, chọn track, confidence/khoảng cách, depth, risk/trajectory, lọc timeline |
 | `/sensors-telemetry` | Biểu đồ IMU, encoder, command/feedback; LiDAR; depth; filter thời gian/topic; device/ROS status |
 | `/settings` | General, Connections, Motion/Mecanum, Sensors, AI, Safety, Advanced; Save/Cancel/Reset; cảnh báo chưa lưu |
@@ -199,6 +199,7 @@ Vite proxy `/api` và `/ws` đến backend local; `./run.sh --frontend` tự đ�
 | `PBL6_ROBOT_NAME` | PBL6-01 | ID hiển thị trong status backend |
 | `PBL6_CORS_ORIGINS` | JSON danh sách localhost | HTTP CORS và kiểm tra Origin WebSocket |
 | `PBL6_SETTINGS_FILE` | data/demo-settings.json | File demo settings; Compose đặt trong volume |
+| `PBL6_PLACES_FILE` | data/places.json | Điểm đã lưu trên bản đồ, dùng chung cho mọi tài khoản; Compose đặt trong volume |
 | `PBL6_CONTROL_LEASE_MS` / `PBL6_AUTO_LEASE_MS` | 1000 / 3000 | Trần dead-man khi lái tay / chạy tự động; backend tự dùng giá trị nhỏ hơn mà Jetson cho phép |
 | `PBL6_ROOM_RECOGNITION_ENABLED` | false | Nhận diện số phòng đã tắt và gỡ khỏi giao diện; các biến `PBL6_ROOM_*` bên dưới chỉ có tác dụng khi bật |
 | `PBL6_ROOM_CAPTURE_TOKEN` | rỗng (tắt, 503) | Bearer riêng cho Jetson đẩy ảnh tại goal, ≥ 32 ký tự, khác token bridge |
@@ -234,6 +235,8 @@ Camera dùng WebSocket riêng với FPS hiển thị đo từ khung hình đã g
 | `GET /api/robot/link` | Chẩn đoán link backend↔Jetson: LIVE/DEGRADED/OFFLINE, RTT, lỗi, counters, profile (không chứa secret) |
 | `GET /api/settings` | Demo settings đã lưu hoặc mặc định |
 | `PUT /api/settings` | Validate và lưu demo-only; live hoặc motion unknown trả 423 |
+| `GET /api/places` | Danh sách điểm đã lưu (cần đăng nhập) |
+| `POST /api/places`, `PUT/DELETE /api/places/{id}` | Lưu, đổi tên, xóa điểm (`OPERATE_ROBOT`) |
 | `POST /api/robot/room-captures` | Jetson đẩy ảnh RGB tại goal (bearer riêng, LAN tin cậy), trả 202 trước khi OCR |
 | `GET /api/robot/room-captures[/{id}[/image]]` | Kết quả nhận diện số phòng, ảnh gốc/annotate (`VIEW_DATA`) |
 

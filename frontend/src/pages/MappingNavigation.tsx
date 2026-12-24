@@ -1,13 +1,19 @@
 import { Flag, Layers, LocateFixed, Navigation, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { MapViewer } from "../components/mapping/MapViewer";
+import type { MapMark } from "../components/mapping/LiveMap";
 import { LidarView } from "../components/mapping/LidarView";
+import { PlacesPanel, type PlaceDraft } from "../components/mapping/PlacesPanel";
+import { emptyRoute, MAX_STOPS, RoutePlanner, RouteProgress, type RouteDraft } from "../components/mapping/RoutePanel";
 import { Button, num } from "../components/common/UI";
+import { usePlaces } from "../hooks/usePlaces";
 import { operatorControl } from "../services/control";
 import { describeControlProblem, driveBlocker } from "../services/controlMessages";
+import { mapKey, pointProblem, spotsOn, type Spot } from "../services/places";
 import { showToast } from "../services/toasts";
 import { CameraViewer } from "../components/camera/CameraViewer";
+import type { RouteStop } from "../contexts/RobotContext";
 import type { RobotPose } from "../types/robot";
 
 const LAST_POSE_KEY = "pbl6-last-robot-pose";
@@ -35,13 +41,28 @@ const saveLastPose = (pose: RobotPose) => {
   }
 };
 
+/** A planned route belongs to one map and survives a reload; it never starts by itself. */
+const routeKey = (map: string) => `pbl6-route:${map}`;
+const loadRoute = (map: string): RouteDraft => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(routeKey(map)) ?? "null");
+    if (Array.isArray(saved?.stops) && saved.stops.every((stop: RouteStop) => typeof stop?.name === "string" && isPose(stop))) {
+      return { stops: saved.stops.slice(0, MAX_STOPS), loop: saved.loop === true, pauseS: Number.isFinite(saved.pauseS) ? saved.pauseS : emptyRoute.pauseS };
+    }
+  } catch {
+    // Storage is optional.
+  }
+  return emptyRoute;
+};
+const samePoint = (a: RobotPose, b: RobotPose) => Math.hypot(a.x - b.x, a.y - b.y) < 0.05;
+
 const startPoseProblem = (problem: unknown) => {
   const { title, detail, dropped } = describeControlProblem(problem);
   if (dropped) return "Robot chưa trả lời. Hãy thử lại.";
   return title === "Chưa thể tự hành" ? "Hủy hành trình đang chạy và kiểm tra bridge chạy ở chế độ --control." : detail;
 };
 
-const layerNames = { keepout: "Vùng cấm", costmap: "Costmap", people: "Người và hướng đi", objects: "Vật thể phát hiện" } as const;
+const layerNames = { places: "Điểm đã lưu", keepout: "Vùng cấm", costmap: "Costmap", people: "Người và hướng đi", objects: "Vật thể phát hiện" } as const;
 type Layer = keyof typeof layerNames;
 
 function PoseFields({ value, onChange, disabled, onFocus, onBlur }: {
@@ -62,16 +83,20 @@ function PoseFields({ value, onChange, disabled, onFocus, onBlur }: {
 }
 
 export default function MappingNavigation() {
-  const { telemetry: t, owner, controlState, snapshot, canOperate, navigateTo, cancelNavigation } = useRobot();
+  const { telemetry: t, owner, otherOwner, controlState, snapshot, canOperate, navigateTo, cancelNavigation, route, startRoute, continueRoute, dropRoute } = useRobot();
+  const { places, error: placesError, reload: reloadPlaces } = usePlaces();
   const nav = t?.navigation;
   const [view, setView] = useState<"map" | "lidar">("map");
   const [clickTarget, setClickTarget] = useState<"goal" | "start">("goal");
-  const [layers, setLayers] = useState<Record<Layer, boolean>>({ keepout: true, costmap: false, people: true, objects: true });
+  const [layers, setLayers] = useState<Record<Layer, boolean>>({ places: true, keepout: true, costmap: false, people: true, objects: true });
   const [showCamera, setShowCamera] = useState(false);
   const [goal, setGoal] = useState<RobotPose | null>(null);
   const [startPose, setStartPose] = useState<RobotPose>(loadSavedPose);
   const [editingStart, setEditingStart] = useState(false);
   const [sending, setSending] = useState(false);
+  const [planning, setPlanning] = useState(route !== null);
+  const [plan, setPlan] = useState<RouteDraft>(emptyRoute);
+  const [placeDraft, setPlaceDraft] = useState<PlaceDraft | null>(null);
   const layerMenu = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
@@ -87,8 +112,23 @@ export default function MappingNavigation() {
     return () => document.removeEventListener("pointerdown", outside);
   }, []);
 
-  const remoteOwner = snapshot?.status.ownership ?? null;
-  const running = owner === "autonomous" || remoteOwner === "autonomous";
+  const mapId = mapKey(t?.map);
+  const spots = useMemo(() => spotsOn(mapId, places, t?.rooms), [mapId, places, t?.rooms]);
+  useEffect(() => { setPlan(mapId ? loadRoute(mapId) : emptyRoute); setPlaceDraft(null); }, [mapId]);
+  const changePlan = (next: RouteDraft) => {
+    setPlan(next);
+    if (!mapId) return;
+    try {
+      localStorage.setItem(routeKey(mapId), JSON.stringify(next));
+    } catch {
+      // Storage is optional.
+    }
+  };
+
+  const onRoute = route !== null && route.phase !== "paused";
+  /** Points go into the plan only while the plan is on screen. */
+  const adding = planning && !route;
+  const running = onRoute || owner === "autonomous" || otherOwner === "autonomous";
   const busy = sending || controlState === "acquiring" || controlState === "recovering";
   const blocker = !canOperate ? "Chỉ tài khoản Quản trị viên và Người vận hành được gửi mục tiêu."
     : !snapshot || snapshot.source === "unavailable" ? "Robot không trả lời."
@@ -96,13 +136,36 @@ export default function MappingNavigation() {
     : !nav?.nav2 ? "Nav2 chưa chạy trên robot."
     : !nav.localized || nav.poseAvailable === false ? "Robot chưa biết mình ở đâu. Hãy đặt vị trí bắt đầu trên bản đồ."
     : !snapshot.status.controlVerified ? driveBlocker(snapshot)
-    : !owner && remoteOwner ? "Người khác đang điều khiển."
+    : otherOwner ? "Người khác đang điều khiển."
     : null;
 
   const go = async () => {
     if (!goal || !isPose(goal) || blocker || busy) return;
+    await drive(goal);
+  };
+  const drive = async (target: RobotPose, name?: string) => {
     setSending(true);
-    try { await navigateTo(goal); } finally { setSending(false); }
+    try { await navigateTo(target, name); } finally { setSending(false); }
+  };
+  const addStop = (stop: RouteStop) => {
+    const { stops } = plan;
+    if (stops.length >= MAX_STOPS) {
+      showToast({ key: "route", tone: "warning", title: `Lộ trình có tối đa ${MAX_STOPS} điểm` });
+      return;
+    }
+    const problem = t?.map ? pointProblem(stop, t.map, t.keepoutMap) : null;
+    if (problem) {
+      showToast({ key: "route", tone: "warning", title: `Chưa thêm ${stop.name}`, detail: problem });
+      return;
+    }
+    if (stops.length && samePoint(stops[stops.length - 1], stop)) return; // Double click.
+    changePlan({ ...plan, stops: [...stops, stop] });
+  };
+  const choose = ({ name, x, y, yaw }: Spot) => {
+    if (adding) { addStop({ name, x, y, yaw }); return; }
+    if (blocker || busy || running) return;
+    setGoal({ x, y, yaw });
+    void drive({ x, y, yaw }, name);
   };
   const sendStart = (pose: RobotPose) => {
     if (!canOperate || running || !isPose(pose)) return;
@@ -121,10 +184,28 @@ export default function MappingNavigation() {
       return;
     }
     // Without a drag, face the way the robot will arrive.
-    const travel = t?.pose && Math.hypot(picked.x - t.pose.x, picked.y - t.pose.y) > 0.05
-      ? Math.round((Math.atan2(picked.y - t.pose.y, picked.x - t.pose.x) * 180) / Math.PI) : goal?.yaw ?? 0;
-    setGoal({ x: picked.x, y: picked.y, yaw: picked.yaw ?? travel });
+    const from = adding && !placeDraft && plan.stops.length ? plan.stops[plan.stops.length - 1] : t?.pose;
+    const travel = from && Math.hypot(picked.x - from.x, picked.y - from.y) > 0.05
+      ? Math.round((Math.atan2(picked.y - from.y, picked.x - from.x) * 180) / Math.PI) : goal?.yaw ?? 0;
+    const point = { x: picked.x, y: picked.y, yaw: picked.yaw ?? travel };
+    if (placeDraft) setPlaceDraft({ from: "map", point });
+    else if (route) return; // The route on screen is the one being driven, not a plan.
+    else if (adding) addStop({ ...point, name: `x ${point.x.toFixed(1)}, y ${point.y.toFixed(1)}` });
+    else setGoal(point);
   };
+
+  const shownStops = route?.stops ?? (planning ? plan.stops : null);
+  const marks = useMemo(() => {
+    const stops: MapMark[] = [];
+    shownStops?.forEach((stop, i) => {
+      const same = stops.find((mark) => mark.x === stop.x && mark.y === stop.y);
+      if (same) same.order += `,${i + 1}`;
+      else stops.push({ x: stop.x, y: stop.y, name: stop.name, order: `${i + 1}` });
+    });
+    const named = layers.places ? spots.filter((spot) => !stops.some((stop) => stop.x === spot.x && stop.y === spot.y)) : [];
+    return [...named.map(({ x, y, name }): MapMark => ({ x, y, name })), ...stops];
+  }, [shownStops, spots, layers.places]);
+  const shownGoal = placeDraft?.from === "map" ? placeDraft.point : onRoute ? route.stops[route.index] : planning ? null : goal;
 
   return (
     <div className="map-layout">
@@ -132,8 +213,8 @@ export default function MappingNavigation() {
         <div className="map-toolbar">
           {view === "map" && (
             <div className="choice" role="group" aria-label="Bấm lên bản đồ để">
-              <button type="button" aria-pressed={clickTarget === "goal"} onClick={() => setClickTarget("goal")}>
-                <Flag size={15} aria-hidden="true" /> Đặt mục tiêu
+              <button type="button" aria-pressed={clickTarget === "goal"} disabled={!!route && !placeDraft} onClick={() => setClickTarget("goal")}>
+                <Flag size={15} aria-hidden="true" /> {placeDraft ? "Điểm cần lưu" : adding ? "Thêm điểm" : "Đặt mục tiêu"}
               </button>
               <button type="button" aria-pressed={clickTarget === "start"} disabled={!canOperate || running} onClick={() => setClickTarget("start")}>
                 <LocateFixed size={15} aria-hidden="true" /> Đặt vị trí bắt đầu
@@ -143,6 +224,9 @@ export default function MappingNavigation() {
           <span className="map-tip">
             {view === "lidar" ? "Khoảng cách LiDAR đo quanh robot."
               : clickTarget === "start" ? "Bấm vào chỗ robot đang đứng, kéo để chỉnh hướng."
+              : placeDraft ? "Bấm vào chỗ muốn lưu, kéo để chỉnh hướng."
+              : route ? "Các điểm được đánh số theo thứ tự robot đi."
+              : adding ? "Bấm vào từng điểm theo thứ tự robot sẽ đi, kéo để chỉnh hướng."
               : "Bấm vào điểm đến, kéo để chỉnh hướng khi tới nơi."}
           </span>
           <div className="map-options">
@@ -164,7 +248,7 @@ export default function MappingNavigation() {
           </div>
         </div>
         {view === "map" ? (
-          <MapViewer goal={goal} showKeepout={layers.keepout} showCostmap={layers.costmap}
+          <MapViewer goal={shownGoal} marks={marks} showKeepout={layers.keepout} showCostmap={layers.costmap}
             showAiHumans={layers.people} showFusedObjects={layers.objects} onSelectPose={canOperate ? pick : undefined} />
         ) : <LidarView />}
         {view === "map" && (
@@ -183,13 +267,25 @@ export default function MappingNavigation() {
       </div>
       <aside className="map-panel" aria-label="Điều hướng">
         <section className={running ? "running" : ""}>
-          <h2>{running ? "Đang di chuyển" : "Đi tới một điểm"}</h2>
-          {running ? (
+          <h2>{route ? (onRoute ? `Đang chạy lộ trình, điểm ${route.index + 1}/${route.stops.length}` : running ? "Đang di chuyển" : "Lộ trình đang tạm dừng") : running ? "Đang di chuyển" : "Điều hướng"}</h2>
+          {!running && !route && (
+            <div className="choice even" role="group" aria-label="Kiểu điều hướng">
+              <button type="button" aria-pressed={!planning} onClick={() => setPlanning(false)}>Một điểm</button>
+              <button type="button" aria-pressed={planning} onClick={() => setPlanning(true)}>Nhiều điểm</button>
+            </div>
+          )}
+          {route && (onRoute || !running) ? (
+            <RouteProgress route={route} distance={owner === "autonomous" ? nav?.distanceRemaining : null} blocker={blocker}
+              onPause={cancelNavigation} onContinue={continueRoute} onDrop={dropRoute} />
+          ) : running ? (
             <>
               <p className="map-distance">{nav?.distanceRemaining != null ? <><strong>{nav.distanceRemaining.toFixed(1)}</strong> m nữa tới nơi</> : "Đang tìm đường…"}</p>
               <Button disabled={owner !== "autonomous"} onClick={cancelNavigation}><X size={16} aria-hidden="true" /> Hủy hành trình</Button>
               {owner !== "autonomous" && <p className="muted small">Do người khác khởi động. Ai cũng bấm STOP được.</p>}
             </>
+          ) : planning ? (
+            <RoutePlanner draft={plan} onChange={changePlan} blocker={blocker} busy={busy} canOperate={canOperate}
+              onStart={() => startRoute(plan.stops, { loop: plan.loop, pauseS: plan.pauseS })} />
           ) : (
             <>
               <PoseFields value={goal ?? { x: NaN, y: NaN, yaw: NaN }} disabled={!canOperate} onChange={setGoal} />
@@ -202,6 +298,10 @@ export default function MappingNavigation() {
             </>
           )}
         </section>
+        <PlacesPanel spots={spots} elsewhere={mapId ? places.filter((place) => place.map !== mapId).length : 0} error={placesError} onRetry={() => void reloadPlaces()}
+          canEdit={canOperate} planning={adding} blocker={blocker ?? (busy ? "Đang bắt đầu…" : running ? "Robot đang di chuyển." : null)} onChoose={choose}
+          draft={placeDraft} onDraft={(next) => { setPlaceDraft(next); if (next) { setView("map"); setClickTarget("goal"); } }}
+          robotPose={nav?.localized && t?.pose ? t.pose : null} map={t?.map} mapId={mapId} keepout={t?.keepoutMap} onChanged={reloadPlaces} />
         <section>
           <h2>Vị trí robot</h2>
           <dl className="position">

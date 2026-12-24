@@ -94,6 +94,8 @@ export function parseSnapshot(value: unknown): Snapshot {
     for (const pose of [t.pose, t.odomPose, t.navigation.goal])
       if (pose != null && !finite([pose.x, pose.y, pose.yaw]))
         throw new Error("Invalid pose");
+    if (t.rooms && (!Array.isArray(t.rooms) || t.rooms.some(room => typeof room?.name !== "string" || !finite([room.x, room.y, room.yaw]))))
+      throw new Error("Invalid room list");
     if (t.imu && (!vector(t.imu.acceleration) || !vector(t.imu.angular) ||
       (t.imu.orientation != null && !vector(t.imu.orientation))))
       throw new Error("Invalid IMU data");

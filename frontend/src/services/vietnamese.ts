@@ -44,6 +44,11 @@ const apiMessages: Record<string, string> = {
   "Settings locked while motion state is moving or unknown": "Không đổi được cài đặt khi robot đang chạy hoặc chưa rõ trạng thái.",
   "Stored demo settings are invalid or unreadable; file preserved": "Không đọc được file cài đặt trên máy chủ.",
   "Unable to persist demo settings": "Máy chủ không lưu được cài đặt.",
+  "A place with this name already exists on this map.": "Đã có điểm trùng tên trên bản đồ này.",
+  "Place not found.": "Điểm này đã bị xóa.",
+  "Too many saved places.": "Đã lưu quá nhiều điểm. Hãy xóa bớt.",
+  "Saved places are unavailable.": "Máy chủ chưa đọc được danh sách điểm đã lưu.",
+  "This account cannot change saved places.": "Tài khoản này không được sửa điểm đã lưu.",
 };
 /** Server text in Vietnamese. Unknown text goes to the console, never to the operator in English. */
 export function apiMessage(detail: unknown, fallback: string): string {

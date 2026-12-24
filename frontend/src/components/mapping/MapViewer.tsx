@@ -5,7 +5,7 @@ import miniMap from "../../assets/dashboard-map.svg";
 import { useRobot } from "../../contexts/RobotContext";
 import type { RobotPose } from "../../types/robot";
 import { Badge, Button, Empty } from "../common/UI";
-import { LiveMap } from "./LiveMap";
+import { LiveMap, type MapMark } from "./LiveMap";
 export function MapViewer({
   compact = false,
   goal,
@@ -15,6 +15,7 @@ export function MapViewer({
   showCostmap = false,
   showAiHumans = true,
   showFusedObjects = true,
+  marks,
 }: {
   compact?: boolean;
   goal?: RobotPose | null;
@@ -24,6 +25,7 @@ export function MapViewer({
   showCostmap?: boolean;
   showAiHumans?: boolean;
   showFusedObjects?: boolean;
+  marks?: MapMark[];
 }) {
   const { mode, telemetry } = useRobot();
   const [zoom, setZoom] = useState(1);
@@ -46,6 +48,7 @@ export function MapViewer({
         goal={goal}
         initialPose={initialPose}
         onSelectPose={onSelectPose}
+        marks={marks}
         compact={compact}
       />
     ) : (

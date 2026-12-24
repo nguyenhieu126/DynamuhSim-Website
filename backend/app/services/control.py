@@ -8,6 +8,7 @@ import logging
 import math
 import secrets
 import time
+from collections import deque
 from threading import RLock
 from http.client import HTTPException as HTTPProtocolError
 from urllib.error import HTTPError
@@ -58,6 +59,7 @@ class OperatorControl:
         self.control_id = None
         self.lease_ms = settings.control_lease_ms  # agreed with the Jetson on every claim
         self.acked_at = 0.  # last time the Jetson confirmed a frame of the current lease
+        self.waypoints = deque(maxlen=64)  # goals that are only a stop on the way of a longer route
         self.stopped = None  # (session, controlId) of the run an operator ended with STOP
         self.resumable = None  # session whose own last run may still be resumed automatically
         self.ended = None  # (session, controlId, reply) of the last autonomous run that ended by itself
@@ -371,9 +373,21 @@ class OperatorControl:
                 raise HTTPException(409,'Fresh autonomous ownership required')
             if not (snap.telemetry and snap.telemetry.navigation.goalSubmissionEnabled):
                 raise HTTPException(423, 'Navigation or localization unavailable')
-            payload=body.model_dump()
-            payload['lease']=self.lease
-        return self.bridge.request('/navigation/goal',method='POST',body=payload)
+            payload = {'x': body.x, 'y': body.y, 'yaw': body.yaw, 'lease': self.lease}
+        reply = self.bridge.request('/navigation/goal',method='POST',body=payload)
+        if getattr(body, 'waypoint', False):
+            with self.lock:
+                self.waypoints.append((body.x, body.y, body.yaw))
+        return reply
+
+    def take_waypoint(self, goal):
+        """True once for a finished goal that was only an intermediate stop."""
+        with self.lock:
+            for target in self.waypoints:
+                if all(abs(a - b) < .01 for a, b in zip(target, (goal.x, goal.y, goal.yaw))):
+                    self.waypoints.remove(target)
+                    return True
+        return False
 
     def initial_pose(self, session, body):
         self.gate()

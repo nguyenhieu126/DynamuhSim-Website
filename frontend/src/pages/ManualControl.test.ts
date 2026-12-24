@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import ManualControl from "./ManualControl";
 
 const robot = vi.hoisted(() => ({
-  canOperate: true, owner: null as string | null, controlState: "idle", link: "CONNECTED", telemetry: null,
+  canOperate: true, owner: null as string | null, otherOwner: null as string | null, controlState: "idle", link: "CONNECTED", telemetry: null,
   takeControl: vi.fn(), releaseControl: vi.fn(),
   snapshot: { status: { controlVerified: true, ownership: null as string | null, temperature: null, hardwareConnected: true },
     control: { reason: "Control blocked: imu: Stale data", limits: [0.8, 0.8, 4] }, bridge: { error: null, connected: true } },
@@ -17,7 +17,7 @@ const forwardDisabled = /<button[^>]*aria-label="Tiến \(W\)"[^>]*disabled/;
 const take = (attribute: string) => new RegExp(`<button${attribute}[^>]*>Nhận quyền lái</button>`);
 
 beforeEach(() => {
-  Object.assign(robot, { owner: null, controlState: "idle", canOperate: true });
+  Object.assign(robot, { owner: null, otherOwner: null, controlState: "idle", canOperate: true });
   Object.assign(robot.snapshot.status, { controlVerified: true, ownership: null });
 });
 
@@ -41,7 +41,7 @@ it("says in plain words why driving is not possible", () => {
   expect(render()).toContain("Chưa có dữ liệu mới từ IMU.");
   expect(render()).toMatch(take("(?=[^>]*disabled)"));
   robot.snapshot.status.controlVerified = true;
-  robot.snapshot.status.ownership = "manual";
+  robot.otherOwner = "manual";
   expect(render()).toContain("Người khác đang lái.");
   robot.canOperate = false;
   expect(render()).toContain("Chỉ tài khoản Quản trị viên và Người vận hành được lái.");

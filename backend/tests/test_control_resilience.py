@@ -192,7 +192,7 @@ def test_goal_waits_for_telemetry_to_show_the_fresh_claim():
         return snap
     bridge.snapshot = lagging
     threading.Timer(.25, ready.set).start()
-    goal = NS(model_dump=lambda: {"x": 1., "y": 2., "yaw": 0.})
+    goal = NS(x=1., y=2., yaw=0.)
     c.goal("operator", goal)
     assert bridge.calls[-1][0] == "/navigation/goal"
 

@@ -1,5 +1,6 @@
 """Bounded latest-value cache and ROS message conversion, testable without ROS."""
 import hashlib
+import json
 import math
 import os
 import re
@@ -11,7 +12,7 @@ from threading import RLock
 
 from backend.app.schemas.robot import (
     BridgeInfo, ControlStatus, Camera, FusedObject, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose,
-    RobotEvent, RobotStatus, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
+    RobotEvent, RobotStatus, Room, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
 )
 
 _CONTROL_TTL_SEC = min(5.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
@@ -35,10 +36,11 @@ TOPICS = {
     "path": ("/plan", "nav_msgs/msg/Path", 2.0),
     "feedback": ("/navigate_to_pose/_action/feedback", "nav2_msgs/action/NavigateToPose_FeedbackMessage", 2.0),
     "navigation": ("/navigate_to_pose/_action/status", "action_msgs/msg/GoalStatusArray", 3.0),
+    "rooms": ("/semantic_map/rooms", "std_msgs/msg/String", 86400.0),  # latched JSON, republished on edits
 }
 ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
 RGB_TOPICS = ("/perception/human_debug_image", "/camera/camera/color/image_raw")
-OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "fused_markers"))
+OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "fused_markers", "rooms"))
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
@@ -438,6 +440,13 @@ class TelemetryCache:
                     raise ValueError("Invalid navigation feedback")
                 data = {"distanceRemaining": feedback.distance_remaining,
                         "navigationTime": feedback.navigation_time.sec + feedback.navigation_time.nanosec/1e9}
+            elif key == "rooms":
+                layout = json.loads(msg.data)
+                rooms = layout.get("rooms") if isinstance(layout, dict) else None
+                if not isinstance(rooms, dict) or layout.get("frame_id") != "map" or len(rooms) > 300:
+                    raise ValueError("Unsupported room list")
+                data = [Room(name=str(name).strip(), x=_mm(spot.get("x")), y=_mm(spot.get("y")),
+                             yaw=round(math.degrees(spot.get("yaw")), 1)) for name, spot in rooms.items()]
             elif key == "navigation":
                 # Status is observed, never synthesized from a submitted HTTP request.
                 statuses = sorted(msg.status_list, key=lambda s: (s.goal_info.stamp.sec, s.goal_info.stamp.nanosec))
@@ -448,7 +457,7 @@ class TelemetryCache:
                         "cancellation": "Observed canceled" if current and current.status == 5 else "Not confirmed"}
             else:
                 return
-            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback", "keepout", "costmap", "social_paths", "fused_markers"))
+            self.store(key, data, stamp, require_stamp=key not in ("diagnostics", "navigation", "feedback", "keepout", "costmap", "social_paths", "fused_markers", "rooms"))
             with self.lock:
                 self.discovery[key] = ""
         except (ValueError, TypeError, AttributeError, IndexError, OverflowError) as error:
@@ -562,6 +571,7 @@ class TelemetryCache:
             map=data.get("map"), keepoutMap=data.get("keepout"), costmap=data.get("costmap"),
             socialTracks=data.get("social_paths", []),
             fusedObjects=data.get("fused_markers", []),
+            rooms=data.get("rooms", []),
             aiAvailable="social_paths" in data or "fused_markers" in data or "social_stgcnn" in nodes_snap or "human_detector_node" in nodes_snap or "sensor_fusion_node" in nodes_snap,
             navigation=Navigation(mapping="slam_toolbox" in nodes_snap and "map" in data, localized=bool(data.get("localization")), poseAvailable="tf" in data,
                 nav2=ros_ok and nav2_ready, **nav))

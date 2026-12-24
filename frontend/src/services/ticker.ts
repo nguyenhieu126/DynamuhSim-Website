@@ -37,6 +37,8 @@ function background() {
   return worker;
 }
 
+export const sleep = (ms: number) => new Promise<void>(resolve => { schedule(resolve, ms); });
+
 /** Returns a function that cancels the timer. */
 export function schedule(run: () => void, ms: number): () => void {
   const timers = background();

@@ -41,6 +41,7 @@ services:
       PBL6_EMAIL_FROM_NAME: ${PBL6_EMAIL_FROM_NAME:-PBL6}
       PBL6_OTP_PEPPER: ${PBL6_OTP_PEPPER:-}
       PBL6_SETTINGS_FILE: /app/data/demo-settings.json
+      PBL6_PLACES_FILE: /app/data/places.json
       # Goal photos, OCR and room notifications. Off by default; stored captures are kept.
       PBL6_ROOM_RECOGNITION_ENABLED: ${PBL6_ROOM_RECOGNITION_ENABLED:-false}
       # Room-number recognition: Jetson pushes one JPEG per reached goal (docs/room-recognition.md).

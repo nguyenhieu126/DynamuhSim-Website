@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from "rea
 import type { FusedObject, LidarScan, OccupancyGrid, RobotPose, SocialTrack } from "../../types/robot";
 import { Badge, Button } from "../common/UI";
 
+/** Named point drawn over the map; `order` numbers the stops of a route. */
+export type MapMark = { x: number; y: number; name: string; order?: string };
+
 export function LiveMap({
   grid,
   keepoutMap,
@@ -19,6 +22,7 @@ export function LiveMap({
   goal,
   initialPose,
   onSelectPose,
+  marks,
   compact,
 }: {
   grid: OccupancyGrid;
@@ -36,6 +40,7 @@ export function LiveMap({
   goal?: RobotPose | null;
   initialPose?: RobotPose | null;
   onSelectPose?: (selected: { x: number; y: number; yaw?: number }) => void;
+  marks?: MapMark[];
   compact: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -46,6 +51,16 @@ export function LiveMap({
   const [view, setView] = useState<{ zoom: number; x: number; y: number }>({ zoom: 1, x: 0, y: 0 });
   const [panMode, setPanMode] = useState(false);
   const [expanded, setExpanded] = useState(false);
+
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const hasMarks = marks !== undefined;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || !hasMarks) return;
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMarks]);
 
   const resetView = useCallback(() => {
     setView({ zoom: 1, x: 0, y: 0 });
@@ -526,6 +541,26 @@ export function LiveMap({
           role="img"
           aria-label="Bản đồ ROS và vị trí robot"
         />
+        {!!marks?.length && size.width > 0 && (() => {
+          // Drawn over the canvas at screen size: names stay sharp and readable at every zoom level.
+          const px = 1 / (Math.min(size.width / grid.width, size.height / grid.height) * view.zoom);
+          return (
+            <svg className="map-marks" viewBox={`0 0 ${grid.width} ${grid.height}`} aria-hidden="true">
+              {marks.map((mark, i) => {
+                const { x, y } = toCanvasPoint(mark);
+                const half = mark.order ? Math.max(10, mark.order.length * 3.5 + 5) : 5;
+                return (
+                  <g key={i} transform={`translate(${x} ${y}) scale(${px})`} className={mark.order ? "stop" : ""}>
+                    {mark.order
+                      ? <><rect x={-half} y={-10} width={2 * half} height={20} rx={10} /><text className="order" textAnchor="middle" y={4}>{mark.order}</text></>
+                      : <circle r={5} />}
+                    <text x={half + 4} y={4}>{mark.name}</text>
+                  </g>
+                );
+              })}
+            </svg>
+          );
+        })()}
       </div>
       {!compact && (
         <div className="map-tools">

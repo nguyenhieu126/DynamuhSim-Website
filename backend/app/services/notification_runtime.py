@@ -26,6 +26,7 @@ class NotificationRuntime:
         self.settings = settings
         self.room_store = room_store
         self.room_worker = room_worker
+        self.control = None  # set by the app; knows which goals were stops on a route
         self.processed = set()
         self.stop = asyncio.Event()
         self.wake = asyncio.Event()
@@ -89,7 +90,10 @@ class NotificationRuntime:
                 logger.warning("Navigation completion ignored due to invalid timestamps.")
             else:
                 status = getattr(completion, "status", "SUCCEEDED")
-                if status == "SUCCEEDED":
+                waypoint = self.control is not None and self.control.take_waypoint(completion.goal)
+                if status == "SUCCEEDED" and waypoint:
+                    pass  # The route page shows progress; one message at the end is enough.
+                elif status == "SUCCEEDED":
                     record_goal_reached(self.database, snapshot.status.robot, completion)
                     self._capture_final_photo(snapshot, completion)
                 elif status == "ABORTED":

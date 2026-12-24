@@ -24,7 +24,7 @@ SENSOR_TTL_MS = {
     "diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000,
     "map": 86400000, "keepout": 86400000, "costmap": 5000, "social_paths": 2000, "fused_markers": 2000,
     "tf": 4000, "rgb": 3000, "depth": 3000, "navigation": 3000, "localization": 86400000,
-    "slam_pose": 2000, "path": 2000, "feedback": 2000,
+    "slam_pose": 2000, "path": 2000, "feedback": 2000, "rooms": 86400000,
 }
 GRID_FIELDS = ("map", "keepoutMap", "costmap")
 # Requests sharing one TCP pool. STOP has its own pool so it never waits for a busy socket.
@@ -248,6 +248,7 @@ class JetsonRosProvider:
         headers={"Authorization": "Bearer "+token}
         if path == "/snapshot" and method == "GET" and not binary:
             headers["Accept-Encoding"] = "gzip"
+            headers["X-PBL6-Features"] = "rooms"
             have = self.grid_have_header()
             if have is not None:
                 headers["X-PBL6-Grid-Have"] = have
@@ -467,6 +468,8 @@ class JetsonRosProvider:
                 setattr(t.camera,key+"Url",None)
             elif key == "path":
                 t.navigation.plannedPath=[]
+            elif key == "rooms":
+                t.rooms = []
             elif key == "localization":
                 t.navigation.localized=False
                 t.navigation.goalSubmissionEnabled=False

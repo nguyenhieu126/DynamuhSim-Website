@@ -58,6 +58,8 @@ Thời gian REST dùng ISO 8601. Snapshot lịch sử và phản hồi đọc g�
 
 GOAL_REACHED (SUCCESS) đã nối vào kết quả Nav2. ROOM_RECOGNIZED (SUCCESS) và ROOM_UNVERIFIED (WARNING) đến từ nhận diện số phòng trên ảnh Jetson đẩy lên (migration `20261220_0003` mở rộng CHECK `type_values`); `event_id = ROOM_CAPTURE:<capture_id>`, metadata có `goal_id` để UI gắn với GOAL_REACHED cùng goal; email theo `PBL6_ROOM_NOTIFICATION_EMAIL` (mặc định none). Xem [room-recognition.md](room-recognition.md). Các loại NAVIGATION_FAILED, ROBOT_DISCONNECTED, COLLISION_WARNING, LOW_BATTERY, EMERGENCY_STOP và SYSTEM_INFO có sẵn schema, mức độ và service để mở rộng. Chưa kích hoạt nguồn cảnh báo email tự động của các loại này. Các cảnh báo an toàn telemetry đã có vẫn hiển thị trong hệ thống.
 
+Lộ trình nhiều điểm: các điểm giữa đường (`waypoint: true`) tới nơi không tạo thông báo hay email; điểm cuối và mọi lần không tới được vẫn báo như bình thường. Lộ trình lặp không có điểm cuối nên chỉ báo khi có lỗi.
+
 ## Cấu hình
 
 Tái sử dụng `PBL6_DATABASE_URL`, `PBL6_DATABASE_URL_DIRECT`, `ROBOT_PROVIDER` hoặc `PBL6_ROBOT_PROVIDER`, `PBL6_JETSON_BRIDGE_URL`, `PBL6_JETSON_BRIDGE_TOKEN`, `PBL6_DATA_MODE`, `PBL6_ENABLE_LIVE_CONTROL`, `PBL6_ENABLE_NAVIGATION`, `PBL6_EMAIL_PROVIDER`, `PBL6_SMTP_HOST`, `PBL6_SMTP_PORT`, `PBL6_SMTP_USERNAME`, `PBL6_SMTP_PASSWORD`, `PBL6_EMAIL_FROM`, `PBL6_EMAIL_FROM_NAME`. OTP tiếp tục sử dụng `PBL6_OTP_PEPPER`. Không cần tài khoản dịch vụ email mới.

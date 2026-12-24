@@ -194,7 +194,7 @@ def test_nav_goal_race_cancels_instead_of_resuming(monkeypatch):
         def server_is_ready(self):return True
         def send_goal_async(self,goal,feedback_callback):self.sent.append(goal);return self.future
     policy=Arbiter(enabled=True);policy.connectivity(True);lease=policy.claim('autonomous')
-    cache=NS(snapshot=lambda:NS(telemetry=NS(navigation=NS(goalSubmissionEnabled=True))),navigation_result=None)
+    cache=NS(snapshot=lambda:NS(telemetry=NS(navigation=NS(goalSubmissionEnabled=True))),navigation_result=None,invalidate=lambda *a:None)
     client=Client();node=NS(nav_client=client,get_clock=lambda:NS(now=lambda:NS(to_msg=lambda:None)))
     adapter=NavigationAdapter(node,cache,policy,enabled=True)
     with pytest.raises(PermissionError):

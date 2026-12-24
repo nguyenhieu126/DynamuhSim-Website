@@ -17,6 +17,7 @@ from app.api.registration import router as registration_router
 from app.api.password_reset import router as password_reset_router
 from app.api.control import router as control_router
 from app.api.notifications import router as notification_router
+from app.api.places import router as places_router
 from app.api.room_captures import router as room_capture_router
 from app.services.notifications import record_room_capture
 from app.services.room_captures import CaptureStore, RoomCaptureWorker
@@ -29,6 +30,7 @@ from app.services.robot import RobotService
 from app.services.camera import CameraRelay
 from app.services.network import NetworkProfile, POLL, SAFETY, run_in
 from app.services.control import OperatorControl
+from app.services.places import PlaceStore
 from app.services.settings_store import SettingsStore
 from app.websocket.telemetry import router as ws_router
 
@@ -78,6 +80,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
         watchdog_task = asyncio.create_task(watchdog())
         authority_task = asyncio.create_task(authority_refresh())
         notifications = NotificationRuntime(database, robot, config, room_store=room_store)
+        notifications.control = control
         notification_tasks = []
         if config.database_url is not None:
             notification_tasks = [
@@ -124,6 +127,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
     app.state.network = network
     app.state.control = control
     app.state.store = SettingsStore(config.settings_file)
+    app.state.places = PlaceStore(config.places_file)
     app.state.room_store = room_store
     app.state.room_worker = None
     app.add_middleware(CORSMiddleware, allow_origins=config.cors_origins,
@@ -154,6 +158,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
     app.include_router(control_router)
     app.include_router(ws_router)
     app.include_router(notification_router)
+    app.include_router(places_router)
     app.include_router(room_capture_router)
     return app
 

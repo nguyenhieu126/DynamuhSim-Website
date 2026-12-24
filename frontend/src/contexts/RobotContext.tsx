@@ -11,6 +11,7 @@ import { useAuth } from "./AuthContext";
 import { ControlError, operatorControl } from "../services/control";
 import { describeControlProblem, navigationFailure } from "../services/controlMessages";
 import { liveProvider } from "../services/providers";
+import { sleep } from "../services/ticker";
 import { dismissToast, showToast } from "../services/toasts";
 import type {
   ChartSample,
@@ -26,10 +27,28 @@ import type {
 /** idle -> acquiring -> active; a dropped link goes through recovering back to active or idle. */
 export type ControlState = "idle" | "acquiring" | "active" | "recovering";
 
+/** One stop of a route. */
+export type RouteStop = RobotPose & { name: string };
+export type Route = {
+  stops: RouteStop[];
+  /** Stop being driven to, or the next one while waiting or paused. */
+  index: number;
+  loop: boolean;
+  pauseS: number;
+  /** Completed rounds of a looping route. */
+  rounds: number;
+  phase: "driving" | "waiting" | "paused";
+  /** Why a paused route is not moving. */
+  reason?: string;
+};
+type RunEnd = { kind: "arrived" } | { kind: "failed" | "lost" | "stopped"; reason: string };
+
 const mode: DataMode = "live";
 const TELEMETRY_STALE_MS = 5000;
 /** A robot left in manual mode by a tab nobody looks at is handed back after this long. */
 const HIDDEN_RELEASE_MS = 120000;
+/** Telemetry still names this page as the owner for a moment after it let go. */
+const RELEASE_ECHO_MS = 1500;
 const RECOVERY_DELAYS_MS = [300, 700, 1500, 3000, 4000];
 const wait = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
 
@@ -47,11 +66,34 @@ function useRobotStore() {
   const [history, setHistory] = useState<ChartSample[]>([]);
   const ownerRef = useRef<Ownership>(null);
   const claimedAt = useRef(0);
+  const releasedAt = useRef(0);
   const mismatch = useRef({ count: 0, frame: "" });
   const lastReceipt = useRef(0);
   /** Changes with every operator decision, so an older attempt can never override a newer one. */
   const intent = useRef(0);
   const loseRef = useRef<(problem: unknown) => void>(() => {});
+  const [route, setRouteState] = useState<Route | null>(null);
+  const routeRef = useRef<Route | null>(null);
+  /** Changes whenever a person starts, pauses or drops a route. */
+  const routeRun = useRef(0);
+  /** Set while a route waits for its current goal; ordinary goals are announced instead. */
+  const runEnd = useRef<((end: RunEnd) => void) | null>(null);
+  const settleRun = useCallback((end: RunEnd) => {
+    const settle = runEnd.current;
+    runEnd.current = null;
+    settle?.(end);
+    return settle !== null;
+  }, []);
+  const setRoute = useCallback((next: Route | null) => {
+    routeRef.current = next;
+    setRouteState(next);
+  }, []);
+  /** Keep the route and its position, but let nothing continue it except a person. */
+  const holdRoute = useCallback((reason: string) => {
+    if (!routeRef.current || routeRef.current.phase === "paused") return;
+    routeRun.current++;
+    setRoute({ ...routeRef.current, phase: "paused", reason });
+  }, [setRoute]);
 
   const setOwner = useCallback((next: Ownership) => {
     ownerRef.current = next;
@@ -61,10 +103,12 @@ function useRobotStore() {
   /** Give up control now. Any running attempt to take it back ends too. */
   const halt = useCallback(() => {
     intent.current++;
+    settleRun({ kind: "stopped", reason: "Hành trình đã bị dừng." });
     void operatorControl.release();
+    if (ownerRef.current) releasedAt.current = Date.now();
     setOwner(null);
     setControlState("idle");
-  }, [setOwner]);
+  }, [setOwner, settleRun]);
 
   const announceEnd = useCallback((result?: string | null) => {
     const text = (result ?? "").toLowerCase();
@@ -73,12 +117,18 @@ function useRobotStore() {
     else showToast({ key: "navigation", tone: "error", title: "Robot không tới được mục tiêu", detail: navigationFailure(result) });
   }, []);
 
+  /** The goal ended on the robot itself. */
+  const finishRun = useCallback((result?: string | null) => {
+    const arrived = !result || result.toLowerCase().startsWith("succeeded");
+    const routed = settleRun(arrived ? { kind: "arrived" } : { kind: "failed", reason: navigationFailure(result) ?? "Nav2 dừng giữa chừng." });
+    halt();
+    if (!routed) announceEnd(result);
+  }, [announceEnd, halt, settleRun]);
+
   /** One attempt. Resolves to false when the operator changed their mind meanwhile. */
   const acquire = useCallback(async (source: Exclude<Ownership, null>, token: number, resume = false) => {
-    const granted = await operatorControl.claim(source, problem => loseRef.current(problem), end => {
-      halt();
-      announceEnd(end.navigationResult);
-    }, resume);
+    const granted = await operatorControl.claim(source, problem => loseRef.current(problem),
+      end => finishRun(end.navigationResult), resume);
     if (!granted || token !== intent.current) {
       if (granted) void operatorControl.release();
       return false;
@@ -88,7 +138,7 @@ function useRobotStore() {
     setOwner(source);
     setControlState("active");
     return true;
-  }, [announceEnd, halt, setOwner]);
+  }, [finishRun, setOwner]);
 
   /** Take manual control back after a hiccup. Speed stays zero until a drive key is pressed again. */
   const recover = useCallback(async (cause: unknown) => {
@@ -121,20 +171,22 @@ function useRobotStore() {
   const lose = useCallback((problem: unknown) => {
     const source = ownerRef.current;
     if (!source) return;
-    halt();
     const { title, detail, retry } = describeControlProblem(problem);
+    const routed = settleRun({ kind: "lost", reason: `${title}. ${detail}` });
+    halt();
     console.warn("Control ended:", problem);
+    if (routed) return;
     if (source === "manual" && retry) { void recover(problem); return; }
     showToast({
       key: source === "autonomous" ? "navigation" : "control", tone: "warning", title,
       detail: source === "autonomous" && retry ? "Robot đã dừng. Bấm Đi tới để tiếp tục." : detail,
     });
-  }, [halt, recover]);
+  }, [halt, recover, settleRun]);
   loseRef.current = lose;
 
-  useEffect(() => { halt(); }, [canOperate, user?.id, halt]);
+  useEffect(() => { routeRun.current++; setRoute(null); halt(); }, [canOperate, user?.id, halt, setRoute]);
   // The provider unmounts on sign-out: never leave a run behind.
-  useEffect(() => () => { intent.current++; void operatorControl.release(); }, []);
+  useEffect(() => () => { intent.current++; routeRun.current++; void operatorControl.release(); }, []);
 
   /** Telemetry is only the second opinion on ownership; heartbeats are the first. A single frame
    *  may predate the claim or repeat an old poll, so two new frames have to agree. */
@@ -149,15 +201,14 @@ function useRobotStore() {
     mismatch.current = { count: mismatch.current.count + 1, frame: next.timestamp };
     if (mismatch.current.count < 2) return;
     if (source === "autonomous" && next.control?.reason?.startsWith("Navigation finished")) {
-      halt();
-      announceEnd(next.telemetry?.navigation.result);
+      finishRun(next.telemetry?.navigation.result);
       return;
     }
     const blocked = Object.entries(next.sensors ?? {})
       .filter(([name, sensor]) => ["diagnostics", "imu", "encoders"].includes(name) && !sensor.valid)
       .map(([name, sensor]) => `${name}: ${sensor.reason}`).join("; ");
     lose(new ControlError(423, blocked ? `Control not ready: ${blocked}` : next.control?.reason ?? ""));
-  }, [announceEnd, halt, lose]);
+  }, [finishRun, lose]);
 
   const stopMove = useCallback(() => {
     if (ownerRef.current !== "manual") return;
@@ -257,6 +308,7 @@ function useRobotStore() {
 
   const takeControl = useCallback(async (source: Exclude<Ownership, null>) => {
     if (!canOperate) return false;
+    holdRoute("Bạn đã chuyển sang điều khiển khác.");
     halt();
     const token = intent.current;
     setControlState("acquiring");
@@ -277,22 +329,24 @@ function useRobotStore() {
       });
       return false;
     }
-  }, [acquire, canOperate, halt]);
+  }, [acquire, canOperate, halt, holdRoute]);
   const takeControlRef = useRef(takeControl);
   takeControlRef.current = takeControl;
 
   const releaseControl = useCallback(() => {
+    holdRoute("Bạn đã trả quyền điều khiển.");
     halt();
     dismissToast("control");
-  }, [halt]);
+  }, [halt, holdRoute]);
 
   /** One action: take autonomous control when needed, then send the goal. */
-  const navigateTo = useCallback(async (goal: RobotPose) => {
+  const navigateTo = useCallback(async (goal: RobotPose, name?: string) => {
+    holdRoute("Bạn đã gửi một mục tiêu riêng.");
     if (ownerRef.current !== "autonomous" && !(await takeControlRef.current("autonomous"))) return false;
     const token = intent.current;
     try {
       await operatorControl.goal(goal);
-      showToast({ key: "navigation", tone: "info", title: "Đã gửi mục tiêu", detail: `x ${goal.x.toFixed(2)} m, y ${goal.y.toFixed(2)} m` });
+      showToast({ key: "navigation", tone: "info", title: name ? `Đang đi tới ${name}` : "Đã gửi mục tiêu", detail: `x ${goal.x.toFixed(2)} m, y ${goal.y.toFixed(2)} m` });
       return true;
     } catch (problem) {
       if (token !== intent.current) return false; // Already ended and announced.
@@ -301,16 +355,91 @@ function useRobotStore() {
       showToast({ key: "navigation", tone: "error", title: dropped ? "Chưa gửi được mục tiêu" : title, detail });
       return false;
     }
-  }, [halt]);
+  }, [halt, holdRoute]);
 
   /** Releasing control is a STOP on the robot, so this works even when navigation itself is broken. */
   const cancelNavigation = useCallback(() => {
-    if (ownerRef.current !== "autonomous") return;
+    const onRoute = routeRef.current !== null && routeRef.current.phase !== "paused";
+    if (ownerRef.current !== "autonomous" && !onRoute) return;
+    holdRoute("Bạn đã tạm dừng lộ trình.");
     halt();
-    showToast({ key: "navigation", tone: "info", title: "Đã hủy hành trình" });
-  }, [halt]);
+    showToast({ key: "navigation", tone: "info", title: onRoute ? "Đã tạm dừng lộ trình" : "Đã hủy hành trình" });
+  }, [halt, holdRoute]);
+
+  /** Drive to one stop and resolve when it is over, whatever the way it ended. */
+  const driveTo = useCallback(async (stop: RouteStop, run: number, next: boolean, waypoint: boolean): Promise<RunEnd> => {
+    const changed: RunEnd = { kind: "stopped", reason: "Hành trình đã bị dừng." };
+    for (let attempt = 0; ; attempt++) {
+      halt();
+      const token = intent.current;
+      let ended: Promise<RunEnd> | null = null;
+      setControlState("acquiring");
+      try {
+        // After the first stop the claim is a continuation: the server refuses it once anybody
+        // pressed STOP or took over between two stops.
+        if (!(await acquire("autonomous", token, next))) return changed;
+        ended = new Promise<RunEnd>(resolve => { runEnd.current = resolve; });
+        await operatorControl.goal(stop, waypoint);
+        return await ended;
+      } catch (problem) {
+        if (token !== intent.current) return ended ?? changed; // Already ended: keep that reason.
+        runEnd.current = null;
+        halt();
+        const { title, detail, retry } = describeControlProblem(problem);
+        console.warn("Route stop refused:", problem);
+        if (!retry || attempt >= 3) return { kind: "lost", reason: `${title}. ${detail}` };
+        await sleep(1000 * (attempt + 1));
+        if (run !== routeRun.current) return changed;
+      }
+    }
+  }, [acquire, halt]);
+
+  const runRoute = useCallback(async (plan: Omit<Route, "phase" | "reason">) => {
+    if (!canOperate || !plan.stops.length) return;
+    const run = ++routeRun.current;
+    const { stops, loop, pauseS } = plan;
+    const total = stops.length;
+    let { index, rounds } = plan;
+    const show = (phase: Route["phase"], reason?: string) => setRoute({ stops, loop, pauseS, index, rounds, phase, reason });
+    for (let next = false; ; next = true) {
+      const stop = stops[index];
+      const last = !loop && index === total - 1;
+      show("driving");
+      const end = await driveTo(stop, run, next, !last);
+      if (run !== routeRun.current) return;
+      if (end.kind !== "arrived") {
+        show("paused", end.reason);
+        showToast({ key: "navigation", tone: "warning", title: `Lộ trình dừng ở điểm ${index + 1}/${total}`, detail: `${stop.name}: ${end.reason}` });
+        return;
+      }
+      if (last) {
+        setRoute(null);
+        showToast({ key: "navigation", tone: "success", title: "Đã đi hết lộ trình", detail: `${total} điểm, kết thúc ở ${stop.name}.` });
+        return;
+      }
+      const reached = index;
+      index = (index + 1) % total;
+      if (index === 0) rounds++;
+      showToast({ key: "navigation", tone: "info", title: `Đã tới ${stop.name}`, detail: `Điểm ${reached + 1}/${total}. Tiếp theo: ${stops[index].name}.` });
+      show("waiting");
+      await sleep(pauseS * 1000);
+      if (run !== routeRun.current) return;
+    }
+  }, [canOperate, driveTo, setRoute]);
+  const startRoute = useCallback((stops: RouteStop[], options: { loop: boolean; pauseS: number }) =>
+    void runRoute({ stops, ...options, index: 0, rounds: 0 }), [runRoute]);
+  const continueRoute = useCallback(() => {
+    if (routeRef.current?.phase === "paused") void runRoute(routeRef.current);
+  }, [runRoute]);
+  const dropRoute = useCallback(() => {
+    const moving = routeRef.current !== null && routeRef.current.phase !== "paused";
+    routeRun.current++;
+    setRoute(null);
+    if (moving) halt();
+  }, [halt, setRoute]);
 
   const requestStop = useCallback(async () => {
+    holdRoute("Bạn đã bấm STOP.");
     halt();
     setStopPending(true);
     try {
@@ -327,7 +456,7 @@ function useRobotStore() {
     } finally {
       setStopPending(false);
     }
-  }, [halt]);
+  }, [halt, holdRoute]);
   const requestStopRef = useRef(requestStop);
   requestStopRef.current = requestStop;
 
@@ -342,6 +471,8 @@ function useRobotStore() {
     dataAgeMs: snapshot?.bridge?.lastContactAgeMs ?? null,
     error,
     owner,
+    /** Somebody else in control, judged from telemetry. */
+    otherOwner: owner || Date.now() - releasedAt.current < RELEASE_ECHO_MS ? null : snapshot?.status.ownership ?? null,
     controlState,
     /** Why control is being taken back right now, in one sentence. */
     recoveryCause,
@@ -349,6 +480,10 @@ function useRobotStore() {
     releaseControl,
     navigateTo,
     cancelNavigation,
+    route,
+    startRoute,
+    continueRoute,
+    dropRoute,
     move,
     stopMove,
     requestStop,

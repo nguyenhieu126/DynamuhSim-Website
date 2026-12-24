@@ -90,6 +90,7 @@ class NavigationAdapter:
             self.pending = True
             self.cancel_at = None
             self.cache.navigation_result = None
+            self.cache.invalidate('feedback', 'Waiting for the first feedback of the new goal')
             try:
                 future = client.send_goal_async(goal, feedback_callback=lambda msg: self.cache.receive('feedback', msg))
             except Exception:

@@ -78,6 +78,13 @@ class Goal(Model):
     x:float=Field(ge=-100,le=100)
     y:float=Field(ge=-100,le=100)
     yaw:float=Field(ge=-180,le=180)
+    waypoint: bool = False  # a stop on a longer route: no notification or email on arrival
+
+
+class InitialPose(Model):
+    x:float=Field(ge=-100,le=100)
+    y:float=Field(ge=-100,le=100)
+    yaw:float=Field(ge=-180,le=180)
 
 
 # Fixed texts written by the bridge and the Arbiter; anything else is not forwarded to the browser.
@@ -169,7 +176,7 @@ async def goal(body:Goal,request:Request):
 
 
 @router.post('/control/initialpose', dependencies=[Depends(require_operator)])
-async def initial_pose(body:Goal,request:Request):
+async def initial_pose(body:InitialPose,request:Request):
     c=request.app.state.control
     return await invoke(c.initial_pose,authorize_control(request),body)
 

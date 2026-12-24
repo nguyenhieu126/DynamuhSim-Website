@@ -56,6 +56,8 @@ class Settings(BaseSettings):
         "http://localhost:5173", "http://127.0.0.1:5173",
     ]
     settings_file: Path = Path("data/demo-settings.json")
+    # Named map positions shared by all operators; a file, so they work without the database.
+    places_file: Path = Path("data/places.json")
 
     # Off: no goal photo, OCR, room notification or upload. Stored captures are kept untouched.
     room_recognition_enabled: bool = False

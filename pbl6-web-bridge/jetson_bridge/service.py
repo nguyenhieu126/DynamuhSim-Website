@@ -85,12 +85,13 @@ def parse_have(header):
     return have
 
 
-def serialize_snapshot(state, have=None, compact=False, meta=None):
+def serialize_snapshot(state, have=None, compact=False, meta=None, features=frozenset()):
     """JSON bytes for /snapshot.
 
     have=None  -> legacy consumer: full grids, no gridVersions, no new metadata fields.
     have=dict  -> versioned consumer: grids whose version the backend already holds are
                   omitted (null) and announced in gridVersions so the backend reuses its copy.
+    features   -> fields the backend says it understands; older backends reject unknown ones.
     """
     snap = state.snapshot()
     exclude = {}
@@ -104,6 +105,8 @@ def serialize_snapshot(state, have=None, compact=False, meta=None):
         skip = {name: True for name in GRID_NAMES if have.get(name) and have.get(name) == versions.get(name)}
         if skip and snap.telemetry is not None:
             exclude['telemetry'] = skip
+    if 'rooms' not in features and snap.telemetry is not None:
+        exclude['telemetry'] = {**exclude.get('telemetry', {}), 'rooms': True}
     data = snap.model_dump(mode='json', exclude=exclude or None, exclude_none=compact)
     for item in data.get('navigationCompletions') or ():
         if item.get('status') == 'SUCCEEDED' and item.get('reason') is None:
@@ -490,13 +493,15 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
                 'control':snap.control,'navigation':snap.telemetry.navigation if snap.telemetry else None}
 
     @app.get('/snapshot',dependencies=[Depends(auth)])
-    def snapshot(accept_encoding: str = Header(default=''), x_pbl6_grid_have: str | None = Header(default=None)):
+    def snapshot(accept_encoding: str = Header(default=''), x_pbl6_grid_have: str | None = Header(default=None),
+                 x_pbl6_features: str = Header(default='')):
         control.sync()
         state.temperature = host_temperature()
         have = parse_have(x_pbl6_grid_have) if x_pbl6_grid_have is not None else None
         started = time.perf_counter()
         meta = (boot_id, next(snapshot_seq)) if have is not None else None
-        payload = serialize_snapshot(state, have=have, compact=have is not None, meta=meta)
+        payload = serialize_snapshot(state, have=have, compact=have is not None, meta=meta,
+                                     features={name.strip() for name in x_pbl6_features.split(',')})
         ms = (time.perf_counter() - started) * 1000
         snapshot_stats['count'] += 1
         snapshot_stats['delta' if have is not None else 'legacy'] += 1

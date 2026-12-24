@@ -52,14 +52,14 @@ function Readouts() {
 export default function ManualControl() {
   const [speed, setSpeed] = useState(START_SPEED);
   const { active, press, release, enabled } = useManualControl(speed);
-  const { canOperate, owner, controlState, recoveryCause, link, snapshot, takeControl, releaseControl } = useRobot();
+  const { canOperate, owner, otherOwner, controlState, recoveryCause, link, snapshot, takeControl, releaseControl } = useRobot();
   // Whenever control ends, the next start is slow again, also after an automatic reconnect.
   useEffect(() => {
     if (owner === "manual") return () => setSpeed(START_SPEED);
   }, [owner]);
   const ready = snapshot?.status.controlVerified === true;
-  const elsewhere = !owner && snapshot?.status.ownership === "manual";
-  const navigating = owner === "autonomous" || (!owner && snapshot?.status.ownership === "autonomous");
+  const elsewhere = otherOwner === "manual";
+  const navigating = owner === "autonomous" || otherOwner === "autonomous";
   const driving = owner === "manual";
   const waiting = controlState === "acquiring" || controlState === "recovering";
   const limit = snapshot?.control?.limits?.[0];
