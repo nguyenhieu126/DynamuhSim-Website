@@ -1,5 +1,6 @@
 """Single-use password recovery links. No raw tokens in DB, responses or server URLs."""
 import hmac
+import ipaddress
 import logging
 import re
 import secrets
@@ -14,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import COOKIE, HASHER, check_origin, digest
 from app.api.registration import ip_address
+from app.core.config import PRIVATE_NETWORKS
 from app.db.database import DatabaseConfigurationError
 from app.db.transactions import transaction_locks
 from app.db.models import AuthAuditLog, AuthChallenge, AuthSession, AuditOutcome, ChallengePurpose, User, UserStatus
@@ -36,12 +38,24 @@ class ResetRequest(BaseModel):
     password: SecretStr
 
 
+def local_host(host):
+    """Loopback or a private-network IP literal: the same LAN where the website itself runs over HTTP."""
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or any(address in ipaddress.ip_network(network) for network in PRIVATE_NETWORKS
+                                      if ipaddress.ip_network(network).version == address.version)
+
+
 def public_origin(settings):
     # Never build password reset links from attacker-controlled Host/forwarding headers.
     url = urlsplit(settings.public_web_url)
     if (not url.hostname or url.username or url.password or url.query or url.fragment
             or url.path not in {"", "/"} or url.scheme not in {"https", "http"}
-            or (url.scheme == "http" and url.hostname not in {"localhost", "127.0.0.1", "::1"})):
+            or (url.scheme == "http" and not local_host(url.hostname))):
         raise MailUnavailable("Invalid public web origin.")
     return settings.public_web_url.rstrip("/")
 

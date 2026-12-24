@@ -60,6 +60,8 @@ case "${1:---readonly}" in
       export PBL6_ENABLE_TRAVERSABILITY_SUPERVISOR=false
     else
       export PBL6_ENABLE_NAVIGATION=true
+      # Matches the backend default: a short Wi-Fi stall must not abort a running Nav2 goal.
+      export PBL6_AUTO_LEASE_MS="${PBL6_AUTO_LEASE_MS:-3000}"
     fi
     echo 'Live control requested. Keep a physical stop available; readiness gates still apply.'
     ;;

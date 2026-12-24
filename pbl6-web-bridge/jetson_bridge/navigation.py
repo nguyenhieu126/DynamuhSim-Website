@@ -2,6 +2,7 @@
 import logging
 import math
 import secrets
+import time
 from datetime import datetime, timezone
 from threading import RLock
 
@@ -23,6 +24,7 @@ class NavigationAdapter:
                 pass
         self.handle, self.pending, self.lock = None, False, RLock()
         self.cancel_sent = False
+        self.cancel_at = None  # monotonic time of the first cancel request for the current goal
         self.ended_lease = None  # lease of the goal that just ended by itself (not STOP/cancel)
 
     def set_initial_pose(self, x, y, yaw):
@@ -33,7 +35,6 @@ class NavigationAdapter:
                 raise PermissionError('Stop active navigation before setting initial pose')
             if not all(math.isfinite(v) for v in (x, y, yaw)) or max(abs(x), abs(y)) > 100 or abs(yaw) > 180:
                 raise ValueError('Invalid initial pose')
-            import time
             from geometry_msgs.msg import PoseWithCovarianceStamped
             if self._initialpose_pub is None:
                 self._initialpose_pub = self.pose_node.create_publisher(
@@ -87,6 +88,7 @@ class NavigationAdapter:
             goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = math.sin(angle), math.cos(angle)
             generation = self.control.generation
             self.pending = True
+            self.cancel_at = None
             self.cache.navigation_result = None
             try:
                 future = client.send_goal_async(goal, feedback_callback=lambda msg: self.cache.receive('feedback', msg))
@@ -164,6 +166,7 @@ class NavigationAdapter:
                 self.cache.navigation_result = 'Result unavailable'
             self.handle = None
             self.cancel_sent = False
+            self.cancel_at = None
             if self.control.lease == lease:
                 self.ended_lease = lease
             self.control.stop('Navigation finished; fresh ownership required')
@@ -173,9 +176,27 @@ class NavigationAdapter:
             except Exception as error:
                 logger.warning("Navigation completion unavailable (%s)", type(error).__name__)
 
-    def cancel(self):
+    def abandon_stuck(self, after=5.):
+        """Forget a goal whose cancellation Nav2 never confirmed (crashed or restarted action server).
+
+        It blocked every later claim, manual included, until the bridge restarted. The old goal still
+        cannot move the robot: Nav2 output needs an autonomous lease authorized for a new goal."""
         with self.lock:
-            self.control.stop('Navigation cancellation requested')
+            if not self.pending and self.handle is None:
+                return True
+            if self.control.lease or self.cancel_at is None or time.monotonic() - self.cancel_at < after:
+                return False
+            logger.warning("Nav2 did not confirm cancellation within %.0f s; releasing the old goal", after)
+            self.handle, self.pending, self.cancel_sent, self.cancel_at = None, False, False, None
+            self.cache.navigation_result = 'Cancellation unconfirmed'
+            return True
+
+    def cancel(self, reason='Navigation cancellation requested'):
+        with self.lock:
+            # Keep the first cause (for example an expired dead-man) instead of hiding it.
+            self.control.stop(reason if self.control.lease else self.control.reason)
+            if self.cancel_at is None and (self.pending or self.handle is not None):
+                self.cancel_at = time.monotonic()
             if self.handle is None:
                 return {'requested': True, 'acknowledged': False, 'message': 'No accepted goal handle; any pending goal will be canceled on acceptance'}
             if not self.cancel_sent:

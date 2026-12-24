@@ -232,3 +232,49 @@ def test_retained_event_does_not_notify_accounts_verified_after_completion(db):
                 user.email_verified_at = result.completedAt + timedelta(seconds=1)
         session.commit()
     assert record_goal_reached(db, "PBL6-01", result) == 0
+
+
+def smtp_settings():
+    return Settings(_env_file=None, smtp_host="smtp.batch.invalid", smtp_username="batch",
+                    smtp_password="test", email_from="sender@example.com")
+
+
+def test_batch_reuses_one_smtp_connection_and_isolates_a_refused_recipient(db):
+    record_goal_reached(db, "PBL6-01", completion())
+    smtp = MagicMock()
+    smtp.send_message.side_effect = [smtplib.SMTPRecipientsRefused({"admin@example.com": (550, b"no")}), {}]
+    with patch("app.services.verification_mail.smtplib.SMTP") as factory:
+        factory.return_value.__enter__.return_value = smtp
+        assert process_pending(db, smtp_settings(), limit=10) == 2
+    with db.session() as session:
+        assert sorted(r.email_status for r in session.scalars(select(Notification))) == ["FAILED", "SENT"]
+
+    record_goal_reached(db, "PBL6-01", SimpleNamespace(**{**vars(completion()), "goalId": "b" * 32}))
+    smtp.send_message.side_effect = None
+    smtp.send_message.return_value = {}
+    with patch("app.services.verification_mail.smtplib.SMTP") as factory:
+        factory.return_value.__enter__.return_value = smtp
+        assert process_pending(db, smtp_settings(), limit=10) == 2
+        assert process_pending(db, smtp_settings(), limit=10) == 0
+    assert factory.call_count <= 1  # Two messages, at most one connection.
+
+
+def test_new_event_wakes_the_email_worker_without_waiting_for_the_poll(db, monkeypatch):
+    import asyncio
+    from app.services import notification_runtime as runtime_module
+
+    delivered = asyncio.Event()
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        runtime = runtime_module.NotificationRuntime(db, None, Settings(_env_file=None))
+        worker = asyncio.create_task(runtime.run_email())
+        await asyncio.sleep(.05)
+        with patch("app.services.notifications.send_email",
+                   side_effect=lambda *a, **k: loop.call_soon_threadsafe(delivered.set)) as send:
+            await asyncio.to_thread(record_goal_reached, db, "PBL6-01", completion())
+            await asyncio.wait_for(delivered.wait(), 1)
+            runtime.stop.set()
+            await asyncio.wait_for(worker, 2)
+            assert send.call_count == 2
+    asyncio.run(scenario())

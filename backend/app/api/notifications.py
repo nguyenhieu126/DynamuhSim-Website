@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.api.auth import CurrentUser, check_origin, require_user
 from app.db.database import DatabaseConfigurationError
 from app.db.models import Notification
+from app.services.notifications import changes, hidden_types
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
 
@@ -50,17 +51,26 @@ def public_item(row: Notification) -> NotificationItem:
                             metadata=row.event_metadata)
 
 
-def unread_count(session, user_id: UUID) -> int:
+def visible(user_id: UUID, hidden: frozenset[str]) -> list:
+    """Rows of removed features stay stored, but no longer show up or count as unread."""
+    filters = [Notification.user_id == user_id]
+    if hidden:
+        filters.append(Notification.type.not_in(hidden))
+    return filters
+
+
+def unread_count(session, user_id: UUID, hidden: frozenset[str] = frozenset()) -> int:
     return session.scalar(select(func.count()).select_from(Notification).where(
-        Notification.user_id == user_id, Notification.is_read.is_(False)))
+        *visible(user_id, hidden), Notification.is_read.is_(False)))
 
 
 def notification_page(database, user_id: UUID, *, limit: int = 10, offset: int = 0,
                       type: str | None = None, severity: str | None = None,
                       email_status: str | None = None, is_read: bool | None = None,
-                      since: datetime | None = None, until: datetime | None = None) -> NotificationPage:
+                      since: datetime | None = None, until: datetime | None = None,
+                      hidden_types: frozenset[str] = frozenset()) -> NotificationPage:
     as_of = datetime.now(timezone.utc)
-    filters = [Notification.user_id == user_id]
+    filters = visible(user_id, hidden_types)
     for column, value in ((Notification.type, type), (Notification.severity, severity),
                           (Notification.email_status, email_status), (Notification.is_read, is_read)):
         if value is not None:
@@ -69,12 +79,12 @@ def notification_page(database, user_id: UUID, *, limit: int = 10, offset: int =
         filters.append(Notification.created_at >= since)
     if until is not None:
         filters.append(Notification.created_at <= until)
-    with database.session() as session:
+    with database.read_session() as session:
         rows = session.scalars(select(Notification).where(*filters).order_by(
             Notification.created_at.desc(), Notification.id.desc()).offset(offset).limit(limit)).all()
         total = session.scalar(select(func.count()).select_from(Notification).where(*filters))
         return NotificationPage(user_id=user_id, items=[public_item(row) for row in rows], total=total,
-                                unread_count=unread_count(session, user_id), as_of=as_of)
+                                unread_count=unread_count(session, user_id, hidden_types), as_of=as_of)
 
 
 @router.get("", response_model=NotificationPage)
@@ -86,7 +96,8 @@ def list_notifications(request: Request, user: CurrentUser = Depends(require_use
     try:
         return notification_page(request.app.state.database, user.id, limit=limit, offset=offset,
                                  type=type, severity=severity, email_status=email_status,
-                                 is_read=is_read, since=since, until=until)
+                                 is_read=is_read, since=since, until=until,
+                                 hidden_types=hidden_types(request.app.state.settings))
     except (SQLAlchemyError, DatabaseConfigurationError):
         raise HTTPException(503, "Notification history unavailable.") from None
 
@@ -95,7 +106,8 @@ def list_notifications(request: Request, user: CurrentUser = Depends(require_use
 def get_unread_count(request: Request, user: CurrentUser = Depends(require_user)):
     try:
         with request.app.state.database.session() as session:
-            return UnreadCount(user_id=user.id, unread_count=unread_count(session, user.id), as_of=datetime.now(timezone.utc))
+            return UnreadCount(user_id=user.id, unread_count=unread_count(
+                session, user.id, hidden_types(request.app.state.settings)), as_of=datetime.now(timezone.utc))
     except (SQLAlchemyError, DatabaseConfigurationError):
         raise HTTPException(503, "Notification history unavailable.") from None
 
@@ -115,7 +127,9 @@ def mark_read(request: Request, user_id: UUID, notification_id: UUID | None = No
             session.execute(update(Notification).where(*filters, Notification.is_read.is_(False))
                             .values(is_read=True, read_at=datetime.now(timezone.utc)))
             session.commit()
-            return UnreadCount(user_id=user_id, unread_count=unread_count(session, user_id), as_of=datetime.now(timezone.utc))
+            changes.bump()
+            return UnreadCount(user_id=user_id, unread_count=unread_count(
+                session, user_id, hidden_types(request.app.state.settings)), as_of=datetime.now(timezone.utc))
     except (SQLAlchemyError, DatabaseConfigurationError):
         raise HTTPException(503, "Notification history unavailable.") from None
 

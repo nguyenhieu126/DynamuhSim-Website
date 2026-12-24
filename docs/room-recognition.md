@@ -1,5 +1,9 @@
 # Nhận diện số phòng (Jetson chụp ảnh → server OCR)
 
+> **Đã tắt.** Giao diện web đã gỡ bỏ. Backend mặc định `PBL6_ROOM_RECOGNITION_ENABLED=false`: không chụp ảnh
+> tại goal, không OCR, không tạo thông báo phòng, upload trả 503. Ảnh và bản ghi cũ được giữ nguyên.
+> Tài liệu dưới đây chỉ áp dụng khi bật lại biến này; giao diện cũ nằm trong lịch sử git.
+
 Khi robot tới một goal Nav2, Jetson chụp **một ảnh RGB** và đẩy lên backend qua HTTP. Toàn bộ
 nhận diện số phòng (ví dụ `E2.104`) chạy trên server này; Jetson không chạy OCR. Luồng bridge
 kéo dữ liệu (`PBL6_JETSON_BRIDGE_URL`), các khóa điều khiển và chế độ DEMO không thay đổi.

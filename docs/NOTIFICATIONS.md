@@ -50,7 +50,7 @@ ADMIN và OPERATOR, trạng thái ACTIVE, email đã xác thực và địa ch�
 | GET | /api/notifications/{id} | Chi tiết thuộc tài khoản |
 | POST | /api/notifications/{id}/read | Đọc một thông báo |
 | POST | /api/notifications/read-all | Đọc tất cả |
-| WS | /ws/telemetry?notifications=1 | Snapshot riêng tài khoản khoảng 2 giây/lần, cùng luồng telemetry |
+| WS | /ws/telemetry?notifications=1 | Snapshot riêng tài khoản, gửi ngay khi có thay đổi (tối thiểu 30 giây/lần), cùng luồng telemetry |
 
 Thời gian REST dùng ISO 8601. Snapshot lịch sử và phản hồi đọc gồm user_id cùng thời điểm as_of; Frontend kiểm tra tài khoản và gửi expected_user_id khi đánh dấu đọc để tránh thao tác nhầm phiên giữa nhiều tab. Dữ liệu người nhận và thông tin lỗi SMTP không trả về client. Không có API công khai để tạo sự kiện robot hoặc chỉ định email gửi.
 
@@ -101,7 +101,7 @@ Hoặc sử dụng Docker Compose theo README. Không đổi cấu hình vận h
 - Kiểm thử email thật chỉ sau khi được phê duyệt địa chỉ nhận, trên môi trường test chỉ có Admin/Operator thử nghiệm đủ điều kiện. Kiểm tra notification xuất hiện trước trạng thái SENT, nội dung email và timestamps Asia/Ho_Chi_Minh; đối chiếu Brevo nếu UNKNOWN.
 - Sau khi được phép nghiệm thu robot và bảo đảm quy trình an toàn hiện hành, đăng nhập bằng tài khoản Operator hoặc Admin, lấy quyền Auto, chọn mục tiêu hợp lệ trên map và chạy nhiệm vụ. Kiểm tra Action Result thực tế SUCCEEDED, ID mục tiêu, một notification mỗi người nhận, email, toast, badge và Event Timeline. Thử đánh dấu đọc ở cả hai nơi, refresh/reconnect. Kiểm tra nhiệm vụ hủy/thất bại/STOP không tạo GOAL_REACHED.
 - Bridge giữ 64 kết quả gần nhất trong RAM; nếu Bridge restart hoặc mất kết nối đủ lâu để lịch sử bị thay thế trước khi Backend lưu, kết quả có thể mất. Khi đã lưu, thông báo và hàng đợi SMTP tồn tại qua restart Backend. Không thể đảm bảo exactly-once qua SMTP khi phản hồi nhà cung cấp bị mất.
-- Thông báo được đồng bộ tức thời theo chu kỳ WebSocket, với REST fallback khi stream gián đoạn. Thao tác đọc không thay đổi trạng thái an toàn hay quyền điều khiển robot. Trên Manual Control và Mapping & Navigation, toast tìm vùng trống trong viewport, tránh vùng bản đồ và các nút điều khiển. Nếu màn hình quá nhỏ không còn vùng an toàn, toast nghiêm trọng được giữ trong hàng chờ hiển thị khi có khoảng trống; lịch sử và badge vẫn truy cập được.
+- Thông báo được đồng bộ tức thời theo chu kỳ WebSocket, với REST fallback khi stream gián đoạn. Thao tác đọc không thay đổi trạng thái an toàn hay quyền điều khiển robot. Mọi thông báo tạm thời dùng chung một khung cố định ở góc trái dưới (phía trên sidebar), nên không che bản đồ hay nút điều khiển. Mỗi chủ đề chỉ có một thông báo, tối đa ba cái cùng lúc, tự ẩn sau 4–8 giây và luôn có nút đóng. Ngoại lệ duy nhất: STOP không tới được robot thì giữ lại cho đến khi người dùng đóng.
 
 ## Phạm vi file
 
@@ -156,3 +156,10 @@ Git working tree gồm các thay đổi phạm vi mô tả bên trên. Diff đã
 - Tổng Playwright: 23/23 test đã chọn PASS (13 mock UI/hardware và 10 browser integration cục bộ). Các bộ browser khác không được chạy toàn bộ; xác minh robot thật và Brevo thật vẫn NOT TESTED.
 
 Tổng phạm vi Git tại bàn giao: 19 tệp tracked được chỉnh sửa (387 dòng thêm, 41 dòng xóa theo `git diff --numstat`) và 16 tệp mới chưa tracked, gồm migration, module, test và tài liệu.
+
+## Tốc độ gửi email
+
+Sự kiện mới đánh thức worker ngay (không chờ chu kỳ). Worker nhận tối đa 10 thư mỗi lượt, gửi qua một kết nối
+SMTP dùng lại và ghi kết quả một lần. Mã xác minh và liên kết đặt lại mật khẩu dùng kết nối riêng, không xếp hàng
+sau thông báo robot. Với độ trễ đo được (Neon us-east-1 ~270 ms, Brevo ~140 ms mỗi vòng), 4 người nhận mất ~6,5 giây
+thay vì ~33 giây. Phần còn lại chủ yếu là khoảng cách tới database.

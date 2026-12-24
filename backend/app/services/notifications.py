@@ -5,7 +5,7 @@ import logging
 import re
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import bindparam, or_, select, update
 
 from app.db.models import Notification, Role, User, UserStatus
 from app.db.transactions import transaction_locks
@@ -35,6 +35,30 @@ SEVERITY_COLOR = {
     "SUCCESS": "#15803d", "INFO": "#1d4ed8", "WARNING": "#b45309",
     "ERROR": "#b91c1c", "CRITICAL": "#991b1b",
 }
+
+
+ROOM_TYPES = frozenset({"ROOM_RECOGNIZED", "ROOM_UNVERIFIED"})
+
+
+class ChangeFeed:
+    """In-process signal that replaces polling a remote database every two seconds per browser tab."""
+
+    def __init__(self):
+        self.version = 0
+        self.email_listeners = set()
+
+    def bump(self, email=False):
+        self.version += 1
+        if email:
+            for listener in tuple(self.email_listeners):
+                listener()
+
+
+changes = ChangeFeed()
+
+
+def hidden_types(settings):
+    return frozenset() if getattr(settings, "room_recognition_enabled", False) else ROOM_TYPES
 
 
 def utc_now():
@@ -74,7 +98,9 @@ def record_event(database, *, event_id, event_type, title, message, metadata, em
         ]
         session.add_all(rows)
         session.commit()
-        return len(rows)
+    if rows:
+        changes.bump(email=email_required)
+    return len(rows)
 
 
 def record_goal_reached(database, robot_name, completion):
@@ -102,6 +128,12 @@ def record_goal_reached(database, robot_name, completion):
     )
 
 
+def failure_text(reason):
+    """Nav2 result for people; the raw reason stays in the metadata."""
+    code = re.search(r"Nav2 error (\d+)", reason or "")
+    return f"Nav2 báo lỗi {code[1]}" if code else "Nav2 dừng giữa chừng"
+
+
 def record_goal_failed(database, robot_name, completion):
     """Called for an authenticated, aborted/failed Nav2 Action Result."""
     start = completion.startedAt
@@ -114,7 +146,7 @@ def record_goal_failed(database, robot_name, completion):
         raise ValueError("Invalid navigation completion timestamps.")
     goal = {"x": completion.goal.x, "y": completion.goal.y, "yaw": completion.goal.yaw}
     reason = getattr(completion, "reason", None) or "Aborted"
-    title = "Robot điều hướng thất bại (FAILED)"
+    title = "Robot không tới được mục tiêu"
     metadata = {
         "robot": robot_name, "goal_id": completion.goalId,
         "goal": goal, "started_at": start.astimezone(timezone.utc).isoformat(),
@@ -125,7 +157,7 @@ def record_goal_failed(database, robot_name, completion):
     return record_event(
         database, event_id=f"NAVIGATION_FAILED:{completion.goalId}", event_type="NAVIGATION_FAILED",
         title=title,
-        message=f"Robot {robot_name} không thể tới mục tiêu x={goal['x']:.2f} m, y={goal['y']:.2f} m ({reason}).",
+        message=f"Robot {robot_name} không thể tới mục tiêu x={goal['x']:.2f} m, y={goal['y']:.2f} m ({failure_text(reason)}).",
         metadata=metadata, email_required=True, occurred_at=end,
     )
 
@@ -169,6 +201,9 @@ def record_room_capture(database, capture, email_policy="none"):
                         occurred_at=capture.captured_at)
 
 
+STATUS_LABEL = {"SUCCEEDED": "Thành công", "ABORTED": "Không hoàn thành"}
+
+
 def mail_content(notification):
     data = notification.event_metadata
     rows = []
@@ -187,7 +222,7 @@ def mail_content(notification):
     if data.get("duration_seconds") is not None:
         rows.append(("Thời gian hoàn thành", f"{data['duration_seconds']:.1f} giây"))
     if data.get("status"):
-        rows.append(("Trạng thái", str(data["status"])))
+        rows.append(("Trạng thái", STATUS_LABEL.get(data["status"], str(data["status"]))))
     text_rows = "\n".join(f"{label}: {value}" for label, value in rows)
     body = f"DynamuhSim\n\n{notification.title}\n{notification.message}\n\n{text_rows}\n\nĐây là email tự động từ hệ thống DynamuhSim."
     html_rows = "".join(
@@ -210,66 +245,68 @@ def mail_content(notification):
     return f"[DynamuhSim] {notification.title}", body, html
 
 
-def process_pending(database, settings):
-    """Atomically claim one job, commit, send outside the transaction, then record outcome."""
+def process_pending(database, settings, limit=1):
+    """Atomically claim up to ``limit`` jobs, commit, send outside the transaction, then record outcomes.
+
+    Returns the number of claimed jobs. One batch shares its database round trips and SMTP connection."""
     now = utc_now()
     with database.session() as session:
         # If the process died after claiming, whether SMTP accepted is unknown.
         session.execute(update(Notification).where(
             Notification.email_status == "PROCESSING",
             Notification.claimed_at < now - CLAIM_TIMEOUT,
-        ).values(email_status="UNKNOWN", error_message="Interrupted delivery; acceptance unknown."))
+        ).values(email_status="UNKNOWN", error_message="Interrupted delivery; acceptance unknown.")
+            .execution_options(synchronize_session=False))
         ready = (
             Notification.email_status == "PENDING",
             or_(Notification.next_attempt_at.is_(None), Notification.next_attempt_at <= now),
         )
-        candidate = (select(Notification.id).where(*ready)
-                     .order_by(Notification.created_at, Notification.id).limit(1).scalar_subquery())
-        claimed_id = session.scalar(update(Notification).where(
-            Notification.id == candidate, *ready,
-        ).values(email_status="PROCESSING", claimed_at=now,
-                 retry_count=Notification.retry_count + 1).returning(Notification.id))
+        candidates = (select(Notification.id).where(*ready)
+                      .order_by(Notification.created_at, Notification.id).limit(limit))
+        claimed = session.scalars(update(Notification).where(
+            Notification.id.in_(candidates), *ready,
+        ).values(email_status="PROCESSING", claimed_at=now, retry_count=Notification.retry_count + 1)
+            .returning(Notification.id).execution_options(synchronize_session=False)).all()
+        jobs = session.execute(select(Notification, User).outerjoin(User, User.id == Notification.user_id).where(
+            Notification.id.in_(claimed)).order_by(Notification.created_at, Notification.id)).all() if claimed else []
+        session.expunge_all()
         session.commit()
-        if claimed_id is None:
-            return False
-        notification = session.get(Notification, claimed_id)
-        if notification is None:
-            return True
-        user = session.get(User, notification.user_id)
-        allowed = eligible(user) and user.email == notification.recipient_email
+    if not claimed:
+        return 0
 
-    error = None
-    next_attempt = None
-    sent_at = None
-    if not allowed:
-        status = "NOT_REQUIRED"
-        error = "Recipient is no longer eligible."
-    else:
-        try:
-            subject, body, html = mail_content(notification)
-            send_email(settings, notification.recipient_email, subject, body, html=html)
-            status = "SENT"
-            sent_at = utc_now()
-        except MailDeliveryError as failure:
-            status = failure.status
-            error = "Email delivery unavailable."
-            if status == "PENDING":
-                if notification.retry_count >= MAX_EMAIL_ATTEMPTS:
-                    status = "FAILED"
-                else:
-                    next_attempt = utc_now() + timedelta(seconds=60 * 2 ** (notification.retry_count - 1))
-        except MailUnavailable:
-            status, error = "FAILED", "Email configuration unavailable."
-        except Exception:
-            status, error = "UNKNOWN", "Email delivery interrupted; acceptance unknown."
+    outcomes = [deliver(settings, notification, user) for notification, user in jobs]
+    if outcomes:
+        table = Notification.__table__
+        with database.session() as session:
+            session.connection().execute(update(table).where(
+                table.c.id == bindparam("job"), table.c.email_status == "PROCESSING", table.c.claimed_at == now,
+            ).values(email_status=bindparam("status"), error_message=bindparam("error"), sent_at=bindparam("sent"),
+                     next_attempt_at=bindparam("retry"), claimed_at=None), outcomes)
+            session.commit()
+        changes.bump()
+    for outcome in outcomes:
+        if outcome["status"] in ("FAILED", "UNKNOWN"):
+            logger.warning("Notification email job %s ended with status %s.", outcome["job"], outcome["status"])
+    return len(claimed)
 
-    with database.session() as session:
-        session.execute(update(Notification).where(
-            Notification.id == claimed_id, Notification.email_status == "PROCESSING",
-            Notification.claimed_at == now,
-        ).values(email_status=status, error_message=error, sent_at=sent_at,
-                 next_attempt_at=next_attempt, claimed_at=None))
-        session.commit()
-    if status in ("FAILED", "UNKNOWN"):
-        logger.warning("Notification email job %s ended with status %s.", claimed_id, status)
-    return True
+
+def deliver(settings, notification, user):
+    outcome = {"job": notification.id, "status": "SENT", "error": None, "sent": None, "retry": None}
+    if not (eligible(user) and user.email == notification.recipient_email):
+        return {**outcome, "status": "NOT_REQUIRED", "error": "Recipient is no longer eligible."}
+    try:
+        subject, body, html = mail_content(notification)
+        send_email(settings, notification.recipient_email, subject, body, html=html)
+        return {**outcome, "sent": utc_now()}
+    except MailDeliveryError as failure:
+        outcome.update(status=failure.status, error="Email delivery unavailable.")
+        if failure.status == "PENDING":
+            if notification.retry_count >= MAX_EMAIL_ATTEMPTS:
+                outcome["status"] = "FAILED"
+            else:
+                outcome["retry"] = utc_now() + timedelta(seconds=60 * 2 ** (notification.retry_count - 1))
+        return outcome
+    except MailUnavailable:
+        return {**outcome, "status": "FAILED", "error": "Email configuration unavailable."}
+    except Exception:
+        return {**outcome, "status": "UNKNOWN", "error": "Email delivery interrupted; acceptance unknown."}

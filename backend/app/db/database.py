@@ -1,15 +1,21 @@
 """Lazy SQLAlchemy/Psycopg connections. No startup DDL or automatic migrations."""
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from pydantic import SecretStr
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine, URL, make_url
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DisconnectionError, SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
+
+
+# A pooled connection used this recently is trusted without a liveness query. The hosted database is
+# ~270 ms away, so an unconditional pre-ping added a full round trip to every single request.
+PING_AFTER_IDLE_S = 20.
 
 
 class DatabaseConfigurationError(ValueError):
@@ -39,8 +45,34 @@ def create_database_engine(secret: SecretStr | None, *, direct: bool = False) ->
     if direct and "-pooler." in (url.host or ""):
         raise DatabaseConfigurationError("A direct PostgreSQL endpoint is required for migrations and Admin bootstrap.")
     options = {"poolclass": NullPool} if direct else {"pool_size": 5, "max_overflow": 0, "pool_timeout": 5, "pool_use_lifo": True}
-    return create_engine(url, pool_pre_ping=True, echo=False,
-                         hide_parameters=True, connect_args={"connect_timeout": 5, "prepare_threshold": None}, **options)
+    # Without these limits a Wi-Fi change leaves requests waiting on a dead TCP connection for minutes.
+    network = {"keepalives": 1, "keepalives_idle": 10, "keepalives_interval": 5, "keepalives_count": 3,
+               "tcp_user_timeout": 8000}
+    engine = create_engine(url, echo=False, hide_parameters=True,
+                           connect_args={"connect_timeout": 5, "prepare_threshold": None, **network}, **options)
+    if not direct:
+        ping_idle_connections(engine)
+    return engine
+
+
+def ping_idle_connections(engine: Engine):
+    """Like pool_pre_ping, but only for connections that sat idle long enough to have been dropped."""
+    @event.listens_for(engine, "checkin")
+    def released(_connection, record):
+        record.info["released_at"] = time.monotonic()
+
+    @event.listens_for(engine, "checkout")
+    def acquired(connection, record, _proxy):
+        released_at = record.info.get("released_at")
+        if released_at is None or time.monotonic() - released_at < PING_AFTER_IDLE_S:
+            return
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT 1")
+            connection.rollback()
+        except Exception:
+            # The pool discards this connection and retries with a fresh one.
+            raise DisconnectionError() from None
 
 
 def connection_status(engine: Engine) -> str:
@@ -66,6 +98,13 @@ class Database:
     def session(self):
         with Session(self.engine, expire_on_commit=False, autoflush=False) as session:
             # Callers explicitly commit; exceptional/unfinished work rolls back on close.
+            yield session
+
+    @contextmanager
+    def read_session(self):
+        """One-statement reads: autocommit skips the BEGIN and ROLLBACK round trips."""
+        with Session(self.engine.execution_options(isolation_level="AUTOCOMMIT"),
+                     expire_on_commit=False, autoflush=False) as session:
             yield session
 
     def health(self) -> str:

@@ -391,13 +391,18 @@ class JetsonRosProvider:
             return "OFFLINE"
         return "LIVE" if error is None else "DEGRADED"
 
+    def control_ttls(self):
+        """Snapshot age limits. Diagnostics arrive at ~1 Hz, so one slow poll on top of a normal
+        interval exceeded the fixed 3 s and locked control; the Jetson itself still checks 2.5 s."""
+        ttl = getattr(self.settings, "control_sensor_ttl_ms", 500)
+        return {"imu": ttl, "encoders": ttl, "diagnostics": max(SENSOR_TTL_MS["diagnostics"], ttl)}
+
     def control_snapshot(self):
         latest, elapsed_ms = self.cached()
         sensors = {key: latest.sensors[key].model_copy() for key in CONTROL_SENSORS if key in latest.sensors}
         control = latest.control.model_copy()
-        ttls = {k: getattr(self.settings, "control_sensor_ttl_ms", 500) for k in ("imu", "encoders")}
         for key, health in sensors.items():
-            age_sensor(key, health, elapsed_ms, ttls)
+            age_sensor(key, health, elapsed_ms, self.control_ttls())
             control.ready &= health.valid
         return Snapshot(source=latest.source, timestamp=latest.timestamp, status=latest.status,
                         control=control, bridge=latest.bridge, sensors=sensors)
@@ -427,7 +432,7 @@ class JetsonRosProvider:
                 snap.bridge.connected = False
                 snap.bridge.error = f"{error}; showing last data from {elapsed_ms/1000:.1f} s ago"
         snap.bridge.profile = self.profile_name
-        ttls = {k: getattr(self.settings, "control_sensor_ttl_ms", 500) for k in ("imu", "encoders")}
+        ttls = self.control_ttls()
         # Account for time in the backend cache without refreshing sensor timestamps.
         for key, health in snap.sensors.items():
             age_sensor(key, health, elapsed_ms, ttls)

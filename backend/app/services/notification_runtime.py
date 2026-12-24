@@ -7,10 +7,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.db.models import RoomCapture
-from app.services.notifications import process_pending, record_goal_failed, record_goal_reached
+from app.services.notifications import changes, process_pending, record_goal_failed, record_goal_reached
 from app.services.room_captures import InvalidImage, inspect_jpeg, utc_now
+from app.services.verification_mail import warm_notification_channel
 
 logger = logging.getLogger(__name__)
+
+
+# New events wake the email worker at once; polling only picks up scheduled retries.
+EMAIL_POLL_S = 15
+EMAIL_BATCH = 10
 
 
 class NotificationRuntime:
@@ -22,10 +28,11 @@ class NotificationRuntime:
         self.room_worker = room_worker
         self.processed = set()
         self.stop = asyncio.Event()
+        self.wake = asyncio.Event()
 
     def _capture_final_photo(self, snapshot, completion):
         """Grab the latest Jetson RGB (with YOLO BBox) frame on goal SUCCEEDED or ABORTED."""
-        if self.room_store is None:
+        if self.room_store is None or not getattr(self.settings, "room_recognition_enabled", False):
             return
         is_success = getattr(completion, "status", "SUCCEEDED") == "SUCCEEDED"
         capture_id = completion.goalId if is_success else f"manual-{completion.goalId}"
@@ -104,8 +111,41 @@ class NotificationRuntime:
                 # Provider failures and schema rollout must not interrupt robot operation.
                 logger.warning("Notification background operation unavailable.")
 
+    async def pause(self, timeout):
+        """Wait for new work, shutdown or the timeout. True means shut down."""
+        waiters = [asyncio.create_task(self.stop.wait()), asyncio.create_task(self.wake.wait())]
+        await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        for waiter in waiters:
+            waiter.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)
+        return self.stop.is_set()
+
     async def run_email(self):
-        await self.run(lambda: process_pending(self.database, self.settings), 2)
+        loop = asyncio.get_running_loop()
+        def notify():  # Events are recorded on worker threads.
+            try:
+                loop.call_soon_threadsafe(self.wake.set)
+            except RuntimeError:
+                pass  # The loop closed during shutdown.
+        changes.email_listeners.add(notify)
+        try:
+            delay = 2  # Readiness must not depend on queue I/O.
+            while not await self.pause(delay):
+                woken = self.wake.is_set()
+                self.wake.clear()
+                delay = EMAIL_POLL_S
+                warming = asyncio.create_task(asyncio.to_thread(
+                    warm_notification_channel, self.settings)) if woken else None
+                try:
+                    while not self.stop.is_set() and await asyncio.to_thread(
+                            process_pending, self.database, self.settings, EMAIL_BATCH) == EMAIL_BATCH:
+                        pass  # A full batch means more jobs are waiting.
+                except Exception:
+                    logger.warning("Notification background operation unavailable.")
+                if warming is not None:
+                    await warming
+        finally:
+            changes.email_listeners.discard(notify)
 
     async def run_ingestion(self):
         await self.run(self.ingest, 1)

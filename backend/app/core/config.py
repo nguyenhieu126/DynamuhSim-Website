@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     ]
     settings_file: Path = Path("data/demo-settings.json")
 
+    # Off: no goal photo, OCR, room notification or upload. Stored captures are kept untouched.
+    room_recognition_enabled: bool = False
     # Room-number recognition: Jetson pushes one RGB JPEG per reached Nav2 goal.
     # The token is separate from the bridge token and never returned or logged.
     room_capture_token: SecretStr = Field(default=SecretStr(""), repr=False, exclude=True)

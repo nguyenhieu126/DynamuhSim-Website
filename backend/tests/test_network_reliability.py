@@ -438,7 +438,7 @@ def test_congested_link_sheds_motion_frames_but_never_zero_command():
     move = NS(sequence=2, issuedAtMs=now, controlId=None, vx=.1, vy=0., wz=0.)
     assert control.command("s", move)["congested"] is True
     zero = NS(sequence=3, issuedAtMs=now, controlId=None, vx=0., vy=0., wz=0.)
-    assert control.command("s", zero) == {"accepted": True}
+    assert control.command("s", zero)["accepted"] is True
     assert control.inflight == 2 and control.congested == 2
     assert [c[0] for c in bridge.calls] == ["/control/claim", "/control/command"]
 

@@ -69,8 +69,8 @@ Các thư mục rỗng không được tạo module giả. `dist/`, `venv/`, `.v
 | Route | Nội dung và tương tác |
 | --- | --- |
 | `/` | KPI robot, pin, tốc độ, mode; RGB/Depth; SLAM; LiDAR/IMU/encoder; cảnh báo |
-| `/manual-control` | Giữ W/S tiến/lùi, A/D strafe trái/phải, Q/E quay; speed slider; RPM; watchdog; STOP |
-| `/mapping-navigation` | Occupancy grid, pose, đường minh họa, goal preview, zoom/fullscreen, lưu/tải lựa chọn map demo |
+| `/manual-control` | Bấm Nhận quyền lái, giữ W/S tiến/lùi, A/D đi ngang, Q/E xoay; Space = STOP; tốc độ luôn bắt đầu ở 25% mỗi lần nhận quyền; số liệu bánh xe |
+| `/mapping-navigation` | Bấm lên bản đồ để chọn đích rồi bấm Đi tới (tự lấy quyền tự hành); đặt vị trí bắt đầu; lớp keep-out/costmap/người/vật thể; camera |
 | `/ai-monitoring` | Bounding box demo, chọn track, confidence/khoảng cách, depth, risk/trajectory, lọc timeline |
 | `/sensors-telemetry` | Biểu đồ IMU, encoder, command/feedback; LiDAR; depth; filter thời gian/topic; device/ROS status |
 | `/settings` | General, Connections, Motion/Mecanum, Sensors, AI, Safety, Advanced; Save/Cancel/Reset; cảnh báo chưa lưu |
@@ -199,6 +199,8 @@ Vite proxy `/api` và `/ws` đến backend local; `./run.sh --frontend` tự đ�
 | `PBL6_ROBOT_NAME` | PBL6-01 | ID hiển thị trong status backend |
 | `PBL6_CORS_ORIGINS` | JSON danh sách localhost | HTTP CORS và kiểm tra Origin WebSocket |
 | `PBL6_SETTINGS_FILE` | data/demo-settings.json | File demo settings; Compose đặt trong volume |
+| `PBL6_CONTROL_LEASE_MS` / `PBL6_AUTO_LEASE_MS` | 1000 / 3000 | Trần dead-man khi lái tay / chạy tự động; backend tự dùng giá trị nhỏ hơn mà Jetson cho phép |
+| `PBL6_ROOM_RECOGNITION_ENABLED` | false | Nhận diện số phòng đã tắt và gỡ khỏi giao diện; các biến `PBL6_ROOM_*` bên dưới chỉ có tác dụng khi bật |
 | `PBL6_ROOM_CAPTURE_TOKEN` | rỗng (tắt, 503) | Bearer riêng cho Jetson đẩy ảnh tại goal, ≥ 32 ký tự, khác token bridge |
 | `PBL6_ROOM_CAPTURE_TRUSTED_NETWORKS` | loopback + dải LAN riêng | IP được phép upload ảnh phòng |
 | `PBL6_ROOM_CAPTURE_TRUSTED_PROXIES` | rỗng | Proxy được tin `X-Forwarded-For` (chỉ khi upload qua Nginx) |

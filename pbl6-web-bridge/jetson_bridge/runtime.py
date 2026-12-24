@@ -7,6 +7,13 @@ import uuid
 from backend.app.schemas.robot import ControlStatus, Velocity
 
 
+# Operator wording for the health checks that end an autonomous run.
+NAV_BLOCKERS = {
+    'localized': 'localization lost', 'poseAvailable': 'robot position unavailable',
+    'nav2': 'Nav2 not responding', 'route_ready': 'collision safety route not ready', 'map': 'map unavailable',
+}
+
+
 class ControlRuntime:
     def __init__(self, cache):
         self.cache, self.node, self.navigation = cache, None, None
@@ -45,6 +52,7 @@ class ControlRuntime:
                     missing.append('map')
                 should_cancel = False
                 cancel_detail = ''
+                cancel_reason = 'Navigation stopped: another goal took over'
                 if immediate_fail:
                     should_cancel = True
                     cancel_detail = f"source={state['source']} foreign={foreign_goal} reason={state['reason']}"
@@ -55,6 +63,7 @@ class ControlRuntime:
                     if now_m - self._nav_unhealthy_since >= 1.5:
                         should_cancel = True
                         cancel_detail = f"unhealthy>1.5s missing={','.join(missing)}"
+                        cancel_reason = 'Navigation stopped: ' + ', '.join(NAV_BLOCKERS[name] for name in missing)
                 else:
                     self._nav_unhealthy_since = None
                 if should_cancel:
@@ -66,7 +75,7 @@ class ControlRuntime:
                             fh.write(msg)
                     except OSError:
                         pass
-                    self.navigation.cancel()
+                    self.navigation.cancel(cancel_reason)
                     state = policy.status()
             else:
                 self._nav_unhealthy_since = None
@@ -118,9 +127,12 @@ class ControlRuntime:
         return min(5.0, max(0.0, float(raw) / 1000.0))
 
     def claim(self, source):
-        if self.navigation and (self.navigation.pending or self.navigation.handle is not None):
+        if (self.navigation and (self.navigation.pending or self.navigation.handle is not None)
+                and not self.navigation.abandon_stuck()):
             raise PermissionError('Prior navigation goal must finish/cancel first')
         policy = self.policy()
+        if source == 'autonomous' and hasattr(self.cache, '_sample_health'):
+            self.sync()  # Readiness is refreshed on a 0.2 s timer; a claim right after STOP read the old state.
         if source == 'autonomous' and not self.cache.snapshot().telemetry.navigation.acquireEnabled:
             raise PermissionError('Navigation/localization/safety readiness unverified')
         token = policy.claim(source)
@@ -198,9 +210,8 @@ class ControlRuntime:
                 fh.write(reject_line)
         except OSError:
             pass
-        if reject_reason in ('Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict'):
-            raise PermissionError(reject_reason)
-        raise PermissionError('Invalid or expired ownership')
+        # Say why the lease ended; a bare "invalid ownership" left the operator guessing.
+        raise PermissionError(reject_reason or 'Invalid or expired ownership')
 
 
 def start_thingsboard(cache, frames=None):

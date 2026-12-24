@@ -32,9 +32,15 @@ def test_account_expiry_and_revocation_win():
     assert authority.remove(auth_id=session)=={'control'}
 
 
-def test_refresh_failure_revokes_authority():
+def test_database_outage_keeps_a_confirmed_grant_only_until_its_own_deadline():
     authority,_,_=grant()
     def unavailable():raise OSError('DB unavailable')
+    deadline=authority.grants['control'].fresh_until
+    # One dropped connection used to revoke at once, which STOPped the robot with HTTP 401.
+    assert authority.refresh(NS(session=unavailable),{'control'})==set()
+    assert authority.valid('control','hash-a')
+    assert authority.grants['control'].fresh_until==deadline  # An outage never extends authority.
+    authority.grants['control'].fresh_until=time.monotonic()-1
     assert authority.refresh(NS(session=unavailable),{'control'})=={'control'}
     assert not authority.valid('control','hash-a')
 

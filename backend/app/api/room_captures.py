@@ -149,6 +149,8 @@ async def ingest_capture(request: Request):
     if not bearer_matches(request, expected_token):
         return JSONResponse({"detail": "Invalid or missing bearer token."}, status_code=401,
                             headers={"WWW-Authenticate": "Bearer"})
+    if not settings.room_recognition_enabled:
+        return error(503, "Room recognition is turned off on this server.")
     limit = settings.room_capture_max_bytes
     declared = request.headers.get("content-length")
     if declared is not None:

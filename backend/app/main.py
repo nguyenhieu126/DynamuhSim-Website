@@ -36,6 +36,8 @@ from app.websocket.telemetry import router as ws_router
 def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
     """``room_runner`` replaces the OCR child process (tests inject a fake engine)."""
     config = settings or Settings()
+    if room_runner is not None:
+        config.room_recognition_enabled = True
     database = Database(config)
     room_store = CaptureStore(config.room_capture_dir)
     robot = RobotService(config)
@@ -67,7 +69,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
                     await asyncio.to_thread(control.refresh_authority, database)
                 except Exception:
                     logging.getLogger(__name__).warning("Control authority refresh unavailable; grants expire automatically.")
-                await asyncio.sleep(1)
+                await asyncio.sleep(5)  # Local sign-out and role changes revoke at once, without this poll.
         try:
             await asyncio.to_thread(database.warmup)
         except (SQLAlchemyError, DatabaseConfigurationError):
@@ -83,7 +85,7 @@ def create_app(settings: Settings | None = None, room_runner=None) -> FastAPI:
                 asyncio.create_task(notifications.run_email()),
             ]
         room_worker = None
-        if config.database_url is not None or room_runner is not None:
+        if config.room_recognition_enabled and (config.database_url is not None or room_runner is not None):
             runner = room_runner or SubprocessRunner(config.room_ocr_model_dir, config.room_ocr_device)
             room_worker = RoomCaptureWorker(
                 database, config, room_store, runner,

@@ -107,7 +107,14 @@ def test_only_owned_success_is_retained_and_serializes(navigation):
         completion.goalId, "abcdef1234567890abcdef1234567890"]
 
 
-@pytest.mark.parametrize("status,error", [(5, 0), (6, 0), (4, 99), (0, 0)])
+def test_aborted_goal_is_reported_as_aborted_never_as_success(navigation):
+    _, _, cache, _, submit = navigation
+    submit().result_future.complete(result(6, 0))
+    completion, = cache.snapshot().navigationCompletions
+    assert completion.status == "ABORTED" and completion.reason == "Aborted"
+
+
+@pytest.mark.parametrize("status,error", [(5, 0), (4, 99), (0, 0)])
 def test_non_success_result_does_not_produce_completion(navigation, status, error):
     _, _, cache, _, submit = navigation
     handle = submit()

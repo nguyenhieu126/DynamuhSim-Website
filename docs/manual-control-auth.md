@@ -19,11 +19,11 @@ activation mode requiring PBL6_SAFETY_ACCEPTED=true and an importable Hardware
 control package. Navigation stays disabled in both launcher modes.
 
 Command/heartbeat use an in-memory grant bound to the account token hash and
-control session. Grants expire after at most 5 seconds and never outlive the
-account session. A separate task batches a DB refresh for the active owner,
-waiting 1 second between checks; slow/failed checks cannot extend old grants.
+control session. Grants expire after at most 120 seconds without a successful check and never
+outlive the account session. A separate task refreshes the active owner every
+5 seconds; slow/failed checks cannot extend old grants, but no longer revoke them.
 Local logout/Admin role/status changes revoke local grants and leases; external
-DB/session changes are bounded by the 5-second grant lifetime. The independent
+DB/session changes are seen by the next refresh (5 seconds while the database answers). The independent
 200 ms movement lease/watchdog remains unchanged. No global login boolean exists.
 
 ## Manual activation (operator performs on secured hardware)
@@ -43,3 +43,27 @@ DB/session changes are bounded by the 5-second grant lifetime. The independent
 
 Do not run a standalone cmd_vel bridge/teleop/another command owner alongside
 the armed bridge. Do not relax watchdogs or forge readiness diagnostics.
+
+## Speed
+
+Every manual session starts at 25 % of the robot limits (0.22 m/s forward with `max_vx: 0.88`), also after an
+automatic reconnect. There is no acceleration ramp between the website and the motors, so the first key press
+applies the selected speed at once. `control_owner.yaml` in the Hardware repository lifts slow manual commands to
+`min_vy_active` 0.35 m/s sideways and `min_wz_active` 1.20 rad/s in rotation; below about 40 % those two
+directions are therefore faster than the percentage suggests.
+
+## What ends control, and what does not
+
+| Event | Result |
+| --- | --- |
+| STOP, Space while driving, Release, sign-out, role change | Control ends at once |
+| No frame reaches the Jetson for one lease (1 s manual, 3 s autonomous) | The robot stops. Manual control is taken back automatically for up to ~10 s, at zero speed: a drive key must be pressed again. A navigation goal is never resumed; press Đi tới again |
+| One lost heartbeat, one slow poll, a database outage under 120 s | Nothing, as long as the Jetson keeps confirming frames |
+| Window loses focus, telemetry WebSocket reconnects | Motion stops, control stays |
+| Tab hidden for 2 minutes in manual mode | Control is released with a message |
+| Another operator holds control | Claim is refused (409); control is never taken over |
+
+The lease is the smaller of the server setting (`PBL6_CONTROL_LEASE_MS`, `PBL6_AUTO_LEASE_MS`) and what the
+Jetson grants (`PBL6_MAX_LEASE_MS`, `PBL6_AUTO_LEASE_MS` in `jetson_bridge/.env`), so the two files no longer
+have to match. HTTP 422/423 from the Jetson remain final; the page shows the reason in words and logs the code
+in the browser console.

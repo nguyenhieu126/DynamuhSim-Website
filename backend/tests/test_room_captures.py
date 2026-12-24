@@ -102,7 +102,8 @@ def env(tmp_path):
     with Session(engine) as session:
         for role, token in SESSIONS.items():
             user = User(email=f"{role.value.lower()}@example.com", full_name=role.value, password_hash="test",
-                        role=role, status=UserStatus.ACTIVE, email_verified_at=now)
+                        role=role, status=UserStatus.ACTIVE,
+                        email_verified_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
             session.add(user)
             session.flush()
             session.add(AuthSession(user_id=user.id, token_hash=digest(token),

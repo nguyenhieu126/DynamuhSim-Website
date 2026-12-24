@@ -1,5 +1,3 @@
-import asyncio
-import json
 import logging
 from typing import Literal
 from urllib.error import HTTPError
@@ -8,6 +6,7 @@ from pydantic import Field
 from app.schemas.robot import Model
 from app.api.auth import CurrentUser, require_user, check_origin, digest, native_client, session_token
 from app.core.permissions import Permission, permits
+from app.services.control import PRIOR_GOAL, upstream_detail
 from app.services.network import CONTROL, SAFETY, run_in
 
 router=APIRouter(prefix='/api')
@@ -58,6 +57,10 @@ class Claim(Model):
     parallelFrames: bool = False
 
 
+class Release(Model):
+    controlId: str | None = Field(default=None, min_length=32, max_length=64)
+
+
 class Heartbeat(Model):
     sequence:int=Field(strict=True,ge=1)
     issuedAtMs:float=Field(strict=True)
@@ -76,6 +79,20 @@ class Goal(Model):
     yaw:float=Field(ge=-180,le=180)
 
 
+# Fixed texts written by the bridge and the Arbiter; anything else is not forwarded to the browser.
+JETSON_REASONS = frozenset({
+    'Control dead-man expired', 'Connection changed; acquire new lease', 'Publisher conflict',
+    'Control disabled or not ready', 'Manual ownership required', 'Invalid or expired ownership', PRIOR_GOAL,
+    'Navigation/localization/safety readiness unverified', 'Stale/future command deadline',
+    'Sequence must increase', 'Operator STOP requested', 'STOP requested', 'Mode changed',
+    'Navigation cancellation requested', 'Navigation finished; fresh ownership required',
+    'Nav2 rejected goal', 'Nav2 goal acceptance fault', 'Nav2 goal transport failed',
+    'Invalid Nav2 command', 'Unsupported Nav2 axes', 'Rejected heartbeat', 'Rejected command',
+    'Cancel/finish current goal first', 'Fresh autonomous lease required', 'Invalid goal',
+    'Navigation disabled', 'Stop active navigation before setting initial pose', 'Bridge shutdown',
+})
+
+
 async def invoke(method, *args, operation=None, executor=CONTROL):
     operation = operation or method.__name__
     try:
@@ -92,19 +109,9 @@ async def invoke(method, *args, operation=None, executor=CONTROL):
             429: 'Jetson bridge request limit reached',
         }.get(error.code)
         if error.code in (422, 423):
-            try:
-                payload = json.loads(error.read(1024))
-                reason = payload.get('detail') if isinstance(payload, dict) else None
-                if reason in (
-                    'Control dead-man expired', 'Connection changed; acquire new lease',
-                    'Publisher conflict', 'Control disabled or not ready', 'Manual ownership required',
-                    'Invalid or expired ownership', 'Prior navigation goal must finish/cancel first',
-                    'Navigation/localization/safety readiness unverified',
-                    'Stale/future command deadline', 'Sequence must increase',
-                ):
-                    detail = reason
-            except (OSError, ValueError):
-                pass
+            reason = upstream_detail(error)
+            if reason in JETSON_REASONS or (reason or '').startswith('Navigation stopped: '):
+                detail = reason
         logging.getLogger(__name__).warning(
             "Jetson rejected control %s (HTTP %s): %s", operation, error.code, detail or "upstream unavailable",
         )
@@ -119,8 +126,7 @@ async def invoke(method, *args, operation=None, executor=CONTROL):
 @router.post('/control/session', dependencies=[Depends(require_operator)])
 def login(request:Request,response:Response, actor:CurrentUser=Depends(require_operator)):
     check_origin(request)
-    session,csrf=request.app.state.control.login()
-    request.app.state.control.account_sessions[session] = (actor.id, request.state.auth_session_id)
+    session,csrf=request.app.state.control.login((actor.id, request.state.auth_session_id), operator_key(request))
     request.app.state.control.authority.remember(session, actor.id, request.state.auth_session_id,
         digest(session_token(request)), request.state.auth_session_expires_at.timestamp())
     if native_client(request):
@@ -150,9 +156,9 @@ async def heartbeat(body:Heartbeat,request:Request, session: str = Depends(requi
 
 
 @router.post('/control/release')
-async def release(request:Request):
+async def release(request:Request, body:Release|None=None):
     c=request.app.state.control
-    return await invoke(c.release, authorize_control(request), executor=SAFETY)
+    return await invoke(c.release, authorize_control(request), body.controlId if body else None, executor=SAFETY)
 
 
 @router.post('/control/goal', dependencies=[Depends(require_operator)])

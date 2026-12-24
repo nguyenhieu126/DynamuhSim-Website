@@ -45,7 +45,9 @@ class Bridge:
 
 @pytest.fixture
 def client(tmp_path):
-    settings=Settings(robot_provider='jetson_ros',enable_live_control=True,secure_cookies=False,settings_file=tmp_path/'test.json')
+    # Real clock: a lease long enough that a busy test machine cannot expire it between requests.
+    settings=Settings(robot_provider='jetson_ros',enable_live_control=True,secure_cookies=False,settings_file=tmp_path/'test.json',
+                      control_lease_ms=900,control_sensor_ttl_ms=500)
     app=account_app(settings); bridge=Bridge()
     app.state.control.bridge=bridge
     return TestClient(app),bridge
@@ -77,7 +79,7 @@ def test_commands_deadlines_sequence_and_stop_priority(client):
     assert client.post('/api/control/claim',headers=headers,json={'source':'manual'}).status_code==200
     body={'sequence':1,'issuedAtMs':time.time()*1000,'vx':.05,'vy':0.,'wz':0.}
     assert client.post('/api/control/command',headers=headers,json=body).status_code==200
-    assert bridge.calls[-1][1]['expiresAtMs']==body['issuedAtMs']+200
+    assert bridge.calls[-1][1]['expiresAtMs']==body['issuedAtMs']+900
     assert 'lease' not in client.post('/api/control/claim',headers=headers,json={'source':'manual'}).json()
     assert client.post('/api/control/command',headers=headers,json=body).status_code==200
     assert client.post('/api/control/command',headers=headers,json=body).status_code==409
@@ -142,7 +144,7 @@ def test_backend_independent_watchdog_and_session_expiry():
         value=100.
         def __call__(self):return self.value
     clock=Clock();bridge=Bridge()
-    c=OperatorControl(Settings(robot_provider='jetson_ros',enable_live_control=True),bridge,clock=clock)
+    c=OperatorControl(Settings(robot_provider='jetson_ros',enable_live_control=True,control_lease_ms=200),bridge,clock=clock)
     session,csrf=c.login()
     c.claim(session,'manual')
     clock.value+=.21;c.expire()

@@ -11,9 +11,31 @@ from app.api.notifications import notification_page
 from app.db.database import DatabaseConfigurationError
 from sqlalchemy.exc import SQLAlchemyError
 from app.services.camera import FRAME_PERIOD
+from app.services.notifications import changes, hidden_types
 
 router = APIRouter()
 GRID_FIELDS = ("map", "keepoutMap", "costmap")
+SESSION_RECHECK_SECONDS = 5
+# A database that does not answer is not a sign-out: keep open sockets this long without a check.
+SESSION_GRACE_SECONDS = 120
+# Notifications are pushed when they change; this only covers changes made outside this process.
+NOTIFICATION_REFRESH_SECONDS = 30
+
+
+async def watch_session(websocket: WebSocket, user_id, interval):
+    """Ends only by raising: 1008 once the session is invalid, 1013 after a long database outage."""
+    confirmed = time.monotonic()
+    while True:
+        await asyncio.sleep(interval())
+        try:
+            current = await run_in_threadpool(require_user, websocket)
+        except WebSocketException as error:
+            if error.code == 1008 or time.monotonic() - confirmed >= SESSION_GRACE_SECONDS:
+                raise
+            continue
+        if current.id != user_id:
+            raise WebSocketException(code=1008)
+        confirmed = time.monotonic()
 
 
 def encode_frame(snapshot, sent_versions, notifications=None):
@@ -47,44 +69,39 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    checked = time.monotonic()
-    last_notification_poll = 0.0
+    last_notification_poll = None
+    seen_changes = None
     pending = None
     wants_notifications = websocket.query_params.get("notifications") == "1"
     # Legacy clients (no ?grids=delta) always receive full grids in every frame.
     delta = websocket.query_params.get("grids") == "delta"
     sent_versions = {}
+    # Runs beside the frames: a slow account check must not freeze telemetry (the browser drops
+    # control after 5 s of silence).
+    verifier = asyncio.create_task(watch_session(websocket, _user.id, lambda: SESSION_RECHECK_SECONDS))
 
     def load_notifications():
-        current = require_user(websocket)
-        if current.id != _user.id:
-            raise WebSocketException(code=1008)
-        return notification_page(websocket.app.state.database, current.id, limit=20).model_dump(mode="json")
+        return notification_page(websocket.app.state.database, _user.id, limit=20,
+                                 hidden_types=hidden_types(websocket.app.state.settings)).model_dump(mode="json")
 
     try:
         while True:
-            if time.monotonic() - checked >= 5:
-                try:
-                    current = await run_in_threadpool(require_user, websocket)
-                    if current.id != _user.id:
-                        raise WebSocketException(code=1008)
-                except WebSocketException as error:
-                    await websocket.close(code=error.code)
-                    return
-                checked = time.monotonic()
+            if verifier.done():
+                verifier.result()
             notifications = None
             if pending is not None and pending.done():
                 try:
                     notifications = pending.result()
-                except WebSocketException as error:
-                    await websocket.close(code=error.code)
-                    return
                 except (SQLAlchemyError, DatabaseConfigurationError):
-                    pass
+                    seen_changes = None  # Retry on the next pass after the pause below.
                 pending = None
-            if wants_notifications and pending is None and time.monotonic() - last_notification_poll >= 2:
+            now = time.monotonic()
+            idle = last_notification_poll is None or now - last_notification_poll >= NOTIFICATION_REFRESH_SECONDS
+            changed = seen_changes != changes.version and (last_notification_poll is None or now - last_notification_poll >= 2)
+            if wants_notifications and pending is None and (idle or changed):
+                seen_changes = changes.version
                 pending = asyncio.create_task(run_in_threadpool(load_notifications))
-                last_notification_poll = time.monotonic()
+                last_notification_poll = now
             # Copy + serialization run off the event loop so control endpoints stay responsive.
             text = await run_in_threadpool(
                 lambda: encode_frame(websocket.app.state.robot.snapshot(), sent_versions if delta else {}, notifications))
@@ -98,12 +115,16 @@ async def telemetry_socket(websocket: WebSocket, _user=Depends(require_user)):
                 await asyncio.wait_for(websocket.receive_text(), timeout=.01)
             except asyncio.TimeoutError:
                 continue
+    except WebSocketException as error:
+        await websocket.close(code=error.code)
     except (WebSocketDisconnect, RuntimeError):
         return
     finally:
-        if pending is not None:
-            pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
+        tasks = [task for task in (pending, verifier) if task is not None]
+        for task in tasks:
+            task.cancel()
+        with CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 # Camera authority is scoped to this connection, never a global login flag.
@@ -118,12 +139,6 @@ async def camera_socket(websocket: WebSocket, channel: str, _user=Depends(requir
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    async def verify_session():
-        while True:
-            await asyncio.sleep(CAMERA_SESSION_RECHECK_SECONDS)
-            # A slow database must not stall frames or retain authority indefinitely.
-            await asyncio.wait_for(run_in_threadpool(require_user, websocket), timeout=3)
-
     async def send_frames():
         while True:
             started = time.monotonic()
@@ -140,7 +155,7 @@ async def camera_socket(websocket: WebSocket, channel: str, _user=Depends(requir
             await asyncio.sleep(max(0, period - (time.monotonic() - started)))
 
     sender = asyncio.create_task(send_frames())
-    verifier = asyncio.create_task(verify_session())
+    verifier = asyncio.create_task(watch_session(websocket, _user.id, lambda: CAMERA_SESSION_RECHECK_SECONDS))
     try:
         completed, _ = await asyncio.wait((sender, verifier), return_when=asyncio.FIRST_COMPLETED)
         for task in completed:

@@ -115,7 +115,7 @@ def session_user(connection: HTTPConnection, session, token: str) -> CurrentUser
 def require_user(connection: HTTPConnection) -> CurrentUser:
     token = session_token(connection)
     try:
-        with connection.app.state.database.session() as session:
+        with connection.app.state.database.read_session() as session:
             return session_user(connection, session, token)
     except (SQLAlchemyError, DatabaseConfigurationError):
         reject(connection, 503, "Authentication service is unavailable. Please retry.")

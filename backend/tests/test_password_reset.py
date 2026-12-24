@@ -151,7 +151,11 @@ def test_input_validation_origin_no_host_injection_or_secret_echo(recovery):
     body = reset_body(outbox)
     assert client.post("/api/auth/reset-password", json={**body, "password": "weak"}).status_code == 422
     assert client.post("/api/auth/reset-password", headers={"Origin": "https://evil.invalid"}, json=body).status_code == 403
-    for invalid in ["http://example.com", "https://u:pass@example.com", "https://example.com?redirect=evil", "https://example.com/#x"]:
+    # The console normally runs on a LAN address over HTTP; refusing it disabled Forgot Password there.
+    for local in ["http://10.66.246.12:8080", "http://192.168.1.20", "http://127.0.0.1:8080"]:
+        client.app.state.settings.public_web_url = local
+        assert public_origin(client.app.state.settings) == local
+    for invalid in ["http://8.8.8.8", "http://example.com", "https://u:pass@example.com", "https://example.com?redirect=evil", "https://example.com/#x"]:
         client.app.state.settings.public_web_url = invalid
         with pytest.raises(MailUnavailable): public_origin(client.app.state.settings)
 

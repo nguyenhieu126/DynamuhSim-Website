@@ -18,7 +18,9 @@ class Grant:
 
 
 class ControlAuthority:
-    TTL = 30.
+    # How long the last confirmed grant survives without the database. A sign-out, role change or
+    # disabled account made through this backend revokes at once and never waits for this.
+    TTL = 120.
 
     def __init__(self):
         self.lock = RLock()
@@ -64,7 +66,14 @@ class ControlAuthority:
                     User.role.in_([Role.ADMIN, Role.OPERATOR]))).all()
             valid = {row.id: row for row in rows}
         except Exception:
-            valid = {}  # DB unavailable: revoke, never keep old authority indefinitely.
+            # No answer is not a revocation: one dropped database connection used to STOP the robot.
+            # The confirmed grant keeps its own deadline (TTL), so an outage still ends it.
+            with self.lock:
+                expired = {k for k, g in pending.items()
+                           if self.grants.get(k) is g and time.monotonic() >= g.fresh_until}
+                for key in expired:
+                    self.grants.pop(key, None)
+            return expired
         revoked = set()
         with self.lock:
             for key, grant in pending.items():
