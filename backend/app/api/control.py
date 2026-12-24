@@ -55,6 +55,7 @@ def require_motion_authority(request: Request):
 class Claim(Model):
     source: Literal['manual','autonomous']
     parallelFrames: bool = False
+    resume: bool = False  # automatic reconnect of the same run, not a person pressing the button
 
 
 class Release(Model):
@@ -140,7 +141,7 @@ def login(request:Request,response:Response, actor:CurrentUser=Depends(require_o
 @router.post('/control/claim', dependencies=[Depends(require_operator)])
 async def claim(body:Claim,request:Request):
     c=request.app.state.control
-    return await invoke(c.claim,authorize_control(request),body.source,body.parallelFrames)
+    return await invoke(c.claim,authorize_control(request),body.source,body.parallelFrames,body.resume)
 
 
 @router.post('/control/command')

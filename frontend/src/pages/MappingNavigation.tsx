@@ -5,7 +5,7 @@ import { MapViewer } from "../components/mapping/MapViewer";
 import { LidarView } from "../components/mapping/LidarView";
 import { Button, num } from "../components/common/UI";
 import { operatorControl } from "../services/control";
-import { describeControlProblem, readableReason } from "../services/controlMessages";
+import { describeControlProblem, driveBlocker } from "../services/controlMessages";
 import { showToast } from "../services/toasts";
 import { CameraViewer } from "../components/camera/CameraViewer";
 import type { RobotPose } from "../types/robot";
@@ -33,6 +33,12 @@ const saveLastPose = (pose: RobotPose) => {
   } catch {
     // Storage is optional.
   }
+};
+
+const startPoseProblem = (problem: unknown) => {
+  const { title, detail, dropped } = describeControlProblem(problem);
+  if (dropped) return "Robot chưa trả lời. Hãy thử lại.";
+  return title === "Chưa thể tự hành" ? "Hủy hành trình đang chạy và kiểm tra bridge chạy ở chế độ --control." : detail;
 };
 
 const layerNames = { keepout: "Vùng cấm", costmap: "Costmap", people: "Người và hướng đi", objects: "Vật thể phát hiện" } as const;
@@ -89,7 +95,7 @@ export default function MappingNavigation() {
     : !t?.map ? "Chưa nhận được bản đồ từ robot."
     : !nav?.nav2 ? "Nav2 chưa chạy trên robot."
     : !nav.localized || nav.poseAvailable === false ? "Robot chưa biết mình ở đâu. Hãy đặt vị trí bắt đầu trên bản đồ."
-    : !snapshot.status.controlVerified ? readableReason(snapshot.control?.reason)
+    : !snapshot.status.controlVerified ? driveBlocker(snapshot)
     : !owner && remoteOwner ? "Người khác đang điều khiển."
     : null;
 
@@ -105,7 +111,7 @@ export default function MappingNavigation() {
     setEditingStart(false);
     void operatorControl.initialPose(pose).then(
       () => showToast({ key: "start-pose", tone: "success", title: "Đã gửi vị trí bắt đầu", detail: "Kiểm tra các điểm LiDAR đã khớp với tường chưa." }),
-      (problem) => showToast({ key: "start-pose", tone: "error", title: "Chưa đặt được vị trí bắt đầu", detail: describeControlProblem(problem).detail }),
+      (problem) => showToast({ key: "start-pose", tone: "error", title: "Chưa đặt được vị trí bắt đầu", detail: startPoseProblem(problem) }),
     );
   };
   const pick = (picked: { x: number; y: number; yaw?: number }) => {
@@ -204,7 +210,7 @@ export default function MappingNavigation() {
             <div><dt>Hướng</dt><dd>{num(t?.pose?.yaw, 0, "°")}</dd></div>
           </dl>
           <ul className="checks">
-            {([["Đã định vị trên bản đồ", nav?.localized], ["Tạo bản đồ (SLAM)", nav?.mapping], ["Nav2", nav?.nav2]] as const).map(([name, on]) =>
+            {([["Đã định vị trên bản đồ", nav?.localized], ["Có bản đồ", !!t?.map], ["Nav2", nav?.nav2]] as const).map(([name, on]) =>
               <li key={name} className={on ? "on" : ""}><i aria-hidden="true" />{name}<span>{on ? "Có" : "Chưa"}</span></li>)}
           </ul>
           <details className="start-pose">

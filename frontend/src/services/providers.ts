@@ -170,7 +170,8 @@ export function mergeGrids(snapshot: Snapshot, cache: GridCache) {
   const versions = snapshot.gridVersions ?? {};
   for (const field of GRID_FIELDS) {
     const version = versions[field];
-    if (!t || !version) { delete cache[field]; if (t && !version && t[field] === undefined) t[field] = null; continue; }
+    if (!t) continue; // No telemetry in this frame; a held grid is reused only for the same version.
+    if (!version) { delete cache[field]; if (t[field] === undefined) t[field] = null; continue; }
     const grid = t[field];
     if (grid) cache[field] = { version, grid };
     else if (cache[field]?.version === version) t[field] = cache[field]!.grid;

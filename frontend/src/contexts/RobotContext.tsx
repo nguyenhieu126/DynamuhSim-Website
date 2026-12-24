@@ -42,6 +42,7 @@ function useRobotStore() {
   const [error, setError] = useState("");
   const [owner, setOwnerState] = useState<Ownership>(null);
   const [controlState, setControlState] = useState<ControlState>("idle");
+  const [recoveryCause, setRecoveryCause] = useState("");
   const [stopPending, setStopPending] = useState(false);
   const [history, setHistory] = useState<ChartSample[]>([]);
   const ownerRef = useRef<Ownership>(null);
@@ -73,11 +74,11 @@ function useRobotStore() {
   }, []);
 
   /** One attempt. Resolves to false when the operator changed their mind meanwhile. */
-  const acquire = useCallback(async (source: Exclude<Ownership, null>, token: number) => {
+  const acquire = useCallback(async (source: Exclude<Ownership, null>, token: number, resume = false) => {
     const granted = await operatorControl.claim(source, problem => loseRef.current(problem), end => {
       halt();
       announceEnd(end.navigationResult);
-    });
+    }, resume);
     if (!granted || token !== intent.current) {
       if (granted) void operatorControl.release();
       return false;
@@ -90,16 +91,19 @@ function useRobotStore() {
   }, [announceEnd, halt, setOwner]);
 
   /** Take manual control back after a hiccup. Speed stays zero until a drive key is pressed again. */
-  const recover = useCallback(async () => {
+  const recover = useCallback(async (cause: unknown) => {
     const token = intent.current;
     setControlState("recovering");
-    showToast({ key: "control", tone: "warning", title: "Mất kết nối, robot đã dừng", detail: "Đang lấy lại quyền lái…" });
+    const first = describeControlProblem(cause);
+    setRecoveryCause(first.dropped ? "Mất kết nối nên robot đã dừng." : first.detail);
+    showToast({ key: "control", tone: "warning", title: first.dropped ? first.title : "Robot đã dừng",
+      detail: `${first.dropped ? "" : `${first.detail} `}Đang lấy lại quyền lái…` });
     let problem: unknown;
     for (const delay of RECOVERY_DELAYS_MS) {
       await wait(delay);
       if (token !== intent.current) return;
       try {
-        if (await acquire("manual", token)) {
+        if (await acquire("manual", token, true)) {
           showToast({ key: "control", tone: "success", title: "Đã lấy lại quyền lái", detail: "Bấm lại phím lái để chạy tiếp." });
         }
         return;
@@ -120,7 +124,7 @@ function useRobotStore() {
     halt();
     const { title, detail, retry } = describeControlProblem(problem);
     console.warn("Control ended:", problem);
-    if (source === "manual" && retry) { void recover(); return; }
+    if (source === "manual" && retry) { void recover(problem); return; }
     showToast({
       key: source === "autonomous" ? "navigation" : "control", tone: "warning", title,
       detail: source === "autonomous" && retry ? "Robot đã dừng. Bấm Đi tới để tiếp tục." : detail,
@@ -339,6 +343,8 @@ function useRobotStore() {
     error,
     owner,
     controlState,
+    /** Why control is being taken back right now, in one sentence. */
+    recoveryCause,
     takeControl,
     releaseControl,
     navigateTo,

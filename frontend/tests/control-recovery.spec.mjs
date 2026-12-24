@@ -91,6 +91,51 @@ test('leaving the window or a telemetry reconnect stops motion but keeps control
   expect(robot.releases).toBe(0);
 });
 
+test('keys: the last one still held drives, and nothing moves once all are up', async ({ page }) => {
+  const robot = await console_(page);
+  await take(page);
+  const last = () => { const { vx, vy, wz } = robot.commands.at(-1) ?? {}; return [vx, vy, wz].map(v => Math.sign(v ?? 0)); };
+  const still = async () => { await page.waitForTimeout(250); const n = robot.commands.length; await page.waitForTimeout(250);
+    return { last: last(), more: robot.commands.slice(n).filter(c => c.vx || c.vy || c.wz).length }; };
+  await page.keyboard.down('w');
+  await expect.poll(last).toEqual([1, 0, 0]);
+  await page.keyboard.down('a');
+  await expect.poll(last).toEqual([0, 1, 0]);
+  await page.keyboard.up('a');
+  await expect.poll(last).toEqual([1, 0, 0]);
+  // Changing the speed with the mouse does not let go of the keyboard.
+  await page.getByRole('button', { name: '50%' }).click();
+  await expect.poll(() => robot.commands.at(-1).vx).toBeCloseTo(.1);
+  await page.keyboard.up('w');
+  expect(await still()).toEqual({ last: [0, 0, 0], more: 0 });
+  // Fast rolls: a new key right after a release must not leave the old one stuck.
+  for (const [first, second] of [['w', 'd'], ['a', 's'], ['q', 'w']]) {
+    await page.keyboard.down(first);
+    await page.keyboard.up(first);
+    await page.keyboard.down(second);
+    await page.waitForTimeout(120);
+    await page.keyboard.up(second);
+    expect(await still()).toEqual({ last: [0, 0, 0], more: 0 });
+  }
+  await page.keyboard.down('w');
+  await page.mouse.move(5, 5);
+  await page.keyboard.up('w');
+  await page.mouse.down();
+  await page.mouse.up();
+  expect(await still()).toEqual({ last: [0, 0, 0], more: 0 });
+});
+
+test('STOP pressed by somebody else ends control and is never undone by the reconnect', async ({ page }) => {
+  const robot = await console_(page);
+  await take(page);
+  robot.heartbeat = reply => { robot.owner = null; return reply({ detail: 'Operator STOP requested' }, 409); };
+  await expect(toast(page)).toContainText('Robot đã bị dừng');
+  robot.heartbeat = null;
+  await page.waitForTimeout(3000);
+  expect(robot.claims).toBe(1);
+  await expect(page.getByRole('button', { name: 'Nhận quyền lái', exact: true })).toBeEnabled();
+});
+
 test('Space always stops, even when a drive key has focus', async ({ page }) => {
   const robot = await console_(page);
   await take(page);

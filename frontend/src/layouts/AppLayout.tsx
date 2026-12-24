@@ -134,7 +134,7 @@ export function AppLayout() {
               {stopPending ? "STOP…" : "STOP"}
             </Button>
             <Button
-              className="icon-button"
+              className="icon-button theme-toggle"
               aria-label={`Chuyển sang giao diện ${theme === "dark" ? "sáng" : "tối"}`}
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >

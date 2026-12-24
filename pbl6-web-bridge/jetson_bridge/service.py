@@ -1,5 +1,6 @@
 """Native authenticated Jetson service. Read-only unless operator activates gates."""
 import asyncio
+import glob
 import gzip
 import hmac
 import itertools
@@ -231,6 +232,32 @@ def _host_metrics():
     return out
 
 
+class HostTemperature:
+    """Hottest plausible Jetson thermal zone, read at most every few seconds."""
+    EVERY_S = 5.
+
+    def __init__(self, root='/sys/class/thermal', clock=time.monotonic):
+        self.root, self.clock, self.read_at, self.value = root, clock, None, None
+
+    def __call__(self):
+        now = self.clock()
+        if self.read_at is None or now - self.read_at >= self.EVERY_S:
+            self.read_at, self.value = now, self.read()
+        return self.value
+
+    def read(self):
+        found = []
+        for path in glob.glob(os.path.join(self.root, 'thermal_zone*', 'temp')):
+            try:
+                with open(path, encoding='ascii') as handle:
+                    celsius = int(handle.read()) / 1000
+            except (OSError, ValueError):
+                continue  # Powered-down zones (for example an idle GPU) cannot be read.
+            if 0 < celsius < 130:
+                found.append(celsius)
+        return round(max(found), 1) if found else None
+
+
 def create_app(cache=None, token=None, native=False, runtime=None, cameras=None):
     secret = token if token is not None else os.getenv('PBL6_BRIDGE_TOKEN','')
     if len(secret) < 32:
@@ -248,6 +275,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
     boot_id = uuid.uuid4().hex
     started_at = time.monotonic()
     snapshot_seq = itertools.count(1)
+    host_temperature = HostTemperature()
     idempotency = IdempotencyCache()
     # STOP never queues behind snapshot/camera/command work in the shared threadpool.
     stop_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='pbl6-stop')
@@ -464,6 +492,7 @@ def create_app(cache=None, token=None, native=False, runtime=None, cameras=None)
     @app.get('/snapshot',dependencies=[Depends(auth)])
     def snapshot(accept_encoding: str = Header(default=''), x_pbl6_grid_have: str | None = Header(default=None)):
         control.sync()
+        state.temperature = host_temperature()
         have = parse_have(x_pbl6_grid_have) if x_pbl6_grid_have is not None else None
         started = time.perf_counter()
         meta = (boot_id, next(snapshot_seq)) if have is not None else None

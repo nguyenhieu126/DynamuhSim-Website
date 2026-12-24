@@ -147,6 +147,7 @@ def pose(p):
 
 class TelemetryCache:
     def __init__(self, clock=time.monotonic, wall=time.time, estimate_imu_orientation=None):
+        self.temperature = None  # Jetson temperature in Celsius, filled in by the HTTP service
         self.clock, self.wall = clock, wall
         self.lock = RLock()
         self.samples = {}
@@ -537,7 +538,7 @@ class TelemetryCache:
             health["imu"].reason = "IMU not initialized"
         odom = data.get("odom")
         status = RobotStatus(state="STOPPED" if connected else "OFFLINE", robot=robot,
-            rosConnected=ros_ok, hardwareConnected=connected, dataState="LIVE" if connected else "OFFLINE",
+            rosConnected=ros_ok, hardwareConnected=connected, temperature=self.temperature, dataState="LIVE" if connected else "OFFLINE",
             moving=bool(any(abs(v) > .001 for v in (odom[0].vx, odom[0].vy, odom[0].wz))) if odom else None)
         nav = dict(data.get("navigation", {}))
         nav.update(data.get("feedback", {}))

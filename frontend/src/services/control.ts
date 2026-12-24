@@ -95,7 +95,7 @@ export const operatorControl = {
     csrf = result.csrf;
     supportsParallelFrames = result.parallelFrames === true;
   },
-  async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void, onEnded?: (end: AutonomousEnd) => void) {
+  async claim(source: Exclude<Ownership, null>, onLost: (error: unknown) => void, onEnded?: (end: AutonomousEnd) => void, resume = false) {
     this.release();
     const attempt = ++generation;
     // The run id already separates old frames from the new run. Only a legacy backend without one
@@ -105,7 +105,7 @@ export const operatorControl = {
     if (attempt !== generation) return false;
     if (!csrf) await this.authenticate();
     if (attempt !== generation) return false;
-    const requestClaim = () => send('claim', supportsParallelFrames ? {source, parallelFrames: true} : {source});
+    const requestClaim = () => send('claim', { source, ...(supportsParallelFrames ? { parallelFrames: true } : {}), ...(resume ? { resume: true } : {}) });
     let sentAt = performance.now();
     let result;
     try {

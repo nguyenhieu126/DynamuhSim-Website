@@ -45,7 +45,7 @@ async def stop(request: Request):
     from app.services.network import SAFETY, run_in
     # STOP cannot grant ownership. Always allow it to override either source. It runs on the
     # SAFETY pool so it never queues behind heartbeats/commands stuck on a slow Wi-Fi link.
-    return await run_in(SAFETY, request.app.state.control.stop)
+    return await run_in(SAFETY, request.app.state.control.operator_stop)
 
 
 @router.get("/robot/link", dependencies=[Depends(require_user)])

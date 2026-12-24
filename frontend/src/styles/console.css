@@ -212,6 +212,11 @@ main { padding: 16px 20px 24px; }
 }
 @media (max-width: 520px) {
   .topbar .header-title { flex: 1 1 100%; }
+  /* While driving the control chip needs the room; the theme can also be changed in Cài đặt. */
+  .header-controls { flex-wrap: nowrap; width: 100%; }
+  .header-controls:has(.control-chip) .theme-toggle { display: none; }
+  .control-chip { flex: 1 1 auto; min-width: 0; margin-right: auto; }
+  .control-chip > span { flex: 1; overflow: hidden; text-overflow: ellipsis; }
   .readouts { grid-template-columns: 1fr; }
   .readouts section + section { border-left: 0; border-top: 1px solid var(--border); }
   .map-options { margin-left: 0; }

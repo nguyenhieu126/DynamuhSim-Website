@@ -237,3 +237,64 @@ def test_database_outage_does_not_close_telemetry_but_a_sign_out_does(tmp_path, 
             for _ in range(200):
                 ws.receive_json()
         assert closed.value.code == 1008
+
+
+def test_stop_by_anyone_cannot_be_undone_by_an_automatic_reconnect(client):  # noqa: F811
+    browser, _ = client
+    headers = auth(browser)
+    claim = lambda **extra: browser.post("/api/control/claim", headers=headers, json={"source": "manual", **extra})
+    assert claim(resume=True).status_code == 409  # Nothing of its own to resume yet.
+    assert claim().status_code == 200
+    assert TestClient(browser.app).post("/api/control/stop").status_code == 200
+    beat = browser.post("/api/control/heartbeat", headers=headers, json={"sequence": 1, "issuedAtMs": time.time() * 1000})
+    assert beat.status_code == 409 and beat.json()["detail"] == "Operator STOP requested"
+    refused = claim(resume=True)
+    assert refused.status_code == 409 and refused.json()["detail"] == "Operator STOP requested"
+    assert claim().status_code == 200  # A person may take control again.
+    browser.app.state.control.stop()  # A lost link, not a STOP button.
+    assert claim(resume=True).status_code == 200
+
+
+def test_reconnect_does_not_take_over_after_another_operator_drove():
+    clock, bridge = Clock(), Bridge()
+    c = control(bridge, clock)
+    c.claim("first", "manual")
+    c.stop()
+    c.claim("second", "manual")
+    c.release("second")
+    with pytest.raises(HTTPException) as error:
+        c.claim("first", "manual", resume=True)
+    assert error.value.status_code == 409
+
+
+def test_map_is_sent_again_after_an_outage():
+    from app.schemas.robot import RobotStatus, Snapshot
+    from app.websocket.telemetry import encode_frame
+    from test_network_reliability import grid
+
+    def live():
+        snap = NavBridge().snapshot()
+        snap.telemetry.map = grid(0).model_dump()
+        snap.gridVersions = {"map": "a" * 16}
+        return Snapshot.model_validate(snap.model_dump())
+    offline = Snapshot(source="unavailable", timestamp="2026-11-22T00:00:00+00:00", status=RobotStatus(state="OFFLINE", robot="t"))
+    sent = {}
+    has_map = lambda snap: "cells" in encode_frame(snap, sent)
+    assert has_map(live()) and not has_map(live())  # Unchanged grids are not repeated...
+    assert not has_map(offline)
+    assert has_map(live())  # ...but the browser dropped its copy during the outage.
+
+
+def test_a_short_outage_is_polled_eagerly_and_a_long_one_backs_off(monkeypatch):
+    from app.services.providers import JetsonRosProvider
+    clock = Clock()
+    provider = JetsonRosProvider(Settings(robot_provider="jetson_ros"), clock=clock)
+    monkeypatch.setattr(provider, "request", lambda path: (_ for _ in ()).throw(ConnectionResetError()))
+    provider.latest, provider.received = NavBridge().snapshot(), clock()
+    waits = []
+    for _ in range(60):
+        provider.poll()
+        waits.append(provider.next_attempt - clock())
+        clock.value = provider.next_attempt
+    assert max(waits[:30]) <= .3
+    assert waits[-1] >= 1.5

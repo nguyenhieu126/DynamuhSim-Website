@@ -1,6 +1,6 @@
 import { Gauge, Layers, Wifi } from "lucide-react";
 import { useRobot } from "../../contexts/RobotContext";
-import { readableReason } from "../../services/controlMessages";
+import { driveBlocker } from "../../services/controlMessages";
 import { Metric, num } from "../common/UI";
 
 const states = { DEMO: "Demo", OFFLINE: "Mất kết nối", CONNECTING: "Đang kết nối", STOPPED: "Đang dừng", MANUAL: "Lái tay", AUTONOMOUS: "Tự hành", FAULT: "Có lỗi" };
@@ -13,7 +13,7 @@ export function RobotMetrics() {
     <div className="grid grid-three">
       <Metric
         label="Robot"
-        value={states[connection]}
+        value={connection === "OFFLINE" && s?.hardwareConnected ? "Chưa sẵn sàng" : states[connection]}
         detail={s?.hardwareConnected ? "Mạch motor đang trả lời" : "Mạch motor không trả lời"}
         icon={Wifi}
       />
@@ -26,7 +26,7 @@ export function RobotMetrics() {
       <Metric
         label="Người lái"
         value={driver}
-        detail={s?.controlVerified ? "Sẵn sàng nhận lệnh" : readableReason(snapshot?.control?.reason ?? snapshot?.bridge?.error)}
+        detail={driveBlocker(snapshot) ?? "Sẵn sàng nhận lệnh"}
         icon={Layers}
       />
     </div>

@@ -47,7 +47,11 @@ def encode_frame(snapshot, sent_versions, notifications=None):
     versions = snapshot.gridVersions or {}
     t = snapshot.telemetry
     skip = {}
-    if t is not None:
+    if t is None:
+        # The browser drops its grids with an "unavailable" frame. Forget them here too, or the map
+        # stays missing after the link returns.
+        sent_versions.clear()
+    else:
         for field in GRID_FIELDS:
             version = versions.get(field)
             if getattr(t, field) is None or not version:

@@ -6,8 +6,8 @@ import ManualControl from "./ManualControl";
 const robot = vi.hoisted(() => ({
   canOperate: true, owner: null as string | null, controlState: "idle", link: "CONNECTED", telemetry: null,
   takeControl: vi.fn(), releaseControl: vi.fn(),
-  snapshot: { status: { controlVerified: true, ownership: null as string | null, temperature: null },
-    control: { reason: "Control blocked: imu: Stale data", limits: [0.8, 0.8, 4] }, bridge: { error: null } },
+  snapshot: { status: { controlVerified: true, ownership: null as string | null, temperature: null, hardwareConnected: true },
+    control: { reason: "Control blocked: imu: Stale data", limits: [0.8, 0.8, 4] }, bridge: { error: null, connected: true } },
 }));
 vi.mock("../contexts/RobotContext", () => ({ useRobot: () => robot }));
 vi.mock("../hooks/useManualControl", () => ({ useManualControl: () => ({ enabled: robot.owner === "manual" }) }));

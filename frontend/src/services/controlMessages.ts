@@ -1,4 +1,5 @@
 import { ControlError } from "./control";
+import type { Snapshot } from "../types/robot";
 
 export type ControlProblem = {
   title: string;
@@ -35,6 +36,14 @@ export function readableReason(reason: string | null | undefined): string {
   return `Robot chưa sẵn sàng (${text.replace(/[.!?]$/, "")}).`;
 }
 
+/** Why nobody can drive right now, or null when the robot is ready. */
+export function driveBlocker(snapshot: Snapshot | null): string | null {
+  if (snapshot?.status.controlVerified) return null;
+  if (!snapshot || snapshot.source === "unavailable" || !snapshot.bridge?.connected) return "Robot không trả lời.";
+  if (!snapshot.status.hardwareConnected) return "Mạch motor (ESP32) chưa kết nối. Kiểm tra nguồn và cáp của robot.";
+  return readableReason(snapshot.control?.reason);
+}
+
 export function navigationFailure(result: string | null | undefined): string | undefined {
   if (!result) return undefined;
   const code = result.match(/Nav2 error (\d+)/)?.[1];
@@ -47,6 +56,7 @@ export function describeControlProblem(error: unknown): ControlProblem {
   const dropped = { title: "Mất kết nối, robot đã dừng", detail: "Robot tự dừng khi đường truyền bị ngắt.", retry: true, dropped: true };
   if (!(error instanceof ControlError)) return dropped;
   const { status, detail } = error;
+  if (/bridge (unavailable|response stale|has not connected)|hardware unavailable/i.test(detail)) return dropped;
   if (/STOP requested/i.test(detail)) return { title: "Robot đã bị dừng", detail: "Có người bấm STOP. Hãy nhận quyền lại khi an toàn.", retry: false };
   if (/Another operator/i.test(detail)) return { title: "Người khác đang điều khiển", detail: "Hãy chờ họ trả quyền.", retry: false };
   if (/lease changed|already held/i.test(detail)) return { title: "Quyền lái đã chuyển sang tab khác", detail: "Robot đang được điều khiển từ một cửa sổ khác của tài khoản này.", retry: false };

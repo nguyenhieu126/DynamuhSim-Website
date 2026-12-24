@@ -4,7 +4,7 @@ import { useRobot } from "../contexts/RobotContext";
 import { useManualControl, type Direction } from "../hooks/useManualControl";
 import { CameraViewer } from "../components/camera/CameraViewer";
 import { Button, num } from "../components/common/UI";
-import { readableReason } from "../services/controlMessages";
+import { driveBlocker } from "../services/controlMessages";
 
 // Same places as on the keyboard: Q W E above A S D.
 const keys = [
@@ -52,7 +52,7 @@ function Readouts() {
 export default function ManualControl() {
   const [speed, setSpeed] = useState(START_SPEED);
   const { active, press, release, enabled } = useManualControl(speed);
-  const { canOperate, owner, controlState, link, snapshot, takeControl, releaseControl } = useRobot();
+  const { canOperate, owner, controlState, recoveryCause, link, snapshot, takeControl, releaseControl } = useRobot();
   // Whenever control ends, the next start is slow again, also after an automatic reconnect.
   useEffect(() => {
     if (owner === "manual") return () => setSpeed(START_SPEED);
@@ -65,12 +65,12 @@ export default function ManualControl() {
   const limit = snapshot?.control?.limits?.[0];
 
   const status = !canOperate ? "Chỉ tài khoản Quản trị viên và Người vận hành được lái."
-    : controlState === "recovering" ? "Mất kết nối nên robot đã dừng. Đang kết nối lại…"
+    : controlState === "recovering" ? `${recoveryCause} Đang lấy lại quyền lái…`
     : controlState === "acquiring" ? "Đang chờ robot trả lời…"
     : driving ? (enabled ? "Giữ phím để chạy, thả ra là dừng." : link === "CONNECTED" ? "Đang chờ robot xác nhận…" : "Đang chờ dữ liệu mới…")
     : elsewhere ? "Người khác đang lái."
     : navigating ? "Nhận quyền lái sẽ dừng hành trình tự động đang chạy."
-    : ready ? "Robot sẵn sàng." : readableReason(snapshot?.control?.reason ?? snapshot?.bridge?.error);
+    : driveBlocker(snapshot) ?? "Robot sẵn sàng.";
 
   return (
     <div className="drive-layout">
@@ -86,7 +86,7 @@ export default function ManualControl() {
             <Button onClick={releaseControl}>Trả quyền lái</Button>
           ) : (
             <Button variant="primary" disabled={!canOperate || waiting || elsewhere || !ready} onClick={() => void takeControl("manual")}>
-              {controlState === "acquiring" ? "Đang nhận quyền…" : controlState === "recovering" ? "Đang kết nối lại…" : "Nhận quyền lái"}
+              {controlState === "acquiring" ? "Đang nhận quyền…" : controlState === "recovering" ? "Đang lấy lại quyền…" : "Nhận quyền lái"}
             </Button>
           )}
         </div>
@@ -100,21 +100,21 @@ export default function ManualControl() {
               disabled={!enabled}
               onPointerDown={(e) => {
                 e.preventDefault();
-                press(key as Direction);
+                press(key as Direction, "pointer");
               }}
-              onPointerUp={release}
-              onPointerCancel={release}
+              onPointerUp={() => release("pointer")}
+              onPointerCancel={() => release("pointer")}
               onContextMenu={(e) => e.preventDefault()}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.repeat) {
                   e.preventDefault();
-                  press(key);
+                  press(key, "button");
                 }
               }}
               onKeyUp={(e) => {
-                if (e.key === "Enter") release();
+                if (e.key === "Enter") release("button");
               }}
-              onBlur={release}
+              onBlur={() => release("button")}
             >
               <kbd>{key.toUpperCase()}</kbd>
               <Icon size={26} aria-hidden="true" />

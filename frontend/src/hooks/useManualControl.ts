@@ -9,6 +9,13 @@ export const directions = {
   e: [0, 0, -1],
 } as const;
 export type Direction = keyof typeof directions;
+/** Where a direction is being held. Letting go of the mouse must not release a key, and vice versa. */
+export type HoldSource = "pointer" | "button" | "keyboard";
+/** By physical key, so a Vietnamese input method or another layout does not change the controls. */
+function directionOf(event: KeyboardEvent): Direction | null {
+  const key = (/^Key([A-Z])$/.exec(event.code)?.[1] ?? event.key).toLowerCase();
+  return key in directions ? key as Direction : null;
+}
 export function useManualControl(speed: number) {
   const { owner, controlState, link, move, stopMove, requestStop, snapshot, canOperate } = useRobot();
   const [active, setActive] = useState<Direction | null>(null);
@@ -22,28 +29,44 @@ export function useManualControl(speed: number) {
   stopRef.current = requestStop;
   const drivingRef = useRef(false);
   drivingRef.current = owner === "manual";
+  const sendRef = useRef<(key: Direction) => void>(() => {});
   const repeatTimer = useRef<number | undefined>(undefined);
-  const keyUpTimer = useRef<number | undefined>(undefined);
+  /** Pending key releases. One timer per key: another key must never cancel a release. */
+  const keyUpTimers = useRef(new Map<Direction, number>());
   const clearRepeat = useCallback(() => {
     if (repeatTimer.current !== undefined) {
       window.clearInterval(repeatTimer.current);
       repeatTimer.current = undefined;
     }
   }, []);
-  const clearKeyUp = useCallback(() => {
-    if (keyUpTimer.current !== undefined) {
-      window.clearTimeout(keyUpTimer.current);
-      keyUpTimer.current = undefined;
-    }
+  const keepHeld = useCallback((key: Direction) => {
+    window.clearTimeout(keyUpTimers.current.get(key));
+    keyUpTimers.current.delete(key);
   }, []);
-  const release = useCallback(() => {
+  /** Everything held right now, oldest first. The newest one drives. */
+  const holds = useRef<{ key: Direction; source: HoldSource }[]>([]);
+  const drive = useCallback((key: Direction | null) => {
+    if (held.current === key) return;
     clearRepeat();
-    clearKeyUp();
-    if (held.current === null) return;
-    held.current = null;
-    setActive(null);
-    stopMove();
-  }, [clearRepeat, clearKeyUp, stopMove]);
+    held.current = key;
+    setActive(key);
+    if (key === null) { stopMove(); return; }
+    sendRef.current(key);
+    repeatTimer.current = window.setInterval(() => {
+      if (held.current) sendRef.current(held.current);
+    }, 45);
+  }, [clearRepeat, stopMove]);
+  const follow = useCallback(() => drive(holds.current.at(-1)?.key ?? null), [drive]);
+  const release = useCallback((source: HoldSource, key?: Direction) => {
+    holds.current = holds.current.filter(hold => hold.source !== source || (key !== undefined && hold.key !== key));
+    follow();
+  }, [follow]);
+  const releaseAll = useCallback(() => {
+    for (const timer of keyUpTimers.current.values()) window.clearTimeout(timer);
+    keyUpTimers.current.clear();
+    holds.current = [];
+    follow();
+  }, [follow]);
   const liveVx = snapshot?.control?.limits?.[0] ?? 0;
   const liveVy = snapshot?.control?.limits?.[1] ?? 0;
   const liveWz = snapshot?.control?.limits?.[2] ?? 0;
@@ -59,22 +82,14 @@ export function useManualControl(speed: number) {
     },
     [speed, liveVx, liveVy, liveWz, enabled],
   );
-  const sendRef = useRef(sendVelocity);
   sendRef.current = sendVelocity;
   const press = useCallback(
-    (key: Direction) => {
+    (key: Direction, source: HoldSource) => {
       if (!enabled) return;
-      clearKeyUp();
-      if (held.current === key) return;
-      clearRepeat();
-      held.current = key;
-      setActive(key);
-      sendRef.current(key);
-      repeatTimer.current = window.setInterval(() => {
-        if (held.current) sendRef.current(held.current);
-      }, 45);
+      holds.current = [...holds.current.filter(hold => hold.source !== source || hold.key !== key), { key, source }];
+      follow();
     },
-    [enabled, clearRepeat, clearKeyUp],
+    [enabled, follow],
   );
   const pressRef = useRef(press);
   pressRef.current = press;
@@ -99,47 +114,48 @@ export function useManualControl(speed: number) {
         if (!event.repeat) void stopRef.current();
         return;
       }
-      const key = event.key.toLowerCase();
-      if (key in directions) {
-        event.preventDefault();
-        if (event.repeat) {
-          if (key === held.current) clearKeyUp();
-          return;
-        }
-        pressRef.current(key as Direction);
-      }
+      const key = directionOf(event);
+      if (!key) return;
+      event.preventDefault();
+      keepHeld(key);
+      if (!event.repeat) pressRef.current(key, "keyboard");
     };
     const up = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === held.current) {
-        clearKeyUp();
-        keyUpTimer.current = window.setTimeout(release, 40);
-      }
+      const key = directionOf(event);
+      if (!key || !holds.current.some(hold => hold.source === "keyboard" && hold.key === key)) return;
+      // Some keyboards repeat as up/down pairs; a real release lasts longer than this.
+      keepHeld(key);
+      keyUpTimers.current.set(key, window.setTimeout(() => {
+        keyUpTimers.current.delete(key);
+        release("keyboard", key);
+      }, 40));
     };
     const hidden = () => {
-      if (document.hidden) release();
+      if (document.hidden) releaseAll();
     };
-    const pointerReleased = () => {
-      if (held.current !== null) release();
-    };
+    const pointerReleased = () => release("pointer");
     document.addEventListener("keydown", down, true);
     document.addEventListener("keyup", up);
-    window.addEventListener("blur", release);
+    window.addEventListener("blur", releaseAll);
+    // An open context menu swallows the key-up events.
+    window.addEventListener("contextmenu", releaseAll);
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pointerup", pointerReleased);
     window.addEventListener("pointercancel", pointerReleased);
     return () => {
       document.removeEventListener("keydown", down, true);
       document.removeEventListener("keyup", up);
-      window.removeEventListener("blur", release);
+      window.removeEventListener("blur", releaseAll);
+      window.removeEventListener("contextmenu", releaseAll);
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("pointerup", pointerReleased);
       window.removeEventListener("pointercancel", pointerReleased);
-      release();
+      releaseAll();
     };
-  }, [release]);
+  }, [release, releaseAll, keepHeld]);
   useEffect(() => {
-    if (!enabled) release();
-  }, [enabled, release]);
+    if (!enabled) releaseAll();
+  }, [enabled, releaseAll]);
   return {
     active,
     press,

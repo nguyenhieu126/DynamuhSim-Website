@@ -2,6 +2,7 @@
 import gzip
 import json
 import logging
+import math
 import random
 import time
 import uuid
@@ -29,6 +30,7 @@ GRID_FIELDS = ("map", "keepoutMap", "costmap")
 # Requests sharing one TCP pool. STOP has its own pool so it never waits for a busy socket.
 POOL_OF = {"/snapshot": "snapshot", "/control/stop": "stop", "/metrics": "snapshot", "/health": "snapshot"}
 POOL_SIZE = 4
+SHORT_OUTAGE_S, SHORT_OUTAGE_RETRY_S = 10., .25
 
 
 def pool_name(path):
@@ -373,8 +375,14 @@ class JetsonRosProvider:
                 self.error = f"Jetson bridge unavailable ({detail})"
             self.metrics.poll_failed(error)
             max_backoff = getattr(self.settings, "bridge_max_backoff_s", 2.)
-            self.next_attempt = self.clock() + min(max_backoff, self.backoff) * random.uniform(.8, 1.2)
-            self.backoff = min(max_backoff, self.backoff*2)
+            with self.lock:
+                since_contact = self.clock() - self.received if self.latest is not None else math.inf
+            if since_contact < SHORT_OUTAGE_S:
+                # Notice a returning link at once: a 2 s pause here outlived the 3 s navigation lease.
+                self.next_attempt = self.clock() + SHORT_OUTAGE_RETRY_S
+            else:
+                self.next_attempt = self.clock() + min(max_backoff, self.backoff) * random.uniform(.8, 1.2)
+                self.backoff = min(max_backoff, self.backoff*2)
 
     def cached(self):
         with self.lock:

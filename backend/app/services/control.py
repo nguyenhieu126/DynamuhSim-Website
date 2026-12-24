@@ -16,6 +16,7 @@ from app.services.control_authority import ControlAuthority
 
 # Nav2 needs a moment to confirm a cancelled goal; the Jetson refuses new claims until then.
 PRIOR_GOAL = 'Prior navigation goal must finish/cancel first'
+STOPPED = 'Operator STOP requested'
 
 
 def steady_wall_clock():
@@ -57,6 +58,8 @@ class OperatorControl:
         self.control_id = None
         self.lease_ms = settings.control_lease_ms  # agreed with the Jetson on every claim
         self.acked_at = 0.  # last time the Jetson confirmed a frame of the current lease
+        self.stopped = None  # (session, controlId) of the run an operator ended with STOP
+        self.resumable = None  # session whose own last run may still be resumed automatically
         self.ended = None  # (session, controlId, reply) of the last autonomous run that ended by itself
         self.sequence=-1
         self.generation=0
@@ -120,7 +123,10 @@ class OperatorControl:
             raise HTTPException(423, f"Control not ready: {reason}")
         return snap
 
-    def claim(self,session,source,parallel_frames=False):
+    def claim(self,session,source,parallel_frames=False,resume=False):
+        # An automatic reconnect must never undo a STOP or take over after somebody else drove.
+        if resume and self.resumable != session:
+            raise HTTPException(409, STOPPED)
         self.gate()
         waited = time.monotonic() + self.CLAIM_WAIT_S
         while self.stopping and time.monotonic() < waited:
@@ -136,8 +142,11 @@ class OperatorControl:
             if source == 'autonomous' and not (self.settings.enable_navigation and snap.telemetry
                                                 and snap.telemetry.navigation.acquireEnabled):
                 raise HTTPException(423, 'Navigation is not ready')
+            if resume and self.resumable != session:  # STOP arrived while waiting above
+                raise HTTPException(409, STOPPED)
             self.revoke_local()
-            self.ended = None
+            self.ended = self.stopped = None
+            self.resumable = session
             generation = self.generation
             self.claiming = session
         try:
@@ -218,6 +227,8 @@ class OperatorControl:
             steady = self.clock()
             if heartbeat and self.ended and self.ended[:2] == (session, getattr(body, 'controlId', None)):
                 return self.ended[2]  # A parallel heartbeat that left before the browser heard the run ended.
+            if self.stopped and self.stopped == (session, getattr(body, 'controlId', None)):
+                raise HTTPException(409, STOPPED)
             if self.owner!=session or not self.lease or self.clock()>=self.deadline:
                 raise HTTPException(409,'Lease expired; acquire fresh ownership')
             if getattr(body, 'controlId', None) != self.control_id:
@@ -325,6 +336,14 @@ class OperatorControl:
         finally:
             with self.lock:
                 self.stopping -= 1
+
+    def operator_stop(self):
+        """STOP pressed by any person. Unlike a lost link, control must be taken again by hand."""
+        with self.lock:
+            if self.owner:
+                self.stopped = (self.owner, self.control_id)
+            self.resumable = None
+        return self.stop()
 
     def release(self, session, control_id=None):
         with self.lock:
