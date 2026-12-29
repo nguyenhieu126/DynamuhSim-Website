@@ -12,7 +12,7 @@ from threading import RLock
 
 from backend.app.schemas.robot import (
     BridgeInfo, ControlStatus, Camera, FusedObject, IMU, Lidar, Navigation, NavigationCompletion, OccupancyGrid, Pose,
-    RobotEvent, RobotStatus, Room, SensorHealth, Snapshot, SocialTrack, Telemetry, Velocity, Wheel,
+    RobotEvent, RobotStatus, Room, SensorHealth, Snapshot, SocialDecision, SocialTrack, Telemetry, Velocity, Wheel,
 )
 
 _CONTROL_TTL_SEC = min(5.0, max(0.5, float(os.getenv("PBL6_CONTROL_SENSOR_TTL_SEC", "0.5"))))
@@ -27,6 +27,7 @@ TOPICS = {
     "keepout": ("/safety/keepout_mask", "nav_msgs/msg/OccupancyGrid", 86400.0),
     "costmap": ("/global_costmap/costmap", "nav_msgs/msg/OccupancyGrid", 5.0),
     "social_paths": ("/social/paths", "visualization_msgs/msg/MarkerArray", 2.0),
+    "social_decision": ("/social/decision", "mecanum_social_grid/msg/SocialDecision", 1.0),
     "fused_markers": ("/perception/fused_markers", "visualization_msgs/msg/MarkerArray", 2.0),
     "tf": ("/tf", "tf2_msgs/msg/TFMessage", 4.0),
     "rgb": ("/camera/camera/color/image_raw", "sensor_msgs/msg/Image", 3.0),
@@ -40,7 +41,7 @@ TOPICS = {
 }
 ODOM_TOPICS = ("/odometry/filtered", "/odom", "/wheel/odom")
 RGB_TOPICS = ("/perception/human_debug_image", "/camera/camera/color/image_raw")
-OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "fused_markers", "rooms"))
+OPTIONAL_TOPICS = frozenset(("keepout", "costmap", "social_paths", "social_decision", "fused_markers", "rooms"))
 JOINTS = ["front_left_wheel_joint", "front_right_wheel_joint", "rear_left_wheel_joint", "rear_right_wheel_joint"]
 DIAG_KEYS = {"agent_connected", "motor_enabled", "stop_reason", "calibration", "time_sync",
              "imu_initialized", "imu_status", "imu_sample_seq", "imu_age_ms", "encoder_available",
@@ -251,6 +252,20 @@ class TelemetryCache:
                 break
         return tracks
 
+    @staticmethod
+    def _parse_social_decision(msg):
+        """-1 means "not known" in the message. Fields that older robot workspaces do not have stay empty."""
+        def known(name, most=None):
+            value = float(getattr(msg, name, -1.0))
+            if not math.isfinite(value) or value < 0:
+                return None
+            return round(value if most is None else min(value, most), 3)
+        track = int(getattr(msg, "track_id", 0))
+        return SocialDecision(
+            action=str(msg.action)[:24], trackId=track if track > 0 else None, timeToMeeting=known("ttc_s"),
+            conflict=known("conflict_probability", 1.0), risk=known("risk", 1.0), riskAfter=known("risk_after", 1.0),
+            group=bool(getattr(msg, "group", False)), stuckSeconds=known("stuck_s") or 0.0, escape=str(getattr(msg, "escape", ""))[:24])
+
     def _parse_fused_markers(self, msg):
         grouped = {}
         for m in getattr(msg, "markers", []):
@@ -421,6 +436,8 @@ class TelemetryCache:
                                      origin=pose(info.origin), frame=msg.header.frame_id, cells=cells)
             elif key == "social_paths":
                 data = self._parse_social_markers(msg)
+            elif key == "social_decision":
+                data = self._parse_social_decision(msg)
             elif key == "fused_markers":
                 data = self._parse_fused_markers(msg)
             elif key in ("localization", "slam_pose"):
@@ -570,6 +587,7 @@ class TelemetryCache:
             camera=camera, pose=data.get("tf"), imu=data.get("imu"), lidar=data.get("lidar"), wheels=data.get("encoders", []),
             map=data.get("map"), keepoutMap=data.get("keepout"), costmap=data.get("costmap"),
             socialTracks=data.get("social_paths", []),
+            socialDecision=data.get("social_decision"),
             fusedObjects=data.get("fused_markers", []),
             rooms=data.get("rooms", []),
             aiAvailable="social_paths" in data or "fused_markers" in data or "social_stgcnn" in nodes_snap or "human_detector_node" in nodes_snap or "sensor_fusion_node" in nodes_snap,

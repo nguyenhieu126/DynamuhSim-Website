@@ -19,6 +19,7 @@ import {
   num,
 } from "../components/common/UI";
 import { objectLabel, riskLabel } from "../services/vietnamese";
+import { SocialDecisionLine } from "../components/robot/SocialDecisionLine";
 import { NotificationHistory } from "../components/notifications/NotificationHistory";
 function RiskView({
   selected,
@@ -154,6 +155,7 @@ export default function AIMonitoring() {
         </div>
         <Badge tone={telemetry?.aiAvailable ? "green" : "neutral"}>{telemetry?.aiAvailable ? "AI đang chạy" : "AI chưa chạy"}</Badge>
       </div>
+      <SocialDecisionLine />
       <div className="grid grid-five">
         <Metric
           label="FPS"

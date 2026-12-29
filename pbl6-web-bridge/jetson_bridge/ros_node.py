@@ -25,6 +25,7 @@ _THROTTLE_PERIOD_S = {
     "feedback": 0.25,
     "costmap": 2.5,
     "social_paths": 0.25,
+    "social_decision": 0.25,
     "fused_markers": 0.25,
 }
 

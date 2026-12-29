@@ -176,3 +176,45 @@ def test_missing_optional_overlays_do_not_emit_warning_events():
     snap = cache.snapshot()
     event_ids = {ev.id for ev in snap.events}
     assert not ({"keepout", "costmap", "social_paths", "fused_markers"} & event_ids)
+
+
+def _decision(**changes):
+    fields = {"header": SimpleNamespace(frame_id="odom", stamp=SimpleNamespace(sec=1700000000, nanosec=0)), "action": "SIDE_LEFT", "track_id": 3,
+              "ttc_s": 1.84, "conflict_probability": 0.6, "risk": 0.42, "risk_after": 0.05, "group": True, "stuck_s": 4.25, "escape": "SIDE_LEFT"}
+    return SimpleNamespace(**{**fields, **changes})
+
+
+def _cache():
+    cache = TelemetryCache(clock=lambda: 100.0, wall=lambda: 1700000000.0)
+    cache.ros_ok, cache.graph_at = True, 100.0
+    return cache
+
+
+def test_social_decision_reaches_the_snapshot():
+    cache = _cache()
+    assert cache.snapshot().telemetry.socialDecision is None
+    cache.receive("social_decision", _decision())
+    snap = cache.snapshot()
+    d = snap.telemetry.socialDecision
+    assert (d.action, d.trackId, d.timeToMeeting, d.conflict, d.risk, d.riskAfter, d.group, d.stuckSeconds, d.escape) == (
+        "SIDE_LEFT", 3, 1.84, 0.6, 0.42, 0.05, True, 4.25, "SIDE_LEFT")
+    assert not any(event.id == "social_decision" for event in snap.events)  # optional: no warning when it is missing
+
+
+def test_social_decision_of_an_older_workspace_and_unknown_values():
+    cache, old = _cache(), _decision(track_id=0, ttc_s=-1.0, conflict_probability=float("nan"))
+    for name in ("risk", "risk_after", "group", "stuck_s", "escape"):
+        delattr(old, name)
+    cache.receive("social_decision", old)
+    d = cache.snapshot().telemetry.socialDecision
+    assert (d.trackId, d.timeToMeeting, d.conflict, d.risk, d.riskAfter, d.group, d.stuckSeconds, d.escape) == (None,) * 5 + (False, 0.0, "")
+
+
+def test_social_decision_only_goes_to_a_backend_that_knows_it():
+    import json
+    from jetson_bridge.service import serialize_snapshot
+
+    cache = _cache()
+    cache.receive("social_decision", _decision())
+    assert "socialDecision" not in json.loads(serialize_snapshot(cache))["telemetry"]
+    assert json.loads(serialize_snapshot(cache, features={"social"}))["telemetry"]["socialDecision"]["escape"] == "SIDE_LEFT"

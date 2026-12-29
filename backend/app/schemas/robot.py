@@ -113,6 +113,20 @@ class SocialTrack(Model):
     held: bool = False
 
 
+class SocialDecision(Model):
+    """What the robot's social planner is doing right now (mecanum_social_grid/msg/SocialDecision)."""
+    action: str = Field(default="", max_length=24)
+    trackId: int | None = Field(default=None, ge=0)
+    timeToMeeting: float | None = Field(default=None, ge=0)  # seconds
+    conflict: float | None = Field(default=None, ge=0, le=1)  # chance of a meeting if the robot keeps going
+    # Only social_profile jmid_risk: harm if it keeps going, and with the chosen way.
+    risk: float | None = Field(default=None, ge=0, le=1)
+    riskAfter: float | None = Field(default=None, ge=0, le=1)
+    group: bool = False
+    stuckSeconds: float = Field(default=0.0, ge=0)
+    escape: str = Field(default="", max_length=24)
+
+
 class FusedObject(Model):
     id: int = Field(ge=0)
     label: Literal["person", "object"] = "object"
@@ -190,6 +204,7 @@ class Telemetry(Model):
     camera: Camera = Field(default_factory=Camera)
     tracks: list[TrackedObject] = Field(default_factory=list)
     socialTracks: list[SocialTrack] = Field(default_factory=list, max_length=64)
+    socialDecision: SocialDecision | None = None
     fusedObjects: list[FusedObject] = Field(default_factory=list, max_length=128)
     aiAvailable: bool = False
     rooms: list[Room] = Field(default_factory=list, max_length=300)

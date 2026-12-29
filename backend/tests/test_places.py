@@ -91,7 +91,7 @@ def test_robot_rooms_reach_only_a_backend_that_asks_for_them(monkeypatch):
         return reply.content, {}
     monkeypatch.setattr(provider, "_keepalive_request", transport)
     provider.poll()
-    assert sent["X-PBL6-Features"] == "rooms"
+    assert "rooms" in sent["X-PBL6-Features"].split(",")
     assert [item.name for item in provider.snapshot().telemetry.rooms] == ["101"]
 
 

@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 CONTROL_SENSORS = ("diagnostics", "imu", "encoders")
 SENSOR_TTL_MS = {
     "diagnostics": 3000, "imu": 500, "encoders": 500, "lidar": 1000, "odom": 1000,
-    "map": 86400000, "keepout": 86400000, "costmap": 5000, "social_paths": 2000, "fused_markers": 2000,
+    "map": 86400000, "keepout": 86400000, "costmap": 5000, "social_paths": 2000, "social_decision": 1000, "fused_markers": 2000,
     "tf": 4000, "rgb": 3000, "depth": 3000, "navigation": 3000, "localization": 86400000,
     "slam_pose": 2000, "path": 2000, "feedback": 2000, "rooms": 86400000,
 }
@@ -248,7 +248,7 @@ class JetsonRosProvider:
         headers={"Authorization": "Bearer "+token}
         if path == "/snapshot" and method == "GET" and not binary:
             headers["Accept-Encoding"] = "gzip"
-            headers["X-PBL6-Features"] = "rooms"
+            headers["X-PBL6-Features"] = "rooms,social"
             have = self.grid_have_header()
             if have is not None:
                 headers["X-PBL6-Grid-Have"] = have
@@ -461,6 +461,8 @@ class JetsonRosProvider:
                 t.costmap = None
             elif key == "social_paths":
                 t.socialTracks = []
+            elif key == "social_decision":
+                t.socialDecision = None
             elif key == "fused_markers":
                 t.fusedObjects = []
             elif key in ("rgb", "depth"):

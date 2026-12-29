@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Check, Pause, Play, X } from "lucide-react";
 import type { Route, RouteStop } from "../../contexts/RobotContext";
 import { Button } from "../common/UI";
+import { SocialDecisionLine } from "../robot/SocialDecisionLine";
 
 export type RouteDraft = { stops: RouteStop[]; loop: boolean; pauseS: number };
 export const emptyRoute: RouteDraft = { stops: [], loop: false, pauseS: 3 };
@@ -68,6 +69,7 @@ export function RouteProgress({ route, distance, blocker, onPause, onContinue, o
           : distance != null ? <><strong>{distance.toFixed(1)}</strong> m nữa tới {stops[index].name}</>
           : <>Đang tìm đường tới {stops[index].name}…</>}
       </p>
+      {!paused && <SocialDecisionLine />}
       <ol className="stop-list progress">
         {stops.map((stop, i) => (
           <li key={i} className={i < index ? "done" : i === index ? "current" : ""} aria-current={i === index ? "step" : undefined}>

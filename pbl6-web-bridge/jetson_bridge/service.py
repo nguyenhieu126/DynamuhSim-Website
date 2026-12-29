@@ -105,8 +105,9 @@ def serialize_snapshot(state, have=None, compact=False, meta=None, features=froz
         skip = {name: True for name in GRID_NAMES if have.get(name) and have.get(name) == versions.get(name)}
         if skip and snap.telemetry is not None:
             exclude['telemetry'] = skip
-    if 'rooms' not in features and snap.telemetry is not None:
-        exclude['telemetry'] = {**exclude.get('telemetry', {}), 'rooms': True}
+    unknown = {field: True for feature, field in (('rooms', 'rooms'), ('social', 'socialDecision')) if feature not in features}
+    if unknown and snap.telemetry is not None:
+        exclude['telemetry'] = {**exclude.get('telemetry', {}), **unknown}
     data = snap.model_dump(mode='json', exclude=exclude or None, exclude_none=compact)
     for item in data.get('navigationCompletions') or ():
         if item.get('status') == 'SUCCEEDED' and item.get('reason') is None:

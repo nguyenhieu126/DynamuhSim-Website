@@ -144,3 +144,12 @@ update the laptop backend URL and recreate the backend container with the
 new environment. Check that the laptop can reach the printed address. Some
 hotspots isolate clients. Acquire a fresh control session before issuing a
 new goal. Do not run a second controller on the Jetson.
+
+## Social decision
+
+The bridge also reads `/social/decision` (`mecanum_social_grid/msg/SocialDecision`) when the robot workspace has that
+message. The map page, the route panel and the AI page then show in one line what the robot does about the people around
+it: yield, dodge, wait, or its safe way out when it is stuck. Risk, group and the way out need
+`social_profile:=jmid_risk` of the hardware branch `feat/jmid-risk-mppi`. Older workspaces simply leave them empty, and
+older website backends never receive the field. On the Jetson `bash v4.sh bridge MODE` of that branch starts the bridge of
+the checkout next to it, `~/DynamuhSim-Website-jmid-risk`.

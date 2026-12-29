@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRobot } from "../contexts/RobotContext";
 import { MapViewer } from "../components/mapping/MapViewer";
 import type { MapMark } from "../components/mapping/LiveMap";
+import { SocialDecisionLine } from "../components/robot/SocialDecisionLine";
 import { LidarView } from "../components/mapping/LidarView";
 import { PlacesPanel, type PlaceDraft } from "../components/mapping/PlacesPanel";
 import { emptyRoute, MAX_STOPS, RoutePlanner, RouteProgress, type RouteDraft } from "../components/mapping/RoutePanel";
@@ -280,6 +281,7 @@ export default function MappingNavigation() {
           ) : running ? (
             <>
               <p className="map-distance">{nav?.distanceRemaining != null ? <><strong>{nav.distanceRemaining.toFixed(1)}</strong> m nữa tới nơi</> : "Đang tìm đường…"}</p>
+              <SocialDecisionLine />
               <Button disabled={owner !== "autonomous"} onClick={cancelNavigation}><X size={16} aria-hidden="true" /> Hủy hành trình</Button>
               {owner !== "autonomous" && <p className="muted small">Do người khác khởi động. Ai cũng bấm STOP được.</p>}
             </>

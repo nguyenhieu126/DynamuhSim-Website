@@ -70,6 +70,18 @@ export interface SocialTrack {
   warming: boolean;
   held: boolean;
 }
+/** What the social planner on the robot is doing. Risk, group and escape only come from social_profile jmid_risk. */
+export interface SocialDecision {
+  action: string;
+  trackId: number | null;
+  timeToMeeting: number | null;
+  conflict: number | null;
+  risk: number | null;
+  riskAfter: number | null;
+  group: boolean;
+  stuckSeconds: number;
+  escape: string;
+}
 export interface FusedObject {
   id: number;
   label: "person" | "object";
@@ -139,6 +151,7 @@ export interface Telemetry {
   camera: CameraStatus;
   tracks: TrackedObject[];
   socialTracks?: SocialTrack[];
+  socialDecision?: SocialDecision | null;
   fusedObjects?: FusedObject[];
   aiAvailable?: boolean;
   rooms?: Room[];

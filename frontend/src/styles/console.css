@@ -155,6 +155,7 @@ main { padding: 16px 20px 24px; }
 .map-panel .button.primary { min-height: 44px; font-size: .9375rem; }
 .map-panel p.small { margin-top: 10px; line-height: 1.5; }
 .map-distance { margin: 8px 0 14px; color: var(--muted); }
+.social-decision { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 14px; }
 .map-distance strong { font: 600 1.75rem "JetBrains Mono", monospace; color: var(--text); }
 .pose-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
 .pose-fields label { display: grid; gap: 4px; font-size: var(--font-caption); color: var(--muted); }
