@@ -20,12 +20,13 @@ export interface DecisionText {
 }
 
 export function describeDecision(d: SocialDecision): DecisionText {
-  const stuck = d.escape !== "" && d.stuckSeconds > 0;
-  const title = stuck ? (escapes[d.escape] ?? d.escape) : (actions[d.action] ?? d.action);
+  const stuck = d.escape !== "" && d.escape !== "ASIDE" && d.stuckSeconds > 0;
+  const aside = d.escape === "ASIDE"; // many people at once: stand at the side until they are through
+  const title = aside ? "Nép sang bên, chờ đoàn người đi qua" : stuck ? (escapes[d.escape] ?? d.escape) : (actions[d.action] ?? d.action);
   const parts: string[] = [];
   if (stuck) parts.push(`không tiến được ${Math.round(d.stuckSeconds)} giây`);
   if (d.trackId != null) parts.push(`${d.group ? "nhóm có người" : "người"} #${d.trackId}`);
-  if (!stuck && d.timeToMeeting != null) parts.push(`gặp sau ${d.timeToMeeting.toFixed(1).replace(".", ",")} giây nếu đi tiếp`);
+  if (!stuck && !aside && d.timeToMeeting != null) parts.push(`gặp sau ${d.timeToMeeting.toFixed(1).replace(".", ",")} giây nếu đi tiếp`);
   if (d.risk != null) {
     parts.push(d.riskAfter != null ? `rủi ro ${percent(d.risk)}, còn ${percent(d.riskAfter)} sau khi tránh` : `rủi ro ${percent(d.risk)}`);
   } else if (d.conflict != null) parts.push(`khả năng gặp ${percent(d.conflict)}`);

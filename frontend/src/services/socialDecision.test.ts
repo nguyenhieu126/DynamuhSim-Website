@@ -25,6 +25,12 @@ describe("describeDecision", () => {
     expect([stepping.title, stepping.detail, stepping.tone, stepping.stuck]).toEqual(["Dịch ngang sang trái", "không tiến được 4 giây", "amber", true]);
     expect(describeDecision(decision({ escape: "HOLD", stuckSeconds: 9 })).tone).toBe("red");
   });
+  it("explains that the robot stands aside for a crowd and is not stuck", () => {
+    for (const action of ["ASIDE", "STOP"]) {
+      const text = describeDecision(decision({ action, escape: "ASIDE", trackId: 4, timeToMeeting: 1.2 }));
+      expect([text.title, text.detail, text.tone, text.stuck]).toEqual(["Nép sang bên, chờ đoàn người đi qua", "người #4", "amber", false]);
+    }
+  });
   it("shows a code it does not know instead of hiding it", () => {
     expect(describeDecision(decision({ action: "NEW_CODE" })).title).toBe("NEW_CODE");
   });
