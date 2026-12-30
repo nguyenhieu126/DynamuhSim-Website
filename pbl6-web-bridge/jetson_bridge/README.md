@@ -151,5 +151,16 @@ The bridge also reads `/social/decision` (`mecanum_social_grid/msg/SocialDecisio
 message. The map page, the route panel and the AI page then show in one line what the robot does about the people around
 it: yield, dodge, wait, or its safe way out when it is stuck. Risk, group and the way out need
 `social_profile:=jmid_risk` of the hardware branch `feat/jmid-risk-mppi`. Older workspaces simply leave them empty, and
-older website backends never receive the field. On the Jetson `bash v4.sh bridge MODE` of that branch starts the bridge of
-the checkout next to it, `~/DynamuhSim-Website-jmid-risk`.
+older website backends never receive the field.
+
+Each method has its own pair of checkouts, on branches with the same name in both repositories. On the Jetson
+`bash v4.sh bridge MODE` of a hardware checkout starts the bridge of the website checkout with the same ending:
+
+| Method | Hardware checkout | Website checkout | Branch |
+|---|---|---|---|
+| `jmid` | `~/DynamuhSim-Hardware-demo-jmid` | `~/DynamuhSim-Website-demo-jmid` | `feat/demo-jmid` |
+| `near_far` | `~/DynamuhSim-Hardware-demo-near-far` | `~/DynamuhSim-Website-demo-near-far` | `feat/demo-near-far` |
+| `jmid_risk` | `~/DynamuhSim-Hardware-jmid-risk` | `~/DynamuhSim-Website-jmid-risk` | `feat/jmid-risk-mppi` |
+
+Run one method at a time: they share the ports, the ESP32 and the ROS domain. `jetson_bridge/.env` is one file for all of
+them, linked from `~/DynamuhSim-Website`.
